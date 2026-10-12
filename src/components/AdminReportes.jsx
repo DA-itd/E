@@ -1,4 +1,3 @@
-import { exportarPDFHistoricoMultianual } from '../lib/reportesGraficasPDF'
 import { useState, useEffect } from 'react'
 import { calcularReporte, calcularHistoricoMultianual } from '../lib/reportes'
 import * as XLSX from 'xlsx'
@@ -711,12 +710,6 @@ export default function AdminReportes() {
                 title="Descargar oficio oficial en formato editable de Microsoft Word (.DOC)"
               >
                 <span>📝</span> Oficio (.DOC Word)
-              <button
-                type="button"
-                onClick={() => exportarPDFHistoricoMultianual({ historico, anio: anioSeleccionado, reporte })}
-                className="rounded-lg bg-itd-navy hover:bg-itd-navy/90 text-white px-3 py-1.5 text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
-              >
-                <span>📈</span> Descargar Gráficas (PDF)
               </button>
               <button
                 onClick={descargarOficioPDF}
