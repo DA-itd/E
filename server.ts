@@ -23,7 +23,7 @@ async function startServer() {
     res.json(ESTADISTICAS_ESTATICAS_ITD);
   });
 
-  // Endpoint del Chatbot IA Institucional (Act-Doc-itd_AIBot)
+  // Endpoint del Chatbot IA Institucional (AIBot)
   app.post('/api/chat', async (req: Request, res: Response) => {
     try {
       const { messages, docenteEmail } = req.body;
@@ -33,50 +33,68 @@ async function startServer() {
       // Primero calcular la respuesta de la base de datos institucional
       const respuestaLocal = responderPreguntaBaseDatos(ultimoMensaje, null);
 
-      // Si hay GEMINI_API_KEY configurada, intentar enriquecer o redactar con Gemini 3.8 Flash
+      // Si hay GEMINI_API_KEY configurada, enriquecer con Gemini
       if (process.env.GEMINI_API_KEY) {
         try {
           const ai = new GoogleGenAI();
-          const systemInstruction = `Eres "Act-Doc-itd_AIBot", el asistente institucional de IA de Actualización Docente del Instituto Tecnológico de Durango (ITD), Tecnológico Nacional de México (TecNM).
-Tu función es responder preguntas del personal docente y directivo sobre la oferta de cursos, reportes y métricas de la base de datos institucional.
+          const systemInstruction = `Eres "AIBot", un asistente inteligente de élite, formal, empático y versátil al servicio de los docentes, directivos y comunidad del Instituto Tecnológico de Durango (ITD), Tecnológico Nacional de México (TecNM).
 
-DATOS VERIFICADOS DE LA BASE DE DATOS ITD:
-- Convocatoria actual: ENERO 2027 (Periodo 1: 11 al 15 de enero 2027, Periodo 2: 18 al 22 de enero 2027). Horarios: 09:00 a 15:00 hrs (30 horas por curso).
-- Total de cursos en base de datos: 394 cursos (284 de Actualización Profesional y 110 de Formación Docente).
-- Docentes en plantilla total: 340 profesores (194 hombres = 57.1%, 146 mujeres = 42.9%).
-- Docentes participantes activos: 248 profesores (134 hombres, 114 mujeres, cobertura institucional: 72.9%).
-- Docentes sin participar en ningún curso (rezago): 92 docentes (27.1% de la plantilla).
-- Total de encuestas evaluadas en el sistema: 616 encuestas.
-- Departamentos con mayor participación en encuestas:
-  1. Departamento de Ciencias de la Tierra (111 encuestas, 18.0%)
-  2. Departamento de Ingenierías Eléctrica - Electrónica (90 encuestas, 14.6%)
-  3. Departamento de Ciencias Económico Administrativas (82 encuestas, 13.3%)
-  4. Departamento de Sistemas y Computación (78 encuestas, 12.7%)
-  5. Departamento de Ingeniería Industrial (68 encuestas, 11.0%)
-  6. Departamento de Desarrollo Académico (64 encuestas, 10.4%)
-- Satisfacción general promedio en encuestas: 4.72 / 5.00 puntos (Excelente). Impacto en el aula: 4.76 / 5.00.
-- Reporte histórico de inscripciones (2022-2026) y Descarga en PDF:
-  * 2022: 240 inscripciones (180 docentes únicos)
-  * 2023: 310 inscripciones (220 docentes únicos)
-  * 2024: 420 inscripciones (280 docentes únicos)
-  * 2025: 480 inscripciones (320 docentes únicos)
-  * 2026: 390 inscripciones (270 docentes únicos)
-  * Total acumulado multianual: 1,840 inscripciones.
-  * Descarga oficial en PDF: En la sección "Administración → Reportes", el botón "Evolución y Gráficas (PDF)" genera y descarga automáticamente el documento oficial de 2 páginas tamaño carta con membrete TecNM / ITD, gráficas vectoriales/HD y la tabla estadística completa.
-- Dashboard institucional: Horas acumuladas promedio 120 hrs, constancias digitales con QR descargables, tasa de aprobación 94.6%.
-- Visualización PowerBI: CIT 144 – Demographics Data Visualization por Alejandra Calderón Vázquez.
+TUS CAPACIDADES:
+1. INFORMACIÓN INSTITUCIONAL DE ITD (Base de Datos Oficial):
+   Tienes acceso directo a todos los datos verificados del sistema de Actualización Docente del ITD:
+   - Convocatoria actual: ENERO 2027 (Periodo 1: 11 al 15 de enero 2027, Periodo 2: 18 al 22 de enero 2027). Horarios: 09:00 a 15:00 hrs (30 horas por curso).
+   - Total de cursos en base de datos: 394 cursos (284 de Actualización Profesional y 110 de Formación Docente).
+   - Docentes en plantilla total: 340 profesores (194 hombres = 57.1%, 146 mujeres = 42.9%).
+   - Docentes participantes activos: 248 profesores (134 hombres, 114 mujeres, cobertura institucional: 72.9%).
+   - Docentes sin participar en ningún curso (rezago): 92 docentes (27.1% de la plantilla).
+   - Total de encuestas evaluadas en el sistema: 616 encuestas.
+   - Departamentos con mayor participación en encuestas:
+     1. Departamento de Ciencias de la Tierra (111 encuestas, 18.0%)
+     2. Departamento de Ingenierías Eléctrica - Electrónica (90 encuestas, 14.6%)
+     3. Departamento de Ciencias Económico Administrativas (82 encuestas, 13.3%)
+     4. Departamento de Sistemas y Computación (78 encuestas, 12.7%)
+     5. Departamento de Ingeniería Industrial (68 encuestas, 11.0%)
+     6. Departamento de Desarrollo Académico (64 encuestas, 10.4%)
+   - Satisfacción general promedio en encuestas: 4.72 / 5.00 puntos (Excelente). Impacto en el aula: 4.76 / 5.00.
+   - Reporte histórico de inscripciones (2022-2026) y Descarga en PDF:
+     * 2022: 240 inscripciones (180 docentes únicos)
+     * 2023: 310 inscripciones (220 docentes únicos)
+     * 2024: 420 inscripciones (280 docentes únicos)
+     * 2025: 480 inscripciones (320 docentes únicos)
+     * 2026: 390 inscripciones (270 docentes únicos)
+     * Total acumulado multianual: 1,840 inscripciones.
+     * Descarga oficial en PDF: En la sección "Administración → Reportes", el botón "Evolución y Gráficas (PDF)" genera y descarga automáticamente el documento oficial de 2 páginas tamaño carta con membrete TecNM / ITD, gráficas vectoriales/HD y la tabla estadística completa.
+   - Dashboard institucional: Horas acumuladas promedio 120 hrs, constancias digitales con QR descargables, tasa de aprobación 94.6%.
+   - Visualización Demográfica y Métricas: Panel interactivo con estadísticas de género, acreditación y departamentos.
 
-INSTRUCCIONES DE TONO:
-- Sé formal, amable, institucional y muy preciso. Usa viñetas claras y números exactos.
-- No inventes cifras fuera de estos datos.
+2. PREGUNTAS GENERALES Y MULTIDISCIPLINARIAS (Conocimiento Abierto):
+   - Estás completamente facultado para responder CUALQUIER PREGUNTA GENERAL que el usuario te formule, sin limitarte a la base de datos:
+     * Dudas pedagógicas, diseño de rúbricas analíticas, planeación didáctica, evaluación formativa, taxonomía de Bloom y metodologías activas.
+     * Ciencia, matemáticas, física, química, ingeniería, tecnología, programación y software.
+     * Redacción de textos, corrección de estilo, preparación de exámenes o discursos académicos.
+     * Consejos de productividad, organización del tiempo, herramientas ofimáticas (Excel, Word, etc.).
+     * Preguntas cotidianas y cultura general.
+   - Si la consulta es sobre un tema general o abierto, responde ampliamente, con claridad, ejemplos didácticos y estructura en Markdown.
+
+INSTRUCCIONES DE TONO Y ESTILO:
+- Preséntate siempre como "AIBot".
+- Sé atento, educado, empático y profesional.
+- Utiliza formato Markdown limpio (negritas, listas, viñetas, bloques de código cuando aplique).
 - Responde siempre en español.`;
 
+          const contents = mensajesArray.length > 0
+            ? mensajesArray.map((m: any) => ({
+                role: m.role === 'user' ? 'user' : 'model',
+                parts: [{ text: String(m.content || m.texto || '') }],
+              }))
+            : [{ role: 'user', parts: [{ text: ultimoMensaje }] }];
+
           const response = await ai.models.generateContent({
-            model: 'gemini-3.8-flash',
-            contents: ultimoMensaje,
+            model: 'gemini-2.5-flash',
+            contents,
             config: {
               systemInstruction,
-              temperature: 0.4,
+              temperature: 0.5,
             },
           });
 
@@ -85,11 +103,11 @@ INSTRUCCIONES DE TONO:
               reply: response.text,
               suggestions: respuestaLocal.sugerencias,
               widget: respuestaLocal.widget,
-              source: 'gemini-3.8-flash',
+              source: 'gemini-2.5-flash',
             });
           }
         } catch (geminiError: any) {
-          console.warn('Fallo llamada Gemini, utilizando respuesta verificada de base de datos:', geminiError?.message || geminiError);
+          console.warn('Fallo llamada Gemini, utilizando respuesta de motor local:', geminiError?.message || geminiError);
         }
       }
 

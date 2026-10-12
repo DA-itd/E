@@ -23,8 +23,8 @@ export default function ChatIA({
     {
       id: 'init-1',
       role: 'assistant',
-      texto: `¡Hola ${docente?.nombre_completo ? docente.nombre_completo.split(' ')[0] : 'Docente'}! Soy **Act-Doc-itd_AIBot**, tu asistente institucional de Actualización Docente del ITD.\n\nEstoy conectado directamente a la base de datos de cursos, reportes históricos y encuestas para responderte de inmediato con información oficial y precisa.\n\nPuedes consultar fechas, oferta académica por departamento, estadísticas de género, datos del dashboard, encuestas y rezago docente.`,
-      mostrarPowerBI: true,
+      texto: `¡Hola ${docente?.nombre_completo ? docente.nombre_completo.split(' ')[0] : 'Docente'}! Soy **AIBot**, tu asistente de inteligencia artificial para la comunidad académica del ITD.\n\nPuedo responder tus dudas sobre la base de datos oficial (cursos, fechas, reportes históricos 2022-2026, rezago docente, encuestas y descargas en PDF), así como **cualquier pregunta general** sobre pedagogía, tecnología, planeación docente, redacción o cultura general.\n\n¿En qué te puedo apoyar hoy?`,
+      mostrarPowerBI: false,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ])
@@ -113,7 +113,7 @@ export default function ChatIA({
           texto: calculada.texto,
           sugerencias: calculada.sugerencias || [],
           widget: calculada.widget || null,
-          mostrarPowerBI: calculada.tipoRespuesta === 'powerbi' || texto.toLowerCase().includes('powerbi') || texto.toLowerCase().includes('cit 144'),
+          mostrarPowerBI: calculada.tipoRespuesta === 'powerbi' || texto.toLowerCase().includes('powerbi') || texto.toLowerCase().includes('demografi'),
         }
       }
 
@@ -155,7 +155,7 @@ export default function ChatIA({
     { label: '⚠️ Docentes sin participar', query: '¿Cuántos docentes no participan en ningún curso?' },
     { label: '📈 Histórico 2022-2026', query: '¿Cuáles son los datos de reportes actuales e históricos de inscripciones?' },
     { label: '📊 Dashboard institucional', query: 'Dame un resumen de los datos del dashboard institucional' },
-    { label: '🖼️ PowerBI (CIT 144)', query: 'Muestra la visualización demográfica de PowerBI CIT 144 de Alejandra Calderón' },
+    { label: '📊 Métricas y Demografía', query: 'Muestra la visualización demográfica y métricas docentes' },
   ]
 
   return (
@@ -179,13 +179,13 @@ export default function ChatIA({
               </div>
               <div>
                 <h1 className="font-serif font-bold text-base sm:text-lg leading-tight flex items-center gap-2">
-                  <span>Act-Doc-itd_AIBot</span>
+                  <span>AIBot</span>
                   <span className="bg-emerald-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-2xs">
                     En vivo
                   </span>
                 </h1>
                 <p className="text-[11px] text-blue-200">
-                  Asistente IA conectado a Base de Datos · Actualización Docente ITD
+                  Asistente de IA · Consultas Institucionales y Generales ITD
                 </p>
               </div>
             </div>
@@ -411,7 +411,7 @@ export default function ChatIA({
           </button>
         </form>
         <div className="max-w-5xl mx-auto mt-2 flex items-center justify-between text-[11px] text-slate-400 px-1">
-          <span>Act-Doc-itd_AIBot v2.2 · Instituto Tecnológico de Durango</span>
+          <span>AIBot v2.2 · Instituto Tecnológico de Durango</span>
           <span>TecNM · Docencia e Innovación</span>
         </div>
       </footer>

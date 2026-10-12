@@ -184,6 +184,18 @@ export default function MenuPrincipal({ docente, esAdmin, onIr }) {
               </svg>
             </button>
 
+            {/* Acceso Directo a Chat IA */}
+            <button
+              type="button"
+              onClick={() => onIr('chat')}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1B396A] hover:bg-blue-900 text-white text-xs font-bold shadow-xs transition-all border border-amber-400/50 cursor-pointer"
+              title="Abrir Asistente Chat IA (AIBot)"
+            >
+              <span className="text-sm">🤖</span>
+              <span className="hidden sm:inline">Chat IA</span>
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            </button>
+
             {/* Pastilla de Usuario */}
             <div className="relative">
               <button
@@ -442,7 +454,111 @@ export default function MenuPrincipal({ docente, esAdmin, onIr }) {
         </div>
 
         {/* ======================================================================= */}
-        {/* 3.3. CUADRÍCULA DE 4 TARJETAS PRINCIPALES DE ACCIÓN                    */}
+        {/* 3.2.5. TARJETA DESTACADA: CHAT IA INSTITUCIONAL (AIBot)                  */}
+        {/* ======================================================================= */}
+        <div
+          onClick={() => onIr('chat')}
+          className={`group rounded-2xl border p-5 sm:p-6 transition-all cursor-pointer relative overflow-hidden shadow-sm hover:shadow-lg ${
+            esNoche
+              ? 'bg-gradient-to-r from-[#0E2548] via-[#16335f] to-[#0E2548] border-blue-900/60 hover:border-amber-400/60'
+              : 'bg-gradient-to-r from-[#1B396A] via-[#1f427a] to-[#152e56] border-slate-700 text-white'
+          }`}
+        >
+          <div className="absolute right-3 top-2 bottom-0 w-1/3 opacity-15 pointer-events-none flex items-center justify-end text-8xl select-none">
+            🤖
+          </div>
+
+          <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-5">
+            <div className="space-y-2 max-w-2xl">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="bg-amber-400 text-slate-900 text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full tracking-wider shadow-xs">
+                  ✨ Nuevo
+                </span>
+                <span className="bg-white/20 text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full backdrop-blur-xs">
+                  Conexión a Base de Datos
+                </span>
+                <span className="text-[11px] text-blue-200 font-mono">
+                  AIBot
+                </span>
+              </div>
+
+              <h3 className="font-serif text-xl sm:text-2xl font-bold text-white tracking-tight flex items-center gap-2">
+                <span>Chat IA Institucional — Actualización Docente ITD</span>
+              </h3>
+
+              <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
+                Resuelve al instante consultas de la base de datos: fechas de cursos, qué cursos se ofrecen para determinado departamento, reportes actuales e históricos (2022-2026), datos del dashboard, qué departamento participa más, desglose de mujeres y hombres, encuestas y rezago docente.
+              </p>
+
+              {/* Botones de preguntas frecuentes preconfiguradas */}
+              <div className="pt-1 flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  onClick={() => onIr('chat', '¿Cuáles son las fechas de los cursos de la convocatoria actual?')}
+                  className="bg-white/10 hover:bg-white/25 text-white text-[11px] font-medium px-2.5 py-1 rounded-lg backdrop-blur-xs transition-colors cursor-pointer border border-white/15"
+                >
+                  📅 Fechas de cursos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onIr('chat', '¿Qué cursos se ofrecen para el DEPARTAMENTO DE SISTEMAS Y COMPUTACION?')}
+                  className="bg-white/10 hover:bg-white/25 text-white text-[11px] font-medium px-2.5 py-1 rounded-lg backdrop-blur-xs transition-colors cursor-pointer border border-white/15"
+                >
+                  🏢 Por departamento
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onIr('chat', '¿Cuántos cursos hay de tipo docente y profesional?')}
+                  className="bg-white/10 hover:bg-white/25 text-white text-[11px] font-medium px-2.5 py-1 rounded-lg backdrop-blur-xs transition-colors cursor-pointer border border-white/15"
+                >
+                  📚 Docente vs Profesional
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onIr('chat', '¿Cuántas mujeres y hombres participan en los cursos?')}
+                  className="bg-white/10 hover:bg-white/25 text-white text-[11px] font-medium px-2.5 py-1 rounded-lg backdrop-blur-xs transition-colors cursor-pointer border border-white/15"
+                >
+                  👥 Hombres y mujeres
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onIr('chat', '¿Qué departamento participa más en encuestas?')}
+                  className="bg-white/10 hover:bg-white/25 text-white text-[11px] font-medium px-2.5 py-1 rounded-lg backdrop-blur-xs transition-colors cursor-pointer border border-white/15"
+                >
+                  📋 Encuestas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onIr('chat', '¿Cuántos docentes no participan en ningún curso?')}
+                  className="bg-white/10 hover:bg-white/25 text-white text-[11px] font-medium px-2.5 py-1 rounded-lg backdrop-blur-xs transition-colors cursor-pointer border border-white/15"
+                >
+                  ⚠️ Rezago docente
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onIr('chat', 'Muestra la visualización demográfica de métricas institucionales')}
+                  className="bg-amber-400/20 hover:bg-amber-400/35 text-amber-200 text-[11px] font-semibold px-2.5 py-1 rounded-lg backdrop-blur-xs transition-colors cursor-pointer border border-amber-400/30"
+                >
+                  📊 Demografía y Métricas
+                </button>
+              </div>
+            </div>
+
+            <div className="shrink-0 flex sm:flex-col items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => onIr('chat')}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-900 text-xs font-black shadow-md transition-all cursor-pointer group-hover:scale-105"
+              >
+                <span>Abrir Chat IA</span>
+                <span className="text-sm">›</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* ======================================================================= */}
+        {/* 3.3. CUADRÍCULA DE TARJETAS PRINCIPALES DE ACCIÓN                      */}
         {/* ======================================================================= */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6">
 
@@ -778,6 +894,20 @@ export default function MenuPrincipal({ docente, esAdmin, onIr }) {
             <span>Cerrar sesión</span>
           </button>
         </div>
+
+        {/* Botón Flotante AIBot */}
+        <button
+          type="button"
+          onClick={() => onIr('chat')}
+          className="fixed bottom-6 right-6 z-40 bg-[#1B396A] hover:bg-blue-950 text-white p-3.5 sm:px-5 sm:py-3.5 rounded-full shadow-2xl border-2 border-amber-400 flex items-center gap-2.5 transition-all hover:scale-105 cursor-pointer group"
+          title="Abrir Asistente Chat IA (AIBot)"
+        >
+          <span className="text-xl group-hover:rotate-12 transition-transform">🤖</span>
+          <span className="text-xs font-bold tracking-wide hidden sm:inline">
+            Chat IA Institucional
+          </span>
+          <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+        </button>
 
       </main>
 

@@ -16,10 +16,10 @@ export default function PowerBIVisualization({ compact = false }) {
           </div>
           <div>
             <h4 className="font-bold text-slate-100 tracking-wide text-xs">
-              CIT 144 – Demographics Data Visualization
+              Visualización Demográfica Institucional
             </h4>
             <p className="text-[10px] text-amber-300 font-medium">
-              Por: Alejandra Calderón Vázquez · Microsoft PowerBI
+              Métricas y Estadísticas Docentes · Panel Interactivo
             </p>
           </div>
         </div>
@@ -59,7 +59,7 @@ export default function PowerBIVisualization({ compact = false }) {
           </button>
         </div>
         <span className="text-[10px] text-slate-500 font-mono hidden sm:inline">
-          Reporte: CIT 144
+          Métricas ITD
         </span>
       </div>
 
@@ -172,7 +172,7 @@ export default function PowerBIVisualization({ compact = false }) {
       {/* Pie institucional */}
       <div className="px-4 py-2 bg-slate-100 border-t border-slate-200 flex items-center justify-between text-[10px] text-slate-500">
         <span>Fuente: Base de Datos Supabase · Desarrollo Académico ITD</span>
-        <span className="font-semibold text-[#1B396A]">AlejandraCalderonVazquez_PowerBI.png</span>
+        <span className="font-semibold text-[#1B396A]">TecNM · Instituto Tecnológico de Durango</span>
       </div>
     </div>
   )

@@ -351,11 +351,11 @@ export default function App() {
           type="button"
           onClick={() => irASeccion('chat')}
           className="fixed bottom-6 right-6 z-40 bg-[#1B396A] hover:bg-[#102447] text-white p-3 sm:px-4 sm:py-3 rounded-full shadow-xl hover:shadow-2xl border-2 border-amber-400 flex items-center gap-2.5 transition-all transform hover:scale-105 cursor-pointer group"
-          title="Abrir Chat IA Institucional"
+          title="Abrir Asistente AIBot"
         >
           <span className="text-xl">🤖</span>
           <span className="hidden sm:inline font-bold text-xs text-amber-300">
-            Chat IA
+            AIBot
           </span>
         </button>
       </div>
@@ -497,11 +497,11 @@ export default function App() {
           type="button"
           onClick={() => irASeccion('chat')}
           className="fixed bottom-6 right-6 z-40 bg-[#1B396A] hover:bg-[#102447] text-white p-3 sm:px-4 sm:py-3 rounded-full shadow-xl hover:shadow-2xl border-2 border-amber-400 flex items-center gap-2.5 transition-all transform hover:scale-105 cursor-pointer group"
-          title="Abrir Chat IA Institucional"
+          title="Abrir Asistente AIBot"
         >
           <span className="text-xl">🤖</span>
           <span className="hidden sm:inline font-bold text-xs text-amber-300">
-            Chat IA
+            AIBot
           </span>
         </button>
       )}

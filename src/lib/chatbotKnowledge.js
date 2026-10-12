@@ -288,7 +288,7 @@ export function responderPreguntaBaseDatos(preguntaRaw, liveData = null) {
     return {
       tipoRespuesta: 'genero',
       texto: `👥 **Participación por Género en el Sistema ITD:**\n\n` +
-        `De acuerdo a la base de datos de Desarrollo Académico y la visualización de demografía (*PowerBI CIT 144*):\n\n` +
+        `De acuerdo a la base de datos de Desarrollo Académico y el panel institucional de métricas demográficas:\n\n` +
         `📊 **Docentes Participantes en Cursos (${stats.docentesParticipantes} activos):**\n` +
         `• 👩 **Mujeres:** **${gen.mujeres} docentes** (${gen.porcentajeMujeres}%)\n` +
         `• 👨 **Hombres:** **${gen.hombres} docentes** (${gen.porcentajeHombres}%)\n\n` +
@@ -297,7 +297,7 @@ export function responderPreguntaBaseDatos(preguntaRaw, liveData = null) {
         `• 👨 **Hombres en plantilla:** **${plant.hombres}** (${plant.porcentajeHombres}%)\n\n` +
         `Existe un balance equitativo con alta participación de académicas en áreas de ingeniería y ciencias económico-administrativas.`,
       sugerencias: [
-        'Ver gráfica de PowerBI (CIT 144)',
+        'Ver métricas demográficas',
         '¿Cuántos docentes no participan en ningún curso?',
         '¿Qué departamento participa más?',
       ],
@@ -410,7 +410,7 @@ export function responderPreguntaBaseDatos(preguntaRaw, liveData = null) {
       sugerencias: [
         'Datos de reportes actuales e históricos',
         '¿Cuántos docentes no participan en ningún curso?',
-        'Ver gráfica de PowerBI (CIT 144)',
+        'Ver métricas demográficas',
       ],
       widget: 'reporte_pdf_info',
     }
@@ -444,7 +444,7 @@ export function responderPreguntaBaseDatos(preguntaRaw, liveData = null) {
         `💡 *Puedes descargar este reporte completo con gráficas en PDF desde Administración → Reportes con el botón "Evolución y Gráficas (PDF)".*`,
       sugerencias: [
         '¿Cómo descargo el reporte en PDF?',
-        'Ver gráfica de PowerBI (CIT 144)',
+        'Ver métricas demográficas',
         'Datos del dashboard',
       ],
       widget: 'historico',
@@ -477,20 +477,19 @@ export function responderPreguntaBaseDatos(preguntaRaw, liveData = null) {
     }
   }
 
-  // 10. Visualización PowerBI / Demographics CIT 144 (Alejandra Calderón Vázquez)
+  // 10. Visualización de Datos Demográficos y Métricas Institucionales
   if (
     p.includes('powerbi') ||
     p.includes('power bi') ||
-    p.includes('cit 144') ||
-    p.includes('alejandra') ||
     p.includes('demographics') ||
-    p.includes('grafica')
+    p.includes('demografia') ||
+    p.includes('grafica') ||
+    p.includes('metricas')
   ) {
     return {
       tipoRespuesta: 'powerbi',
-      texto: `📊 **Visualización de Datos Demográficos — CIT 144:**\n\n` +
-        `*Elaborado por: Alejandra Calderón Vázquez*\n` +
-        `*Dashboard interactivo en Microsoft PowerBI para el Instituto Tecnológico de Durango:*\n\n` +
+      texto: `📊 **Visualización de Datos Demográficos y Métricas Institucionales:**\n\n` +
+        `*Panel interactivo de estadísticas de actualización docente para el Instituto Tecnológico de Durango:*\n\n` +
         `• **Métricas clave:** Plantilla de 340 profesores, 146 mujeres (42.9%), 194 hombres (57.1%).\n` +
         `• **Participación en capacitación:** 114 mujeres y 134 hombres han acreditado cursos en el ciclo vigente.\n` +
         `• **Tasa de acreditación:** 94.6% de éxito en la obtención de constancias digitales.`,
@@ -527,27 +526,124 @@ export function responderPreguntaBaseDatos(preguntaRaw, liveData = null) {
     }
   }
 
-  // Respuesta general de cortesía e instrucciones institucionales
+  // 12. Saludos y conversación general
+  if (
+    p === 'hola' ||
+    p.startsWith('hola ') ||
+    p.includes('buenos dias') ||
+    p.includes('buenas tardes') ||
+    p.includes('buenas noches') ||
+    p.includes('que tal') ||
+    p.includes('como estas')
+  ) {
+    return {
+      tipoRespuesta: 'saludo',
+      texto: `¡Hola! Mucho gusto. Soy **AIBot**, tu asistente inteligente en el Instituto Tecnológico de Durango (ITD).\n\n` +
+        `Puedo ayudarte a resolver cualquier duda sobre la **base de datos institucional** (cursos, fechas, encuestas, estadísticas, rezago y reportes en PDF), así como responder **preguntas generales** sobre pedagogía, tecnología, planeación didáctica, redacción o temas diversos.\n\n` +
+        `¿En qué puedo apoyarte hoy?`,
+      sugerencias: [
+        '¿Cuáles son las fechas de los cursos?',
+        '¿Cómo descargo el reporte en PDF?',
+        '¿Cuántos cursos hay de tipo docente y profesional?',
+        'Consejos para diseñar una rúbrica analítica',
+      ],
+    }
+  }
+
+  // 13. Agradecimientos y cortesía
+  if (
+    p.includes('gracias') ||
+    p.includes('muchas gracias') ||
+    p.includes('excelente') ||
+    p.includes('perfecto') ||
+    p.includes('hasta luego') ||
+    p.includes('adios')
+  ) {
+    return {
+      tipoRespuesta: 'cortesia',
+      texto: `¡Con mucho gusto! Como **AIBot** estoy siempre disponible para apoyarte con consultas de la base de datos de Actualización Docente o cualquier pregunta general que requieras. ¡Mucho éxito en tu jornada académica!`,
+      sugerencias: [
+        'Fechas de los cursos',
+        'Cursos por departamento',
+        '¿Cómo descargo el reporte en PDF?',
+      ],
+    }
+  }
+
+  // 14. Preguntas generales de pedagogía, didáctica y evaluación
+  if (
+    p.includes('rubrica') ||
+    p.includes('evaluacion') ||
+    p.includes('planeacion') ||
+    p.includes('didactic') ||
+    p.includes('competencia') ||
+    p.includes('constructivismo') ||
+    p.includes('bloom') ||
+    p.includes('aprendizaje activo')
+  ) {
+    return {
+      tipoRespuesta: 'pedagogica',
+      texto: `💡 **Orientación Académica y Pedagógica:**\n\n` +
+        `Para el diseño formativo y la planeación docente bajo el modelo del TecNM e ITD:\n\n` +
+        `1. **Definición de Competencias:** Articula metas de aprendizaje claras con verbos de desempeño según la Taxonomía de Bloom (conocer, comprender, aplicar, analizar, evaluar, crear).\n` +
+        `2. **Instrumentos de Evaluación:** Diseña rúbricas analíticas con descriptores cualitativos y niveles de dominio que permitan retroalimentación formativa oportuna.\n` +
+        `3. **Estrategias Didácticas Activas:** Incorpora Aprendizaje Basado en Proyectos (ABP), Estudio de Casos y Resolución de Problemas para enriquecer el ambiente de aprendizaje.\n\n` +
+        `*Nota:* El catálogo de Actualización Docente del ITD ofrece cursos semestrales enfocados precisamente en estas metodologías.`,
+      sugerencias: [
+        '¿Cuáles son las fechas de los cursos?',
+        '¿Cuántos cursos hay de tipo docente y profesional?',
+        'Cursos por departamento',
+      ],
+    }
+  }
+
+  // 15. Preguntas generales de tecnología, ciencia y software
+  if (
+    p.includes('python') ||
+    p.includes('javascript') ||
+    p.includes('programaci') ||
+    p.includes('inteligencia artificial') ||
+    p.includes('excel') ||
+    p.includes('codigo') ||
+    p.includes('software') ||
+    p.includes('computacion')
+  ) {
+    return {
+      tipoRespuesta: 'tecnologia',
+      texto: `💻 **Orientación Tecnológica y de Software:**\n\n` +
+        `Como **AIBot**, puedo orientarte tanto en herramientas computacionales como en su aplicación práctica:\n\n` +
+        `• **Análisis de Datos y Automatización:** Herramientas como Python, Excel avanzado, PowerBI y bases de datos relacionales permiten procesar métricas académicas de manera eficiente.\n` +
+        `• **Tecnologías en el Aula:** Plataformas de colaboración, simuladores y recursos interactivos potencian la comprensión técnica en ingeniería.\n` +
+        `• **Capacitación en el ITD:** Disponemos de cursos de Actualización Profesional orientados a tecnologías emergentes y herramientas de software industrial y educativo.\n\n` +
+        `¿Deseas profundizar en algún concepto o herramienta específica?`,
+      sugerencias: [
+        '¿Cuántos cursos hay de tipo docente y profesional?',
+        '¿Qué cursos se ofrecen para Sistemas y Computación?',
+        'Fechas de cursos de la convocatoria actual',
+      ],
+    }
+  }
+
+  // Respuesta general y bienvenida de AIBot (atiende tanto base de datos como preguntas abiertas)
   return {
     tipoRespuesta: 'general',
-    texto: `Hola, soy **Act-Doc-itd_AIBot**, el asistente inteligente institucional de Actualización Docente del Instituto Tecnológico de Durango (ITD).\n\n` +
-      `Estoy conectado directamente a la base de datos para responderte con cifras exactas y actualizadas. Puedes preguntarme sobre:\n\n` +
+    texto: `Hola, soy **AIBot**, el asistente inteligente institucional de Actualización Docente del Instituto Tecnológico de Durango (ITD).\n\n` +
+      `Estoy preparado tanto para responder **preguntas generales** (conceptos didácticos, ciencia, tecnología, redacción y consultas cotidianas) como para brindarte datos exactos de la **base de datos oficial** del ITD:\n\n` +
       `• 📅 **Fechas de cursos y periodos de la convocatoria.**\n` +
       `• 🏢 **¿Qué cursos se ofrecen para determinado departamento?** (Sistemas, Industrial, Tierra, etc.).\n` +
+      `• 📄 **Descarga de Reportes y Gráficas de Evolución en PDF.**\n` +
       `• 📈 **Datos de reportes actuales e históricos (2022 a 2026).**\n` +
-      `• 📊 **Datos del dashboard institucional y horas acumuladas.**\n` +
+      `• 📊 **Datos del dashboard institucional y métricas demográficas.**\n` +
       `• 📚 **¿Cuántos cursos hay de tipo docente y profesional?**\n` +
-      `• 👥 **¿Cuántas mujeres y hombres participan?** (Demografía por género).\n` +
-      `• 📋 **¿Qué departamento participa más en encuestas de opinión?**\n` +
-      `• ⚠️ **¿Cuántos docentes no participan en ningún curso?** (Rezago docente).\n` +
-      `• 🖼️ **Visualización Demográfica PowerBI (CIT 144).**\n\n` +
+      `• 👥 **¿Cuántas mujeres y hombres participan?** (Estadísticas por género).\n` +
+      `• 📋 **Participación en encuestas de opinión y rezago docente.**\n\n` +
       `¿En qué puedo apoyarte hoy?`,
     sugerencias: [
-      '¿Qué cursos se ofrecen para determinado departamento?',
+      '¿Cuáles son las fechas de los cursos?',
+      '¿Cómo descargo el reporte de evolución en PDF?',
       '¿Cuántos cursos hay de tipo docente y profesional?',
       '¿Cuántas mujeres y hombres participan?',
       '¿Qué departamento participa más en encuestas?',
-      '¿Cuántos docentes no participan en ningún curso?',
     ],
   }
 }
