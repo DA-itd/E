@@ -31,6 +31,7 @@ import AdminDocentes from './components/AdminDocentes'
 import AdminFormatos from './components/AdminFormatos'
 import AdminRecordatorios from './components/AdminRecordatorios.jsx'
 import AvisosBanner from './components/AvisosBanner'
+import ChatIA from './components/ChatIA'
 
 export default function App() {
   // Soporta tanto parámetros de búsqueda (?validar=FOLIO o ?folio=FOLIO)
@@ -62,13 +63,60 @@ export default function App() {
     return PESTANAS_ADMIN.filter((t) => permisos.includes(t.id))
   }, [esSuperAdmin, adminInfo])
 
-  const [seccion, setSeccion] = useState('menu') // 'menu' | 'inscripcion' | 'historial' | 'preregistro' | 'constancias' | 'administracion'
+  const [seccion, setSeccion] = useState('menu') // 'menu' | 'inscripcion' | 'historial' | 'preregistro' | 'constancias' | 'administracion' | 'chat'
+  const [chatQueryInicial, setChatQueryInicial] = useState('')
   const [subTabInscripcion, setSubTabInscripcion] = useState('wizard') // 'wizard' | 'mis-cursos'
   const [subTabAdmin, setSubTabAdmin] = useState('') // se fija según subTabsAdmin una vez que carga
   const [prefillCurso, setPrefillCurso] = useState(null) // datos que "pasan" de Preregistro a Convocatorias
   const [pasoInicialWizard, setPasoInicialWizard] = useState(1)
   const [hashActual, setHashActual] = useState(window.location.hash)
   const [mostrarValidador, setMostrarValidador] = useState(false)
+
+  function loginDemo(tipo = 'docente') {
+    const dummyUser =
+      tipo === 'admin'
+        ? {
+            id: 'admin-demo-id',
+            email: 'coord_actualizaciondocente@itdurango.edu.mx',
+            user_metadata: { full_name: 'Alejandro Calderón Rentería' },
+          }
+        : {
+            id: 'docente-demo-id',
+            email: 'docente.sistemas@itdurango.edu.mx',
+            user_metadata: { full_name: 'Dr. Sergio Valdez Hernández' },
+          }
+
+    const dummyDocente = {
+      id: dummyUser.id,
+      nombre_completo: dummyUser.user_metadata.full_name,
+      email: dummyUser.email,
+      departamento: 'DEPARTAMENTO DE SISTEMAS Y COMPUTACION',
+      genero: 'Hombre',
+      nivel: 'Licenciatura',
+      rfc: 'VAHS800101ITD',
+      curp: 'VAHS800101HDFRNR01',
+      activo: true,
+    }
+
+    setSesion({ user: dummyUser })
+    setDocente(dummyDocente)
+    if (tipo === 'admin') {
+      setAdminInfo({
+        email: dummyUser.email,
+        es_superadmin: true,
+        permisos: [
+          'reportes',
+          'analisis-encuestas',
+          'docentes',
+          'convocatorias',
+          'asistencia',
+          'programa-institucional',
+        ],
+      })
+    } else {
+      setAdminInfo(null)
+    }
+  }
 
   useEffect(() => {
     function alCambiarHash() {
@@ -153,8 +201,22 @@ export default function App() {
     setAdminInfo(adminRows && adminRows[0] ? adminRows[0] : null)
   }
 
+  const [seccionAnterior, setSeccionAnterior] = useState('menu')
+  const [subTabAdminAnterior, setSubTabAdminAnterior] = useState('')
+
   function irAMenu() {
     setSeccion('menu')
+  }
+
+  function volverDeChat() {
+    if (seccionAnterior && seccionAnterior !== 'chat') {
+      setSeccion(seccionAnterior)
+      if (seccionAnterior === 'administracion' && subTabAdminAnterior) {
+        setSubTabAdmin(subTabAdminAnterior)
+      }
+    } else {
+      irAMenu()
+    }
   }
 
   function irAValidador() {
@@ -164,8 +226,19 @@ export default function App() {
   }
 
   function irASeccion(id, subTab) {
+    if (id === 'chat') {
+      setSeccionAnterior(seccion)
+      setSubTabAdminAnterior(subTabAdmin)
+      if (typeof subTab === 'string') {
+        setChatQueryInicial(subTab)
+      } else if (subTab?.query) {
+        setChatQueryInicial(subTab.query)
+      } else {
+        setChatQueryInicial('')
+      }
+    }
     setSeccion(id)
-    if (subTab && id === 'administracion') {
+    if (subTab && id === 'administracion' && typeof subTab === 'string') {
       setSubTabAdmin(subTab)
     }
     if (id === 'inscripcion') {
@@ -222,7 +295,7 @@ export default function App() {
   if (!sesion) {
     return (
       <>
-        <Login onIrAValidar={irAValidador} />
+        <Login onIrAValidar={irAValidador} onLoginDemo={loginDemo} />
         {errorDominio && (
           <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-itd-guinda text-white text-sm px-4 py-2 rounded-lg shadow-lg">
             Solo se permite el acceso con correo @{DOMINIO_PERMITIDO}
@@ -270,7 +343,38 @@ export default function App() {
   }
 
   if (seccion === 'menu') {
-    return <MenuPrincipal docente={docenteEfectivo} esAdmin={esAdmin} onIr={irASeccion} />
+    return (
+      <div className="relative">
+        <MenuPrincipal docente={docenteEfectivo} esAdmin={esAdmin} onIr={irASeccion} />
+        {/* Acceso flotante rápido al Chat IA */}
+        <button
+          type="button"
+          onClick={() => irASeccion('chat')}
+          className="fixed bottom-6 right-6 z-40 bg-[#1B396A] hover:bg-[#102447] text-white p-3 sm:px-4 sm:py-3 rounded-full shadow-xl hover:shadow-2xl border-2 border-amber-400 flex items-center gap-2.5 transition-all transform hover:scale-105 cursor-pointer group"
+          title="Abrir Chat IA Institucional"
+        >
+          <span className="text-xl">🤖</span>
+          <span className="hidden sm:inline font-bold text-xs text-amber-300">
+            Chat IA
+          </span>
+        </button>
+      </div>
+    )
+  }
+
+  if (seccion === 'chat') {
+    return (
+      <ChatIA
+        docente={docenteEfectivo}
+        esAdmin={esAdmin}
+        onVolver={volverDeChat}
+        onIrAInscripcion={() => irASeccion('inscripcion')}
+        onIrAHistorial={() => irASeccion('historial')}
+        onIrAConstancias={() => irASeccion('constancias')}
+        onIrAReportes={() => irASeccion('administracion', 'reportes')}
+        preguntaInicial={chatQueryInicial}
+      />
+    )
   }
 
   return (
@@ -292,6 +396,7 @@ export default function App() {
               if (id === 'wizard') setPasoInicialWizard(1)
             }}
             onMenu={irAMenu}
+            onIrAChat={() => irASeccion('chat')}
           />
           <main className="max-w-5xl mx-auto px-4 py-8">
             {subTabInscripcion === 'wizard' ? (
@@ -310,7 +415,7 @@ export default function App() {
 
       {seccion === 'historial' && (
         <>
-          <BarraSeccion titulo="Historial de Cursos" onMenu={irAMenu} />
+          <BarraSeccion titulo="Historial de Cursos" onMenu={irAMenu} onIrAChat={() => irASeccion('chat')} />
           <main className="max-w-5xl mx-auto px-4 py-8">
             <HistorialCursos docente={docente} />
           </main>
@@ -319,7 +424,7 @@ export default function App() {
 
       {seccion === 'preregistro' && (
         <>
-          <BarraSeccion titulo="Preregistro de Curso" onMenu={irAMenu} />
+          <BarraSeccion titulo="Preregistro de Curso" onMenu={irAMenu} onIrAChat={() => irASeccion('chat')} />
           <main className="max-w-5xl mx-auto px-4 py-8">
             <PreregistroCurso docente={docente} />
           </main>
@@ -328,7 +433,7 @@ export default function App() {
 
       {seccion === 'constancias' && (
         <>
-          <BarraSeccion titulo="Descarga de Constancias" onMenu={irAMenu} />
+          <BarraSeccion titulo="Descarga de Constancias" onMenu={irAMenu} onIrAChat={() => irASeccion('chat')} />
           <main className="max-w-5xl mx-auto px-4 py-8">
             <DescargaConstancias docente={docente} esAdmin={esAdmin} />
           </main>
@@ -343,6 +448,7 @@ export default function App() {
             tabActiva={subTabAdmin}
             onCambiarTab={setSubTabAdmin}
             onMenu={irAMenu}
+            onIrAChat={() => irASeccion('chat')}
           />
           <main className="max-w-5xl mx-auto px-4 py-8">
             {subTabAdmin === 'asistencia' && (
@@ -383,6 +489,21 @@ export default function App() {
             )}
           </main>
         </>
+      )}
+
+      {/* Botón flotante accesible desde cualquier sección interna */}
+      {seccion !== 'chat' && (
+        <button
+          type="button"
+          onClick={() => irASeccion('chat')}
+          className="fixed bottom-6 right-6 z-40 bg-[#1B396A] hover:bg-[#102447] text-white p-3 sm:px-4 sm:py-3 rounded-full shadow-xl hover:shadow-2xl border-2 border-amber-400 flex items-center gap-2.5 transition-all transform hover:scale-105 cursor-pointer group"
+          title="Abrir Chat IA Institucional"
+        >
+          <span className="text-xl">🤖</span>
+          <span className="hidden sm:inline font-bold text-xs text-amber-300">
+            Chat IA
+          </span>
+        </button>
       )}
     </div>
   )
