@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { calcularReporte } from '../lib/reportes'
+import { calcularReporte, calcularHistoricoMultianual } from '../lib/reportes'
 import * as XLSX from 'xlsx'
 import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
@@ -8,6 +8,12 @@ import { dibujarEncabezadoPDF, opcionesTablaMembrete, crearDocumentoCarta } from
 import { generarOficioDOC, generarOficioPDF, obtenerFilasIndicadores } from '../lib/oficioOficialITD'
 import { HEADER_OFICIO_BASE64, FOOTER_OFICIO_BASE64 } from '../lib/plantillaMembrete'
 import { supabase } from '../lib/supabaseClient'
+import {
+  exportarPDFHistoricoMultianual,
+  exportarPDFGraficasPeriodo,
+  generarCanvasEvolucionAcumulado,
+  generarCanvasBarrasDobles,
+} from '../lib/reportesGraficasPDF'
 
 const ANIO_ACTUAL = new Date().getFullYear()
 const ANIOS = Array.from({ length: 6 }, (_, i) => ANIO_ACTUAL - i)
@@ -34,6 +40,7 @@ export default function AdminReportes() {
   const [reporte, setReporte] = useState(null)
   const [errorMsg, setErrorMsg] = useState('')
   const [mensajeExito, setMensajeExito] = useState('')
+  const [generandoGraficasPDF, setGenerandoGraficasPDF] = useState(false)
 
   // Configuración personalizada para el Oficio Oficial Institucional (editable)
   const [numOficio, setNumOficio] = useState('416')
@@ -468,6 +475,24 @@ export default function AdminReportes() {
     XLSX.writeFile(wb, `Reporte_${reporte.rango.inicio}_a_${reporte.rango.fin}.xlsx`)
   }
 
+  async function exportarGraficasPDF() {
+    if (!reporte) return
+    setGenerandoGraficasPDF(true)
+    try {
+      const hist = await calcularHistoricoMultianual([2022, 2023, 2024, 2025, 2026])
+      await exportarPDFHistoricoMultianual({
+        historico: hist,
+        anio,
+        reporte,
+      })
+    } catch (err) {
+      console.error('Error al exportar gráficas a PDF:', err)
+      setErrorMsg('No se pudo generar el documento PDF con las gráficas.')
+    } finally {
+      setGenerandoGraficasPDF(false)
+    }
+  }
+
   async function exportarPDF() {
     if (!reporte) return
     const doc = crearDocumentoCarta(jsPDF)
@@ -503,6 +528,36 @@ export default function AdminReportes() {
         }
       },
     })
+
+    // Adjuntar página con visualizaciones de evolución y acumulado multianual
+    try {
+      const hist = await calcularHistoricoMultianual([2022, 2023, 2024, 2025, 2026])
+      doc.addPage()
+      const startYGraf = await dibujarEncabezadoPDF(
+        doc,
+        'Evolución Histórica y Acumulado Multianual de Capacitación Docente',
+        [
+          `Periodo evaluado: ${tituloPeriodo()} | Ciclo: ${anio}`,
+          'Instituto Tecnológico de Durango · TecNM',
+        ],
+        anio
+      )
+      const imgEvol = generarCanvasEvolucionAcumulado(hist)
+      doc.addImage(imgEvol, 'JPEG', 14, startYGraf + 2, 188, 76, 'GRAF_EVOLUCION_DETALLE', 'FAST')
+      const imgTipo = generarCanvasBarrasDobles(hist, {
+        clave1: 'tipoDocente',
+        nombre1: 'Formación Docente',
+        color1: '#16A34A',
+        clave2: 'tipoProfesional',
+        nombre2: 'Actualización Profesional',
+        color2: '#D97706',
+        titulo: '2. Inscripciones por Tipo de Curso por Año (2022 - 2026)',
+        subtitulo: 'Formación Docente (Verde) vs Actualización Profesional (Ámbar)',
+      })
+      doc.addImage(imgTipo, 'JPEG', 14, startYGraf + 81, 188, 72, 'GRAF_TIPO_DETALLE', 'FAST')
+    } catch (e) {
+      console.warn('No se pudieron incrustar las gráficas al reporte detallado:', e)
+    }
 
     const nombreArchivo =
       tipoPeriodo === 'anio'
@@ -672,9 +727,19 @@ export default function AdminReportes() {
               <button
                 onClick={exportarPDF}
                 className="rounded-lg bg-slate-700 hover:bg-slate-800 text-white px-3.5 py-2 text-xs font-semibold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors"
-                title="Descargar reporte estadístico desglosado"
+                title="Descargar reporte estadístico desglosado con tablas y gráficas institucionales"
               >
                 <span>📄</span> Reporte Detallado (PDF)
+              </button>
+              <button
+                type="button"
+                onClick={exportarGraficasPDF}
+                disabled={generandoGraficasPDF}
+                className="rounded-lg bg-itd-navy hover:bg-itd-navy/90 text-white px-3.5 py-2 text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
+                title="Descargar documento oficial en PDF con la evolución de inscripciones, acumulado y gráficas multianuales (2022 - 2026)"
+              >
+                <span>{generandoGraficasPDF ? '⏳' : '📈'}</span>
+                <span>{generandoGraficasPDF ? 'Generando…' : 'Evolución y Gráficas (PDF)'}</span>
               </button>
             </div>
 

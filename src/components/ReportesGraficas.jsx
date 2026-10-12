@@ -4,6 +4,10 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Line, ComposedChart
 } from 'recharts'
 import { calcularHistoricoMultianual } from '../lib/reportes'
+import {
+  exportarPDFHistoricoMultianual,
+  exportarPDFGraficasPeriodo,
+} from '../lib/reportesGraficasPDF'
 
 const COLOR_HOMBRE = '#2563eb'
 const COLOR_MUJER = '#db2777'
@@ -14,12 +18,15 @@ const COLOR_LIC = '#0284c7'
 const COLOR_POS = '#7c3aed'
 const COLOR_SIN_PART = '#dc2626'
 
-function TarjetaGrafica({ titulo, subtitulo, children, alto = 280 }) {
+function TarjetaGrafica({ titulo, subtitulo, children, alto = 280, botonDescargar = null }) {
   return (
     <div className="rounded-2xl border border-itd-navy/10 bg-white p-5 shadow-sm min-w-0 transition-all hover:shadow-md">
-      <div className="mb-3">
-        <h3 className="text-sm font-bold text-itd-navy truncate">{titulo}</h3>
-        {subtitulo && <p className="text-xs text-itd-navyDark/60 mt-0.5">{subtitulo}</p>}
+      <div className="mb-3 flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="text-sm font-bold text-itd-navy truncate">{titulo}</h3>
+          {subtitulo && <p className="text-xs text-itd-navyDark/60 mt-0.5">{subtitulo}</p>}
+        </div>
+        {botonDescargar}
       </div>
       <div style={{ width: '100%', height: alto, minHeight: alto }} className="relative min-w-0">
         {children}
@@ -32,7 +39,36 @@ export default function ReportesGraficas({ reporte, anioSeleccionado, tipoPeriod
   const r = reporte
   const [historico, setHistorico] = useState([])
   const [cargandoHistorico, setCargandoHistorico] = useState(false)
-  const [subPestana, setSubPestana] = useState('periodo')
+  const [subPestana, setSubPestana] = useState('historico') // Abrir por defecto en histórico multianual
+  const [exportandoPDF, setExportandoPDF] = useState(false)
+
+  async function manejarDescargaPDF() {
+    setExportandoPDF(true)
+    try {
+      if (subPestana === 'historico') {
+        let hist = historico
+        if (!hist || hist.length === 0) {
+          hist = await calcularHistoricoMultianual([2022, 2023, 2024, 2025, 2026])
+          setHistorico(hist)
+        }
+        await exportarPDFHistoricoMultianual({
+          historico: hist,
+          anio: anioSeleccionado,
+          reporte: r,
+        })
+      } else {
+        await exportarPDFGraficasPeriodo({
+          reporte: r,
+          anio: anioSeleccionado,
+          tipoPeriodo,
+        })
+      }
+    } catch (err) {
+      console.error('Error al exportar PDF:', err)
+    } finally {
+      setExportandoPDF(false)
+    }
+  }
 
   useEffect(() => {
     async function cargarHistorico() {
@@ -92,28 +128,46 @@ export default function ReportesGraficas({ reporte, anioSeleccionado, tipoPeriod
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-2 rounded-xl border border-slate-200">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
         <div className="flex rounded-lg border border-itd-navy/20 overflow-hidden bg-white shadow-sm">
           <button
-            onClick={() => setSubPestana('periodo')}
-            className={`px-4 py-2 text-xs font-semibold uppercase tracking-wider transition-colors ${
-              subPestana === 'periodo' ? 'bg-itd-navy text-white' : 'text-itd-navyDark hover:bg-slate-100'
-            }`}
-          >
-            📊 Gráficas del Periodo Seleccionado
-          </button>
-          <button
+            type="button"
             onClick={() => setSubPestana('historico')}
-            className={`px-4 py-2 text-xs font-semibold uppercase tracking-wider transition-colors ${
-              subPestana === 'historico' ? 'bg-itd-navy text-white' : 'text-itd-navyDark hover:bg-slate-100'
+            className={`px-4 py-2 text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+              subPestana === 'historico' ? 'bg-itd-navy text-white shadow-xs' : 'text-itd-navyDark hover:bg-slate-100'
             }`}
           >
             📈 Evolución y Acumulado Multianual (2022 - 2026)
           </button>
+          <button
+            type="button"
+            onClick={() => setSubPestana('periodo')}
+            className={`px-4 py-2 text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+              subPestana === 'periodo' ? 'bg-itd-navy text-white shadow-xs' : 'text-itd-navyDark hover:bg-slate-100'
+            }`}
+          >
+            📊 Gráficas del Periodo Seleccionado
+          </button>
         </div>
-        <p className="text-xs text-itd-navyDark/60 font-medium">
-          {subPestana === 'periodo' ? `Periodo: ${r.rango.inicio} al ${r.rango.fin}` : 'Consolidado histórico de todos los años'}
-        </p>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={manejarDescargaPDF}
+            disabled={exportandoPDF}
+            className="flex items-center gap-2 px-3.5 py-2 text-xs font-bold text-white bg-itd-guinda hover:bg-itd-guinda/90 rounded-lg shadow-xs transition-all cursor-pointer disabled:opacity-50"
+            title="Descargar reporte oficial con estas gráficas en formato PDF"
+          >
+            <span>{exportandoPDF ? '⏳' : '📜'}</span>
+            <span>
+              {exportandoPDF
+                ? 'Generando PDF…'
+                : subPestana === 'historico'
+                ? 'Descargar Evolución y Acumulado (PDF)'
+                : 'Descargar Gráficas del Periodo (PDF)'}
+            </span>
+          </button>
+        </div>
       </div>
 
       {subPestana === 'historico' ? (
@@ -128,6 +182,17 @@ export default function ReportesGraficas({ reporte, anioSeleccionado, tipoPeriod
               titulo="1. Evolución de Inscripciones y Crecimiento Acumulado (2022 - 2026)"
               subtitulo="Barras: Inscripciones por año. Línea dorada: Inscripciones acumuladas."
               alto={320}
+              botonDescargar={
+                <button
+                  type="button"
+                  onClick={manejarDescargaPDF}
+                  disabled={exportandoPDF}
+                  className="px-2.5 py-1 text-[11px] font-bold text-itd-guinda hover:bg-itd-guinda/10 border border-itd-guinda/20 rounded-md transition-all flex items-center gap-1 cursor-pointer"
+                  title="Descargar este reporte multianual en PDF"
+                >
+                  <span>📄</span> PDF Oficial
+                </button>
+              }
             >
               <ResponsiveContainer>
                 <ComposedChart data={historico} margin={{ top: 20, right: 30, left: 10, bottom: 5 }}>
