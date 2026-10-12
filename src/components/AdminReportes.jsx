@@ -478,16 +478,19 @@ export default function AdminReportes() {
   async function exportarGraficasPDF() {
     if (!reporte) return
     setGenerandoGraficasPDF(true)
+    setErrorMsg('')
     try {
       const hist = await calcularHistoricoMultianual([2022, 2023, 2024, 2025, 2026])
-      await exportarPDFHistoricoMultianual({
+      const archivo = await exportarPDFHistoricoMultianual({
         historico: hist,
         anio,
         reporte,
       })
+      setMensajeExito(`¡Reporte oficial con gráficas multianuales (${archivo}) generado y descargado con éxito!`)
+      setTimeout(() => setMensajeExito(''), 7000)
     } catch (err) {
       console.error('Error al exportar gráficas a PDF:', err)
-      setErrorMsg('No se pudo generar el documento PDF con las gráficas.')
+      setErrorMsg('No se pudo generar el documento PDF con las gráficas: ' + (err.message || 'Error desconocido'))
     } finally {
       setGenerandoGraficasPDF(false)
     }
