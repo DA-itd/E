@@ -139,9 +139,29 @@ export async function obtenerConocimientoEnVivo() {
 /**
  * Responde de forma precisa y contextual a cualquier pregunta institucional
  */
-export function responderPreguntaBaseDatos(preguntaRaw, liveData = null) {
+export function responderPreguntaBaseDatos(preguntaRaw, liveData = null, opciones = {}) {
   const p = (preguntaRaw || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
   const stats = ESTADISTICAS_ESTATICAS_ITD
+  const esAdmin = Boolean(opciones?.esAdmin)
+  const deptoDocente = opciones?.docente?.departamento || opciones?.docenteDepartamento || 'tu departamento'
+
+  // Si pregunta específicamente por "mi departamento" y tiene departamento registrado
+  if (p.includes('mi departamento') && deptoDocente && deptoDocente !== 'tu departamento') {
+    const cursosDepto = liveData?.cursosPorDepto?.[deptoDocente] || []
+    return {
+      tipoRespuesta: 'mi_departamento',
+      texto: `🏢 **Información de tu Departamento (${deptoDocente}):**\n\n` +
+        (cursosDepto.length > 0
+          ? `Actualmente hay **${cursosDepto.length} cursos** asignados a tu área académica:\n\n` +
+            cursosDepto.map((c) => `• **${c.nombre_curso}** (${c.tipo_curso || 'Actualización'}) — *${c.modalidad || 'Presencial'}*`).join('\n')
+          : `Actualmente aún no hay cursos registrados para **${deptoDocente}** en el catálogo de esta convocatoria. Por favor mantente al tanto de la apertura de las nuevas fechas.`),
+      sugerencias: [
+        '¿Aún no está abierta la nueva convocatoria?',
+        '¿Cuáles son las fechas de los cursos?',
+        '¿Cuántos cursos hay de tipo docente y profesional?',
+      ],
+    }
+  }
 
   // 0. Convocatoria y Estado de Cursos (Aún no está abierta la nueva convocatoria / Aún no hay cursos registrados)
   const esPreguntaDeptoEspecifico = p.includes('sistema') || p.includes('tierra') || p.includes('industrial') ||
@@ -444,10 +464,26 @@ export function responderPreguntaBaseDatos(preguntaRaw, liveData = null) {
     p.includes('evolucion en pdf') ||
     (p.includes('reporte') && (p.includes('descargar') || p.includes('bajar') || p.includes('exportar')))
   ) {
+    if (!esAdmin) {
+      return {
+        tipoRespuesta: 'reportes_pdf_restringido',
+        texto: `📄 **Descarga de Reportes Institucionales:**\n\n` +
+          `Por disposición institucional, la generación y descarga de los reportes oficiales consolidados en PDF (como el de Evolución y Gráficas) está reservada exclusivamente para la **Coordinación / Administrador de Actualización Docente**.\n\n` +
+          `• **¿Requieres datos o reportes oficiales?** Por favor acude directamente a la **Oficina de Actualización Docente** para solicitarlos con el personal a cargo.\n` +
+          `• **Información de tu área:** Como docente, puedes consultar en cualquier momento la oferta y periodos de capacitación correspondientes a **${deptoDocente}** directamente en el sistema.`,
+        sugerencias: [
+          '¿Aún no está abierta la nueva convocatoria?',
+          '¿Cuáles son las fechas de los cursos?',
+          '¿Qué cursos se ofrecen para mi departamento?',
+        ],
+        widget: null,
+      }
+    }
+
     return {
       tipoRespuesta: 'reportes_pdf',
       texto: `📄 **Descarga de Reportes y Gráficas en PDF (Oficial TecNM / ITD):**\n\n` +
-        `El sistema genera un documento oficial de 2 páginas tamaño carta con membrete institucional autorizado:\n\n` +
+        `Como **administrador**, puedes generar y descargar el documento oficial de 2 páginas tamaño carta con membrete institucional autorizado:\n\n` +
         `• **Página 1:** Gráfica de evolución anual y acumulado (2022–2026) en alta definición, y distribución por tipo de curso (Actualización Profesional vs Formación Docente).\n` +
         `• **Página 2:** Porcentaje de cobertura anual de la plantilla docente y la tabla estadística completa multianual con desglose de inscripciones, profesores únicos, género y rezago.\n\n` +
         `📍 **¿Cómo descargarlo?**\n` +

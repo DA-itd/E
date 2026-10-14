@@ -22,7 +22,7 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { messages } = req.body || {};
+    const { messages, docenteEmail, docenteNombre, docenteDepartamento, esAdmin, archivo } = req.body || {};
     const mensajesArray = Array.isArray(messages) ? messages : [];
     const ultimoMensaje = mensajesArray[mensajesArray.length - 1]?.content || '';
 
@@ -39,7 +39,25 @@ export default async function handler(req, res) {
             },
           },
         });
+
+        const esAdministrador = Boolean(esAdmin);
+        const deptoUsuario = docenteDepartamento || 'No especificado';
+        const nombreUsuario = docenteNombre || 'Docente';
+
         const systemInstruction = `Eres "AIBot", un asistente inteligente de élite, formal, empático y versátil al servicio de los docentes, directivos y comunidad del Instituto Tecnológico de Durango (ITD), Tecnológico Nacional de México (TecNM).
+
+USUARIO ACTUAL:
+- Nombre: ${nombreUsuario}
+- Rol: ${esAdministrador ? 'ADMINISTRADOR / COORDINADOR INSTITUCIONAL' : 'DOCENTE'}
+- Departamento de adscripción: ${deptoUsuario}
+
+REGLA ESTRICTA DE REPORTES Y DESCARGAS OFICIALES EN PDF:
+- ¿El usuario es Administrador? ${esAdministrador ? 'SÍ (TIENE ACCESO TOTAL)' : 'NO (ES DOCENTE)'}
+- Si el usuario es DOCENTE (no administrador) y pregunta cómo descargar reportes oficiales en PDF, estadísticas completas o reportes consolidados (ej. Evolución y Gráficas 2022-2026):
+  * DEBES RESPONDERLE: "La generación y descarga de los reportes oficiales institucionales en PDF está disponible únicamente para el Administrador / Coordinador de Actualización Docente. Si necesitas información estadística o reportes oficiales, por favor acude a la Oficina de Actualización Docente para solicitarlos con el personal a cargo."
+  * Solo puedes responderle y desglosarle datos o cursos que correspondan a su propio departamento (${deptoUsuario}).
+- Si el usuario es ADMINISTRADOR:
+  * Puede consultar y descargar el reporte oficial en PDF ("Evolución y Gráficas (PDF)") desde el módulo "Administración → Reportes".
 
 TUS CAPACIDADES:
 1. INFORMACIÓN INSTITUCIONAL DE ITD (Base de Datos Oficial):
@@ -50,17 +68,18 @@ TUS CAPACIDADES:
    - Docentes sin participar en ningún curso (rezago): 92 docentes (27.1% de la plantilla).
    - Total de encuestas evaluadas en el sistema: 616 encuestas (Satisfacción promedio: 4.72/5.00).
    - Departamentos con mayor participación: Ciencias de la Tierra, Eléctrica-Electrónica, Económico Administrativas, Sistemas y Computación, Industrial, Desarrollo Académico.
-   - Reporte histórico de inscripciones (2022-2026): 2022: 240, 2023: 310, 2024: 420, 2025: 480, 2026: 390. Total acumulado multianual: 1,840. Descarga oficial en PDF disponible en Administración -> Reportes ("Evolución y Gráficas (PDF)").
-   - Dashboard institucional: Horas acumuladas promedio 120 hrs, constancias digitales con QR descargables, tasa de aprobación 94.6%.
+   - Reporte histórico de inscripciones (2022-2026): 2022: 240, 2023: 310, 2024: 420, 2025: 480, 2026: 390. Total acumulado multianual: 1,840.
 
-2. PREGUNTAS GENERALES Y MULTIDISCIPLINARIAS (Conocimiento Abierto / Internet):
+2. ANÁLISIS DE ARCHIVOS ADJUNTOS:
+   - Si el usuario adjunta un documento (PDF, Excel, CSV, imagen, texto), examínalo minuciosamente y responde con exactitud a cualquier consulta, resumen, cálculo o extracción de datos que te solicite sobre el archivo.
+
+3. PREGUNTAS GENERALES Y MULTIDISCIPLINARIAS (Conocimiento Abierto / Internet):
    - Estás completamente facultado para responder CUALQUIER PREGUNTA GENERAL que el usuario te formule, sin limitarte a la base de datos:
      * Pedagogía, didáctica, diseño de rúbricas analíticas, planeación docente, taxonomía de Bloom, evaluación formativa.
      * Ciencia, matemáticas, cálculo, física, química, ingeniería, tecnología, programación y software.
      * Redacción de textos, corrección de estilo, preparación de exámenes o discursos académicos.
      * Consejos de productividad, organización del tiempo, herramientas ofimáticas (Excel, Word, etc.).
      * Cultura general, ciencia cotidiana y temas diversos.
-   - Responde siempre con claridad, profesionalismo, estructura en Markdown y ejemplos pedagógicos.
 
 INSTRUCCIONES DE TONO Y ESTILO:
 - Preséntate siempre como "AIBot".
@@ -74,6 +93,20 @@ INSTRUCCIONES DE TONO Y ESTILO:
               parts: [{ text: String(m.content || m.texto || '') }],
             }))
           : [{ role: 'user', parts: [{ text: ultimoMensaje }] }];
+
+        // Si hay archivo adjunto en la consulta actual
+        if (archivo && archivo.base64 && archivo.tipo) {
+          const pureBase64 = archivo.base64.replace(/^data:[^;]+;base64,/, '');
+          const ultimoItem = contents[contents.length - 1];
+          if (ultimoItem && Array.isArray(ultimoItem.parts)) {
+            ultimoItem.parts.unshift({
+              inlineData: {
+                mimeType: archivo.tipo,
+                data: pureBase64,
+              },
+            });
+          }
+        }
 
         const modelosAProbar = [
           'gemini-2.5-flash',
@@ -160,7 +193,11 @@ INSTRUCCIONES DE TONO Y ESTILO:
     }
 
     // 2. Si es una consulta institucional de base de datos, resolver con el motor ITD
-    const local = responderPreguntaBaseDatos(ultimoMensaje, null);
+    const local = responderPreguntaBaseDatos(ultimoMensaje, null, {
+      esAdmin: Boolean(esAdmin),
+      docenteDepartamento,
+      docenteNombre,
+    });
 
     return res.status(200).json({
       reply: local.texto,

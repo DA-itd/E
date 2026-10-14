@@ -33,7 +33,19 @@ export default function ChatIA({
   const [cargando, setCargando] = useState(false)
   const [liveData, setLiveData] = useState(null)
   const [deptoFiltroModal, setDeptoFiltroModal] = useState(false)
+  const [buzonModal, setBuzonModal] = useState(false)
+  const [archivoAdjunto, setArchivoAdjunto] = useState(null)
+  const [alertaBuzon, setAlertaBuzon] = useState('')
+  const [preguntasPendientes, setPreguntasPendientes] = useState(() => {
+    try {
+      const guardadas = localStorage.getItem('aibot_preguntas_pendientes')
+      return guardadas ? JSON.parse(guardadas) : []
+    } catch {
+      return []
+    }
+  })
   const chatFinRef = useRef(null)
+  const fileInputRef = useRef(null)
 
   useEffect(() => {
     async function inicializarDatos() {
@@ -53,16 +65,77 @@ export default function ChatIA({
     chatFinRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [mensajes, cargando])
 
+  function handleArchivoSeleccionado(e) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    if (file.size > 15 * 1024 * 1024) {
+      alert('El archivo no debe exceder 15 MB.')
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      setArchivoAdjunto({
+        nombre: file.name,
+        tipo: file.type || 'application/octet-stream',
+        tamanoKB: Math.round(file.size / 1024),
+        base64: reader.result,
+      })
+    }
+    reader.readAsDataURL(file)
+  }
+
+  function guardarPreguntaNoResuelta(pregunta, motivo = 'Consulta enviada por docente', respuestaPrev = '') {
+    const textoDuda = (pregunta || '').trim()
+    if (!textoDuda) return
+
+    const nueva = {
+      id: `duda-${Date.now()}`,
+      fecha: new Date().toLocaleDateString('es-MX'),
+      hora: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      pregunta: textoDuda,
+      docente: docente?.nombre_completo || docente?.nombre || 'Docente ITD',
+      email: docente?.email || 'Sin correo',
+      departamento: docente?.departamento || 'Sin especificar',
+      motivo,
+      respuestaPrev,
+      estado: 'pendiente',
+    }
+
+    const actualizadas = [nueva, ...preguntasPendientes.filter((p) => p.pregunta !== textoDuda)]
+    setPreguntasPendientes(actualizadas)
+    try {
+      localStorage.setItem('aibot_preguntas_pendientes', JSON.stringify(actualizadas))
+    } catch (e) {
+      console.warn('Error guardando en localStorage:', e)
+    }
+
+    setAlertaBuzon('✓ Tu consulta fue registrada en el buzón de la Coordinación para ser integrada al catálogo.')
+    setTimeout(() => setAlertaBuzon(''), 4500)
+  }
+
+  function eliminarPreguntaPendiente(id) {
+    const filtradas = preguntasPendientes.filter((p) => p.id !== id)
+    setPreguntasPendientes(filtradas)
+    try {
+      localStorage.setItem('aibot_preguntas_pendientes', JSON.stringify(filtradas))
+    } catch {}
+  }
+
   async function enviarMensaje(textoAEnviar = null) {
     const texto = (textoAEnviar || inputTexto).trim()
-    if (!texto || cargando) return
+    const archivoParaEnviar = archivoAdjunto
+
+    if ((!texto && !archivoParaEnviar) || cargando) return
 
     setInputTexto('')
+    setArchivoAdjunto(null)
+    if (fileInputRef.current) fileInputRef.current.value = ''
 
     const mensajeUsuario = {
       id: `user-${Date.now()}`,
       role: 'user',
-      texto,
+      texto: texto || `[Consulta sobre archivo adjunto: ${archivoParaEnviar?.nombre}]`,
+      archivo: archivoParaEnviar ? { ...archivoParaEnviar } : null,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     }
 
@@ -72,7 +145,7 @@ export default function ChatIA({
     try {
       let respuestaFinal = null
 
-      // Intentar primero a través de la ruta del backend /api/chat si está disponible
+      // Intentar a través de la ruta del backend /api/chat
       try {
         const res = await fetch('/api/chat', {
           method: 'POST',
@@ -83,6 +156,16 @@ export default function ChatIA({
               content: m.texto,
             })),
             docenteEmail: docente?.email,
+            docenteNombre: docente?.nombre_completo || docente?.nombre,
+            docenteDepartamento: docente?.departamento,
+            esAdmin: Boolean(esAdmin),
+            archivo: archivoParaEnviar
+              ? {
+                  nombre: archivoParaEnviar.nombre,
+                  tipo: archivoParaEnviar.tipo,
+                  base64: archivoParaEnviar.base64,
+                }
+              : null,
           }),
         })
 
@@ -99,7 +182,6 @@ export default function ChatIA({
             }
           }
         } else {
-          // Si el servidor devolvió un mensaje diagnóstico (ej. 400, 500 con json)
           try {
             const errJson = await res.json()
             if (errJson && errJson.reply) {
@@ -109,31 +191,35 @@ export default function ChatIA({
                 widget: null,
               }
             }
-          } catch {
-            // Ignorar si no es json
-          }
+          } catch {}
         }
       } catch (errApi) {
-        // Fallback local instantáneo
         console.warn('Backend API proxy en espera, usando motor de conocimiento ITD:', errApi)
       }
 
-      // Si no hubo respuesta del backend o falló, usar el motor de conocimiento especializado en BD ITD
+      // Fallback con conocimiento de BD si no hubo respuesta del backend
       if (!respuestaFinal) {
-        // Simular pequeño retardo humano como en el stream de Streamlit
         await new Promise((resolve) => setTimeout(resolve, 350))
-        const calculada = responderPreguntaBaseDatos(texto, liveData)
+        const calculada = responderPreguntaBaseDatos(texto, liveData, {
+          esAdmin: Boolean(esAdmin),
+          docente,
+          docenteDepartamento: docente?.departamento,
+        })
         respuestaFinal = {
           texto: calculada.texto,
           sugerencias: calculada.sugerencias || [],
           widget: calculada.widget || null,
-          mostrarPowerBI: calculada.tipoRespuesta === 'powerbi' || texto.toLowerCase().includes('powerbi') || texto.toLowerCase().includes('demografi'),
+          mostrarPowerBI:
+            calculada.tipoRespuesta === 'powerbi' ||
+            texto.toLowerCase().includes('powerbi') ||
+            texto.toLowerCase().includes('demografi'),
         }
       }
 
       const mensajeAsistente = {
         id: `assistant-${Date.now()}`,
         role: 'assistant',
+        preguntaOriginal: texto,
         texto: respuestaFinal.texto,
         sugerencias: respuestaFinal.sugerencias || [],
         widget: respuestaFinal.widget,
@@ -207,6 +293,21 @@ export default function ChatIA({
           </div>
 
           <div className="flex items-center gap-2">
+            {esAdmin && (
+              <button
+                type="button"
+                onClick={() => setBuzonModal(true)}
+                className="text-xs bg-amber-400 hover:bg-amber-300 text-slate-900 font-bold px-3 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer flex items-center gap-1.5"
+                title="Ver preguntas no resueltas de docentes para retroalimentar el sistema"
+              >
+                <span>📥 Buzón Dudas</span>
+                {preguntasPendientes.length > 0 && (
+                  <span className="bg-red-600 text-white text-[10px] px-1.5 py-0.2 rounded-full font-black">
+                    {preguntasPendientes.length}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               onClick={() => {
                 setMensajes([
@@ -234,6 +335,13 @@ export default function ChatIA({
           </div>
         </div>
       </header>
+
+      {/* Alerta de Registro en Buzón */}
+      {alertaBuzon && (
+        <div className="bg-emerald-600 text-white text-xs px-4 py-2 text-center font-bold sticky top-14 z-30 shadow-md transition-all">
+          {alertaBuzon}
+        </div>
+      )}
 
       {/* Barra de Acceso Rápido / Preguntas Sugeridas */}
       <div className="bg-white border-b border-slate-200 shadow-2xs py-2 px-4 overflow-x-auto">
@@ -274,6 +382,21 @@ export default function ChatIA({
                     : 'bg-white text-slate-800 border border-slate-200 rounded-tl-none'
                 }`}
               >
+                {/* Badge de archivo adjunto si el mensaje contiene uno */}
+                {m.archivo && (
+                  <div
+                    className={`mb-2.5 p-2 rounded-xl flex items-center gap-2 text-xs border ${
+                      m.role === 'user'
+                        ? 'bg-white/15 border-white/20 text-white'
+                        : 'bg-slate-100 border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    <span className="text-base">📎</span>
+                    <span className="font-semibold truncate max-w-[200px] sm:max-w-xs">{m.archivo.nombre}</span>
+                    {m.archivo.tamanoKB && <span className="opacity-75 text-[10px]">({m.archivo.tamanoKB} KB)</span>}
+                  </div>
+                )}
+
                 {/* Texto del Mensaje formateado */}
                 <div className="whitespace-pre-line font-normal space-y-2">
                   {m.texto.split('\n\n').map((parrafo, i) => (
@@ -310,15 +433,33 @@ export default function ChatIA({
                   </div>
                 )}
 
-                <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-slate-100 pt-1.5">
-                  {m.role === 'assistant' ? (
-                    <BotonEscuchar
-                      texto={m.texto.replace(/[*#_•`]/g, '')}
-                      className="text-xs bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-[#1B396A] px-2 py-0.5 rounded-md transition-colors cursor-pointer border border-slate-200 gap-1 flex items-center"
-                    />
-                  ) : (
-                    <span />
-                  )}
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-1.5">
+                  <div className="flex items-center gap-1.5">
+                    {m.role === 'assistant' && (
+                      <>
+                        <BotonEscuchar
+                          texto={m.texto.replace(/[*#_•`]/g, '')}
+                          className="text-xs bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-[#1B396A] px-2 py-0.5 rounded-md transition-colors cursor-pointer border border-slate-200 gap-1 flex items-center"
+                        />
+                        {m.preguntaOriginal && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              guardarPreguntaNoResuelta(
+                                m.preguntaOriginal,
+                                'Registrada para análisis de Coordinación',
+                                m.texto
+                              )
+                            }
+                            className="text-[11px] bg-amber-50 hover:bg-amber-100 text-amber-800 px-2 py-0.5 rounded-md border border-amber-200 transition-colors cursor-pointer flex items-center gap-1"
+                            title="Guardar esta duda en el buzón de la Coordinación para dar respuesta oficial"
+                          >
+                            <span>📌 Guardar duda</span>
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
                   <span
                     className={`text-[10px] ${
                       m.role === 'user' ? 'text-blue-200' : 'text-slate-400'
@@ -391,8 +532,175 @@ export default function ChatIA({
         </div>
       )}
 
+      {/* Modal: Buzón de Consultas y Preguntas Pendientes (Administrador) */}
+      {buzonModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-900 flex items-center justify-center text-lg font-bold">
+                  📥
+                </div>
+                <div>
+                  <h3 className="font-bold text-base text-[#1B396A]">
+                    Buzón de Preguntas Pendientes de Docentes
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Consultas que no tenían respuesta oficial para enriquecer el catálogo de AIBot.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBuzonModal(false)}
+                className="text-slate-400 hover:text-slate-600 font-bold text-lg p-1 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {preguntasPendientes.length === 0 ? (
+              <div className="py-10 text-center space-y-2">
+                <div className="text-4xl">🎉</div>
+                <p className="text-sm font-bold text-slate-700">No hay preguntas pendientes en el buzón</p>
+                <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                  Cuando los docentes consulten información que la base de datos aún no tenga, podrás revisarla aquí para incorporar la respuesta oficial.
+                </p>
+              </div>
+            ) : (
+              <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+                {preguntasPendientes.map((item) => (
+                  <div
+                    key={item.id}
+                    className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-white transition-all space-y-2 text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                        <span className="text-amber-600">❓</span>
+                        <span>{item.pregunta}</span>
+                      </div>
+                      <span className="text-[10px] text-slate-400 shrink-0 font-mono">
+                        {item.fecha} {item.hora}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-slate-500 pt-1 border-t border-slate-200/60">
+                      <div className="flex items-center gap-2">
+                        <span className="bg-blue-100 text-[#1B396A] text-[10px] font-bold px-2 py-0.5 rounded-md">
+                          👤 {item.docente}
+                        </span>
+                        <span className="text-[11px] truncate max-w-xs">
+                          🏢 {item.departamento}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(item.pregunta)
+                            alert('Pregunta copiada al portapapeles.')
+                          }}
+                          className="px-2 py-1 bg-white hover:bg-slate-100 border border-slate-200 rounded-md text-[11px] font-medium text-slate-700 transition-colors cursor-pointer"
+                          title="Copiar pregunta"
+                        >
+                          📋 Copiar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => eliminarPreguntaPendiente(item.id)}
+                          className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-md text-[11px] font-bold transition-colors cursor-pointer"
+                          title="Marcar como atendida / resuelta"
+                        >
+                          ✓ Atendida
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
+              <span className="text-xs text-slate-400">
+                Total: <strong>{preguntasPendientes.length}</strong> consultas registradas
+              </span>
+              <div className="flex items-center gap-2">
+                {preguntasPendientes.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const csvContent =
+                        'data:text/csv;charset=utf-8,' +
+                        'Fecha,Hora,Docente,Departamento,Pregunta\n' +
+                        preguntasPendientes
+                          .map(
+                            (p) =>
+                              `"${p.fecha}","${p.hora}","${p.docente}","${p.departamento}","${p.pregunta.replace(/"/g, '""')}"`
+                          )
+                          .join('\n')
+                      const encodedUri = encodeURI(csvContent)
+                      const link = document.createElement('a')
+                      link.setAttribute('href', encodedUri)
+                      link.setAttribute('download', `dudas_aibot_${Date.now()}.csv`)
+                      document.body.appendChild(link)
+                      link.click()
+                      document.body.removeChild(link)
+                    }}
+                    className="text-xs font-bold text-[#1B396A] bg-blue-50 hover:bg-blue-100 border border-blue-200 px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
+                  >
+                    📥 Descargar CSV
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setBuzonModal(false)}
+                  className="text-xs font-bold bg-[#1B396A] text-white hover:bg-blue-900 px-4 py-1.5 rounded-lg transition-colors cursor-pointer"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Input oculto para carga de archivos */}
+      <input
+        type="file"
+        ref={fileInputRef}
+        onChange={handleArchivoSeleccionado}
+        accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.xlsx,.xls,.docx"
+        className="hidden"
+      />
+
       {/* Barra de Entrada de Pregunta */}
       <footer className="bg-white border-t border-slate-200 p-3 sm:p-4 sticky bottom-0 z-10 shadow-lg">
+        {/* Chip de previsualización de archivo adjunto */}
+        {archivoAdjunto && (
+          <div className="max-w-5xl mx-auto mb-2.5 flex items-center justify-between bg-amber-50/90 border border-amber-200 text-amber-950 rounded-xl px-3.5 py-2 text-xs shadow-2xs">
+            <div className="flex items-center gap-2 truncate">
+              <span className="text-base">📎</span>
+              <span className="font-bold truncate max-w-xs">{archivoAdjunto.nombre}</span>
+              <span className="text-slate-500 text-[10px]">({archivoAdjunto.tamanoKB} KB)</span>
+              <span className="text-emerald-800 text-[10px] font-bold bg-emerald-100 px-2 py-0.5 rounded-full">
+                Documento listo para analizar
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setArchivoAdjunto(null)
+                if (fileInputRef.current) fileInputRef.current.value = ''
+              }}
+              className="text-red-600 hover:text-red-800 font-black ml-2 text-sm cursor-pointer p-1"
+              title="Quitar archivo adjunto"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
         <form
           onSubmit={(e) => {
             e.preventDefault()
@@ -401,14 +709,29 @@ export default function ChatIA({
           className="max-w-5xl mx-auto flex items-center gap-2"
         >
           <div className="flex-1 flex items-center gap-2 bg-slate-100 focus-within:bg-white border border-slate-300 focus-within:border-[#1B396A] rounded-xl px-3 py-1.5 transition-all focus-within:ring-2 focus-within:ring-[#1B396A]/20">
+            {/* Botón de Adjuntar Archivo 📎 */}
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="p-1.5 text-slate-500 hover:text-[#1B396A] hover:bg-slate-200/70 rounded-lg transition-colors cursor-pointer text-base"
+              title="Adjuntar archivo (PDF, Excel, CSV, Imagen o Texto) para consultarlo"
+            >
+              📎
+            </button>
+
             <input
               type="text"
               value={inputTexto}
               onChange={(e) => setInputTexto(e.target.value)}
-              placeholder="Pregunta sobre cursos, fechas, departamentos, reportes, encuestas, género o rezago..."
+              placeholder={
+                archivoAdjunto
+                  ? `Pregunta lo que desees sobre "${archivoAdjunto.nombre}"...`
+                  : 'Pregunta sobre cursos, fechas, departamentos, reportes, o adjunta un archivo...'
+              }
               className="flex-1 bg-transparent py-2 text-sm focus:outline-none text-slate-800 placeholder:text-slate-400"
               disabled={cargando}
             />
+
             <BotonDictar
               onTexto={(textoDictado) =>
                 setInputTexto((prev) => (prev ? `${prev} ${textoDictado}` : textoDictado))
@@ -416,15 +739,17 @@ export default function ChatIA({
               className="hover:scale-105"
             />
           </div>
+
           <button
             type="submit"
-            disabled={!inputTexto.trim() || cargando}
+            disabled={(!inputTexto.trim() && !archivoAdjunto) || cargando}
             className="bg-[#1B396A] hover:bg-blue-900 disabled:opacity-40 text-white font-bold px-5 py-3 rounded-xl shadow-sm transition-all cursor-pointer flex items-center gap-1.5 text-sm shrink-0"
           >
             <span>Preguntar</span>
             <span>›</span>
           </button>
         </form>
+
         <div className="max-w-5xl mx-auto mt-2 flex items-center justify-between text-[11px] text-slate-400 px-1">
           <span>AIBot v2.2 · Instituto Tecnológico de Durango</span>
           <span>TecNM · Docencia e Innovación</span>
