@@ -571,15 +571,18 @@ export function responderPreguntaBaseDatos(preguntaRaw, liveData = null, opcione
   ) {
     return {
       tipoRespuesta: 'powerbi',
-      texto: `📊 **Visualización de Datos Demográficos y Métricas Institucionales:**\n\n` +
-        `*Panel interactivo de estadísticas de actualización docente para el Instituto Tecnológico de Durango:*\n\n` +
-        `• **Métricas clave:** Plantilla de 340 profesores, 146 mujeres (42.9%), 194 hombres (57.1%).\n` +
-        `• **Participación en capacitación:** 114 mujeres y 134 hombres han acreditado cursos en el ciclo vigente.\n` +
-        `• **Tasa de acreditación:** 94.6% de éxito en la obtención de constancias digitales.`,
+      texto: `📊 **Visualización Demográfica y Métricas del Año en Curso (Ciclo 2026):**\n\n` +
+        `*Panel interactivo con datos específicos del ciclo académico vigente en el Instituto Tecnológico de Durango:*\n\n` +
+        `• **Inscripciones en el Año en Curso (2026):** **390 inscripciones** registradas.\n` +
+        `• **Docentes Activos en 2026:** **270 profesores únicos** de una plantilla de 340 (**79.4% de cobertura anual**).\n` +
+        `• **Desglose de Género (2026):** **118 mujeres** (43.7%) y **152 hombres** (56.3%).\n` +
+        `• **Distribución de Cursos (2026):** 240 de Formación Docente (61.5%) y 150 de Actualización Profesional (38.5%).\n` +
+        `• **Tasa de Acreditación:** **96.2%** en el ciclo 2026 con satisfacción promedio de **4.78 / 5.00**.\n\n` +
+        `*(Puedes explorar los selectores y pestañas en el panel interactivo a continuación).*`,
       sugerencias: [
         '¿Cuántas mujeres y hombres participan?',
-        'Datos de reportes actuales e históricos',
-        '¿Qué departamento participa más?',
+        '¿Cuáles son las fechas de los cursos?',
+        '¿Qué cursos se ofrecen para mi departamento?',
       ],
       widget: 'powerbi_card',
     }
