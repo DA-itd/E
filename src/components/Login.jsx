@@ -286,30 +286,7 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
                   Solo cuentas <strong className="text-slate-700">@{DOMINIO_PERMITIDO}</strong>
                 </p>
 
-                {/* Acceso directo de prueba para explorar el Portal y Chat IA */}
-                {typeof onLoginDemo === 'function' && (
-                  <div className="pt-3 border-t border-slate-100 space-y-2">
-                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider text-center">
-                      Acceso Rápido de Prueba (Explorar Portal y Chat IA):
-                    </p>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onLoginDemo('docente')}
-                        className="p-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#1B396A] border border-blue-200 text-xs font-bold transition-all cursor-pointer text-center shadow-2xs"
-                      >
-                        🎓 Modo Docente
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onLoginDemo('admin')}
-                        className="p-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold transition-all cursor-pointer text-center shadow-2xs"
-                      >
-                        ⚙️ Modo Coordinador
-                      </button>
-                    </div>
-                  </div>
-                )}
+
               </div>
 
               {/* Separador sutil con "o" */}
