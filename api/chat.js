@@ -75,26 +75,46 @@ INSTRUCCIONES DE TONO Y ESTILO:
             }))
           : [{ role: 'user', parts: [{ text: ultimoMensaje }] }];
 
-        const response = await ai.models.generateContent({
-          model: 'gemini-3.8-flash',
-          contents,
-          config: {
-            systemInstruction,
-            temperature: 0.6,
-          },
-        });
+        const modelosAProbar = [
+          'gemini-2.5-flash',
+          'gemini-flash-latest',
+          'gemini-3.8-flash',
+          'gemini-3.1-flash-lite',
+        ];
 
-        if (response && response.text) {
-          return res.status(200).json({
-            reply: response.text,
-            suggestions: [
-              '¿Aún no está abierta la nueva convocatoria?',
-              '¿Cuáles son las fechas de los cursos?',
-              '¿Cómo descargo el reporte en PDF?',
-              '¿Cuántos cursos hay de tipo docente y profesional?',
-            ],
-            source: 'gemini-3.8-flash',
-          });
+        let response = null;
+        let ultimoErrorGemini = null;
+
+        for (const modelo of modelosAProbar) {
+          try {
+            response = await ai.models.generateContent({
+              model: modelo,
+              contents,
+              config: {
+                systemInstruction,
+                temperature: 0.6,
+              },
+            });
+            if (response && response.text) {
+              return res.status(200).json({
+                reply: response.text,
+                suggestions: [
+                  '¿Aún no está abierta la nueva convocatoria?',
+                  '¿Cuáles son las fechas de los cursos?',
+                  '¿Cómo descargo el reporte en PDF?',
+                  '¿Cuántos cursos hay de tipo docente y profesional?',
+                ],
+                source: modelo,
+              });
+            }
+          } catch (mErr) {
+            ultimoErrorGemini = mErr;
+            console.warn(`Modelo ${modelo} no disponible (${mErr?.message}), probando alternativo...`);
+          }
+        }
+
+        if (ultimoErrorGemini) {
+          throw ultimoErrorGemini;
         }
       } catch (geminiError) {
         console.warn('Fallo Gemini en Vercel Serverless:', geminiError?.message || geminiError);

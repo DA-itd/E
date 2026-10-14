@@ -97,22 +97,42 @@ INSTRUCCIONES DE TONO Y ESTILO:
               }))
             : [{ role: 'user', parts: [{ text: ultimoMensaje }] }];
 
-          const response = await ai.models.generateContent({
-            model: 'gemini-3.8-flash',
-            contents,
-            config: {
-              systemInstruction,
-              temperature: 0.6,
-            },
-          });
+          const modelosAProbar = [
+            'gemini-2.5-flash',
+            'gemini-flash-latest',
+            'gemini-3.8-flash',
+            'gemini-3.1-flash-lite',
+          ];
 
-          if (response && response.text) {
-            return res.json({
-              reply: response.text,
-              suggestions: respuestaLocal.sugerencias,
-              widget: respuestaLocal.widget,
-              source: 'gemini-3.8-flash',
-            });
+          let response = null;
+          let ultimoErrorGemini = null;
+
+          for (const modelo of modelosAProbar) {
+            try {
+              response = await ai.models.generateContent({
+                model: modelo,
+                contents,
+                config: {
+                  systemInstruction,
+                  temperature: 0.6,
+                },
+              });
+              if (response && response.text) {
+                return res.json({
+                  reply: response.text,
+                  suggestions: respuestaLocal.sugerencias,
+                  widget: respuestaLocal.widget,
+                  source: modelo,
+                });
+              }
+            } catch (mErr: any) {
+              ultimoErrorGemini = mErr;
+              console.warn(`Modelo ${modelo} ocupado (${mErr?.message}), probando alternativo...`);
+            }
+          }
+
+          if (ultimoErrorGemini) {
+            throw ultimoErrorGemini;
           }
         } catch (geminiError: any) {
           console.warn('Fallo llamada Gemini, utilizando respuesta de motor local:', geminiError?.message || geminiError);
