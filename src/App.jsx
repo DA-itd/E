@@ -346,11 +346,11 @@ export default function App() {
     return (
       <div className="relative">
         <MenuPrincipal docente={docenteEfectivo} esAdmin={esAdmin} onIr={irASeccion} />
-        {/* Acceso flotante rápido al Chat IA */}
+        {/* Único botón flotante al Chat IA: ubicado en la parte inferior izquierda */}
         <button
           type="button"
           onClick={() => irASeccion('chat')}
-          className="fixed bottom-6 right-6 z-40 bg-[#1B396A] hover:bg-[#102447] text-white p-3 sm:px-4 sm:py-3 rounded-full shadow-xl hover:shadow-2xl border-2 border-amber-400 flex items-center gap-2.5 transition-all transform hover:scale-105 cursor-pointer group"
+          className="fixed bottom-6 left-6 z-40 bg-[#1B396A] hover:bg-[#102447] text-white p-3 sm:px-4 sm:py-3 rounded-full shadow-xl hover:shadow-2xl border-2 border-amber-400 flex items-center gap-2.5 transition-all transform hover:scale-105 cursor-pointer group"
           title="Abrir Asistente AIBot"
         >
           <span className="text-xl">🤖</span>
@@ -491,12 +491,12 @@ export default function App() {
         </>
       )}
 
-      {/* Botón flotante accesible desde cualquier sección interna */}
+      {/* Botón flotante accesible desde cualquier sección interna en la parte inferior izquierda */}
       {seccion !== 'chat' && (
         <button
           type="button"
           onClick={() => irASeccion('chat')}
-          className="fixed bottom-6 right-6 z-40 bg-[#1B396A] hover:bg-[#102447] text-white p-3 sm:px-4 sm:py-3 rounded-full shadow-xl hover:shadow-2xl border-2 border-amber-400 flex items-center gap-2.5 transition-all transform hover:scale-105 cursor-pointer group"
+          className="fixed bottom-6 left-6 z-40 bg-[#1B396A] hover:bg-[#102447] text-white p-3 sm:px-4 sm:py-3 rounded-full shadow-xl hover:shadow-2xl border-2 border-amber-400 flex items-center gap-2.5 transition-all transform hover:scale-105 cursor-pointer group"
           title="Abrir Asistente AIBot"
         >
           <span className="text-xl">🤖</span>

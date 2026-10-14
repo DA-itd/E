@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { calcularReporte, calcularHistoricoMultianual } from '../lib/reportes'
 import * as XLSX from 'xlsx'
 import { jsPDF } from 'jspdf'
@@ -64,6 +64,12 @@ export default function AdminReportes() {
   })
 
   const [regenerando, setRegenerando] = useState('') // clave de la fila/formato en proceso
+
+  // Pestaña actual y filtros para la lista de asistencia
+  const [vista, setVista] = useState('oficio') // 'oficio' | 'asistencia' | 'tabla' | 'graficas' | 'participantes'
+  const [filtroDepartamento, setFiltroDepartamento] = useState('')
+  const [busquedaNombre, setBusquedaNombre] = useState('')
+  const [filtroEstatusAsistencia, setFiltroEstatusAsistencia] = useState('')
 
   useEffect(() => {
     cargarHistorialSupabase()
@@ -146,8 +152,6 @@ export default function AdminReportes() {
     return `${t}° Trimestre ${per.anio}`
   }
 
-  // Regenera el oficio PDF/Word de una fila de la bitácora, con el periodo de ESA fila.
-  // No agrega un registro nuevo a la bitácora y no cambia lo que se ve en pantalla.
   async function regenerarOficioDeRegistro(item, formato, clave) {
     const per = periodoDesdeRegistro(item)
     if (!per) {
@@ -195,7 +199,6 @@ export default function AdminReportes() {
     setRegenerando('')
   }
 
-  // Elimina un registro de la bitácora (Supabase + copia local)
   async function eliminarRegistroBitacora(item) {
     if (!window.confirm(`¿Eliminar de la bitácora "${item.folio}" (${item.periodo})?\nEsto no borra archivos ya descargados.`)) return
     let errorRemoto = null
@@ -213,7 +216,6 @@ export default function AdminReportes() {
     }
   }
 
-  // Vacía por completo la bitácora (Supabase + copia local)
   async function vaciarBitacora() {
     if (historialReportes.length === 0) return
     if (!window.confirm(`¿Vaciar TODA la bitácora (${historialReportes.length} registros)?\nEsta acción no se puede deshacer y no borra archivos ya descargados.`)) return
@@ -261,9 +263,169 @@ export default function AdminReportes() {
     setCargando(false)
   }
 
-  const [vista, setVista] = useState('oficio') // 'oficio' | 'tabla' | 'graficas' | 'participantes' | 'ejecutivo'
-  const [filtroDepartamento, setFiltroDepartamento] = useState('')
-  const [busquedaNombre, setBusquedaNombre] = useState('')
+  const NOMBRES_TRIMESTRE = { 1: 'Enero', 2: 'Junio', 3: 'Agosto', 4: 'Octubre - Diciembre' }
+
+  function tituloPeriodo() {
+    const t = reporte?.trimestre || trimestre || 4
+    const esAcum = tipoPeriodo === 'anio' || tipoPeriodo === 'acumulado' || tipoPeriodo === 'acumulado_trimestre' || Boolean(reporte?.esAcumulado)
+    if (tipoPeriodo === 'anio') return `Reporte Acumulado Anual ${anio}`
+    if (esAcum) {
+      return t >= 4
+        ? `Reporte Acumulado Anual ${anio} (1°T al 4°T)`
+        : `Reporte Acumulado al ${t}° Trimestre ${anio} (1°T al ${t}°T)`
+    }
+    if (tipoPeriodo === 'actual') return `Periodo actual (${NOMBRES_TRIMESTRE[t] || '4°T'} ${anio})`
+    return `Trimestre ${t} (${NOMBRES_TRIMESTRE[t] || 'Actual'}) ${anio}`
+  }
+
+  function periodoTextoOficio() {
+    const t = reporte?.trimestre || trimestre || 4
+    if (tipoPeriodo === 'anio') return `el Año Completo ${anio}`
+    if (tipoPeriodo === 'acumulado' || Boolean(reporte?.esAcumulado)) {
+      return t >= 4 ? `el Periodo Anual Acumulado ${anio}` : `el Periodo Acumulado al ${t}° Trimestre ${anio}`
+    }
+    return `el ${t}° Trimestre ${anio}`
+  }
+
+  // Departamentos disponibles para selector
+  const departamentosDisponibles = useMemo(() => {
+    if (!reporte?.detalleParticipantes) return []
+    const setDeptos = new Set(
+      reporte.detalleParticipantes.map((p) => p.departamento).filter(Boolean)
+    )
+    return Array.from(setDeptos).sort((a, b) => a.localeCompare(b, 'es'))
+  }, [reporte])
+
+  // Filtrado de lista de asistencia (por departamento, nombre/curso y estatus)
+  const listaAsistenciaFiltrada = useMemo(() => {
+    if (!reporte?.detalleParticipantes) return []
+    const q = busquedaNombre.trim().toLowerCase()
+    return reporte.detalleParticipantes.filter((p) => {
+      const coincideDepto = !filtroDepartamento || p.departamento === filtroDepartamento
+      const coincideTexto =
+        !q ||
+        (p.nombre && p.nombre.toLowerCase().includes(q)) ||
+        (p.curso && p.curso.toLowerCase().includes(q)) ||
+        (p.folioCurso && p.folioCurso.toLowerCase().includes(q)) ||
+        (p.folioPersonal && p.folioPersonal.toLowerCase().includes(q)) ||
+        (p.folio && String(p.folio).toLowerCase().includes(q))
+      const coincideAsistencia =
+        !filtroEstatusAsistencia ||
+        (filtroEstatusAsistencia === 'aprobada' && (p.asistencia === 'Aprobada' || p.asistencia === 'Acreditado')) ||
+        (filtroEstatusAsistencia === 'pendiente' && p.asistencia !== 'Aprobada' && p.asistencia !== 'Acreditado')
+      return coincideDepto && coincideTexto && coincideAsistencia
+    })
+  }, [reporte, filtroDepartamento, busquedaNombre, filtroEstatusAsistencia])
+
+  // ============================================================
+  // EXPORTACIÓN EXCEL: LISTA DE ASISTENCIA POR DEPARTAMENTO
+  // ============================================================
+  function exportarListaAsistenciaExcel() {
+    if (!reporte) return
+    const lista = listaAsistenciaFiltrada
+    const tituloDepto = filtroDepartamento || 'Todos los departamentos'
+    const periodoTxt = `${tituloPeriodo()} (${reporte.rango.inicio} a ${reporte.rango.fin})`
+
+    const ws = XLSX.utils.aoa_to_sheet([
+      ['INSTITUTO TECNOLÓGICO DE DURANGO'],
+      ['DEPARTAMENTO DE DESARROLLO ACADÉMICO · COORDINACIÓN DE ACTUALIZACIÓN DOCENTE'],
+      ['LISTA DE ASISTENCIA POR DEPARTAMENTO'],
+      [],
+      [`Departamento: ${tituloDepto}`],
+      [`Periodo: ${periodoTxt}`],
+      [`Fecha de emisión: ${new Date().toLocaleDateString('es-MX')}`],
+      [`Total de registros: ${lista.length}`],
+      [],
+      ['No.', 'Nombre del Docente', 'Curso', 'Departamento', 'Clave / Folio del Curso', 'Folio Personal', 'Asistencia'],
+      ...lista.map((p, idx) => [
+        idx + 1,
+        p.nombre,
+        p.curso,
+        p.departamento,
+        p.folioCurso || p.folio || 'S/F',
+        p.folioPersonal || p.folio || 'S/F',
+        p.asistencia || 'Aprobada',
+      ]),
+    ])
+
+    ws['!cols'] = [
+      { wch: 6 },
+      { wch: 36 },
+      { wch: 48 },
+      { wch: 38 },
+      { wch: 24 },
+      { wch: 22 },
+      { wch: 16 },
+    ]
+
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Lista Asistencia')
+
+    const sufijoDepto = filtroDepartamento
+      ? `_${filtroDepartamento.replace(/[^a-zA-Z0-9]/g, '_').substring(0, 25)}`
+      : '_Todos'
+    const sufijoPeriodo = tipoPeriodo === 'anio' ? `_${anio}` : `_${reporte.rango.inicio}_${reporte.rango.fin}`
+    XLSX.writeFile(wb, `Lista_Asistencia${sufijoDepto}${sufijoPeriodo}.xlsx`)
+  }
+
+  // ============================================================
+  // EXPORTACIÓN PDF: LISTA DE ASISTENCIA POR DEPARTAMENTO
+  // ============================================================
+  async function exportarListaAsistenciaPDF() {
+    if (!reporte) return
+    const lista = listaAsistenciaFiltrada
+    const tituloDepto = filtroDepartamento || 'Todos los departamentos'
+    const periodoTxt = `${tituloPeriodo()} (${reporte.rango.inicio} a ${reporte.rango.fin})`
+
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'letter' })
+
+    const startY = await dibujarEncabezadoPDF(doc, 'LISTA DE ASISTENCIA POR DEPARTAMENTO', [
+      `Departamento: ${tituloDepto}`,
+      `Periodo: ${periodoTxt} · Total de registros: ${lista.length}`,
+    ])
+
+    autoTable(doc, {
+      startY,
+      head: [['#', 'Nombre del Docente', 'Curso', 'Departamento', 'Clave / Folio Curso', 'Folio Personal', 'Asistencia']],
+      body: lista.map((p, idx) => [
+        idx + 1,
+        p.nombre,
+        p.curso,
+        p.departamento,
+        p.folioCurso || p.folio || 'S/F',
+        p.folioPersonal || p.folio || 'S/F',
+        p.asistencia || 'Aprobada',
+      ]),
+      styles: { fontSize: 7.5, cellPadding: 2, textColor: [30, 41, 59] },
+      headStyles: { fillColor: [27, 57, 106], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7.5 },
+      alternateRowStyles: { fillColor: [248, 250, 252] },
+      columnStyles: {
+        0: { cellWidth: 8, halign: 'center' },
+        1: { cellWidth: 50 },
+        2: { cellWidth: 68 },
+        3: { cellWidth: 52 },
+        4: { cellWidth: 32 },
+        5: { cellWidth: 26 },
+        6: { cellWidth: 20, halign: 'center' },
+      },
+      didParseCell: function (data) {
+        if (data.section === 'body' && data.column.index === 6) {
+          if (data.cell.raw === 'Aprobada' || data.cell.raw === 'Acreditado') {
+            data.cell.styles.textColor = [22, 101, 52]
+            data.cell.styles.fontStyle = 'bold'
+          } else {
+            data.cell.styles.textColor = [194, 65, 12]
+          }
+        }
+      },
+    })
+
+    const sufijoDepto = filtroDepartamento
+      ? `_${filtroDepartamento.replace(/[^a-zA-Z0-9]/g, '_').substring(0, 25)}`
+      : '_Todos'
+    const sufijoPeriodo = tipoPeriodo === 'anio' ? `_${anio}` : `_${reporte.rango.inicio}_${reporte.rango.fin}`
+    doc.save(`Lista_Asistencia${sufijoDepto}${sufijoPeriodo}.pdf`)
+  }
 
   function filasPlanas(r) {
     if (!r) return []
@@ -316,30 +478,6 @@ export default function AdminReportes() {
       ['PARTICIPACIÓN POR DEPARTAMENTO', ''],
       ...(r.porDepartamento || []).map((d) => [`  ${d.nombre}`, d.cantidad]),
     ]
-  }
-
-  const NOMBRES_TRIMESTRE = { 1: 'Enero', 2: 'Junio', 3: 'Agosto', 4: 'Octubre - Diciembre' }
-
-  function tituloPeriodo() {
-    const t = reporte?.trimestre || trimestre || 4
-    const esAcum = tipoPeriodo === 'anio' || tipoPeriodo === 'acumulado' || tipoPeriodo === 'acumulado_trimestre' || Boolean(reporte?.esAcumulado)
-    if (tipoPeriodo === 'anio') return `Reporte Acumulado Anual ${anio}`
-    if (esAcum) {
-      return t >= 4
-        ? `Reporte Acumulado Anual ${anio} (1°T al 4°T)`
-        : `Reporte Acumulado al ${t}° Trimestre ${anio} (1°T al ${t}°T)`
-    }
-    if (tipoPeriodo === 'actual') return `Periodo actual (${NOMBRES_TRIMESTRE[t] || '4°T'} ${anio})`
-    return `Trimestre ${t} (${NOMBRES_TRIMESTRE[t] || 'Actual'}) ${anio}`
-  }
-
-  function periodoTextoOficio() {
-    const t = reporte?.trimestre || trimestre || 4
-    if (tipoPeriodo === 'anio') return `el Año Completo ${anio}`
-    if (tipoPeriodo === 'acumulado' || Boolean(reporte?.esAcumulado)) {
-      return t >= 4 ? `el Periodo Anual Acumulado ${anio}` : `el Periodo Acumulado al ${t}° Trimestre ${anio}`
-    }
-    return `el ${t}° Trimestre ${anio}`
   }
 
   async function descargarOficioWord() {
@@ -579,7 +717,7 @@ export default function AdminReportes() {
           </div>
           <h2 className="text-2xl font-bold text-itd-navy">Reportes de Capacitación y Actualización</h2>
           <p className="text-sm text-slate-500 mt-0.5">
-            Estadísticas consolidadas e indicadores institucionales del TecNM / ITD.
+            Estadísticas consolidadas, listas de asistencia e indicadores institucionales del TecNM / ITD.
           </p>
         </div>
 
@@ -680,6 +818,13 @@ export default function AdminReportes() {
         </div>
       )}
 
+      {mensajeExito && (
+        <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-sm flex items-center gap-2">
+          <span>✓</span>
+          <span>{mensajeExito}</span>
+        </div>
+      )}
+
       {reporte && (
         <div className="space-y-5">
           {/* Métricas Resumen */}
@@ -746,7 +891,8 @@ export default function AdminReportes() {
               </button>
             </div>
 
-            <div className="flex rounded-lg border border-slate-200 overflow-hidden bg-slate-100 p-0.5">
+            {/* PESTAÑAS: Con la nueva pestaña "Lista de Asistencia por Depto" integrada */}
+            <div className="flex rounded-lg border border-slate-200 overflow-hidden bg-slate-100 p-0.5 flex-wrap">
               <button
                 onClick={() => setVista('oficio')}
                 className={`px-3 py-1.5 text-xs font-bold rounded-md transition-all cursor-pointer flex items-center gap-1.5 ${
@@ -754,6 +900,14 @@ export default function AdminReportes() {
                 }`}
               >
                 <span>📜</span> Oficio Oficial ITD
+              </button>
+              <button
+                onClick={() => setVista('asistencia')}
+                className={`px-3 py-1.5 text-xs font-bold rounded-md transition-all cursor-pointer flex items-center gap-1.5 ${
+                  vista === 'asistencia' ? 'bg-itd-navy text-white shadow-xs' : 'text-amber-900 bg-amber-50/80 hover:bg-amber-100 font-bold'
+                }`}
+              >
+                <span>📋</span> Lista de Asistencia (por Depto)
               </button>
               <button
                 onClick={() => setVista('tabla')}
@@ -782,7 +936,151 @@ export default function AdminReportes() {
             </div>
           </div>
 
-          {/* VISTAS */}
+          {/* ======================================================== */}
+          {/* PESTAÑA NUEVA: LISTA DE ASISTENCIA POR DEPARTAMENTO */}
+          {/* ======================================================== */}
+          {vista === 'asistencia' && (
+            <div className="space-y-4 animate-fade-in">
+              <div className="p-4 rounded-xl bg-gradient-to-r from-blue-50/70 to-slate-50 border border-blue-200 flex flex-col md:flex-row md:items-end justify-between gap-3 shadow-2xs">
+                <div className="flex-1 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                      Departamento
+                    </label>
+                    <select
+                      value={filtroDepartamento}
+                      onChange={(e) => setFiltroDepartamento(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-itd-navy"
+                    >
+                      <option value="">Todos los departamentos ({departamentosDisponibles.length})</option>
+                      {departamentosDisponibles.map((depto) => (
+                        <option key={depto} value={depto}>
+                          {depto}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                      Buscar Docente / Curso / Folio
+                    </label>
+                    <input
+                      type="text"
+                      value={busquedaNombre}
+                      onChange={(e) => setBusquedaNombre(e.target.value)}
+                      placeholder="Nombre, curso, clave o folio…"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-itd-navy"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                      Estatus Asistencia
+                    </label>
+                    <select
+                      value={filtroEstatusAsistencia}
+                      onChange={(e) => setFiltroEstatusAsistencia(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-itd-navy"
+                    >
+                      <option value="">Todas las asistencias</option>
+                      <option value="aprobada">Solo Acreditadas / Aprobadas</option>
+                      <option value="pendiente">Solo Pendientes / En proceso</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* BOTONES DE DESCARGA EXCEL Y PDF */}
+                <div className="flex items-center gap-2 shrink-0 pt-2 md:pt-0">
+                  <button
+                    type="button"
+                    onClick={exportarListaAsistenciaExcel}
+                    className="rounded-lg bg-green-700 hover:bg-green-800 text-white px-3.5 py-2 text-xs font-bold cursor-pointer shadow-xs transition flex items-center gap-1.5"
+                    title="Descargar lista de asistencia en formato Excel (.xlsx)"
+                  >
+                    <span>📊</span>
+                    <span>Descargar Excel</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={exportarListaAsistenciaPDF}
+                    className="rounded-lg bg-itd-guinda hover:bg-itd-guinda/90 text-white px-3.5 py-2 text-xs font-bold cursor-pointer shadow-xs transition flex items-center gap-1.5"
+                    title="Descargar lista de asistencia en formato PDF oficial horizontal con logos"
+                  >
+                    <span>📄</span>
+                    <span>Descargar PDF</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Informacion de registros */}
+              <div className="flex flex-wrap items-center justify-between text-xs text-slate-600 px-1 gap-2">
+                <p>
+                  Departamento: <strong>{filtroDepartamento || 'Todos los departamentos'}</strong> · Periodo:{' '}
+                  <strong>{tituloPeriodo()}</strong>
+                </p>
+                <span className="font-bold text-itd-navy bg-blue-50 px-2.5 py-1 rounded-md border border-blue-200">
+                  {listaAsistenciaFiltrada.length} docente(s) encontrado(s)
+                </span>
+              </div>
+
+              {/* Tabla de Asistencia */}
+              <div className="overflow-x-auto max-h-[580px] overflow-y-auto rounded-xl border border-slate-200 shadow-2xs">
+                <table className="w-full text-xs border-collapse">
+                  <thead className="sticky top-0 bg-[#1B396A] text-white shadow-xs">
+                    <tr>
+                      <th className="py-2.5 px-3 text-center font-bold w-10">#</th>
+                      <th className="py-2.5 px-3 text-left font-bold">Nombre del Docente</th>
+                      <th className="py-2.5 px-3 text-left font-bold">Curso</th>
+                      <th className="py-2.5 px-3 text-left font-bold">Departamento</th>
+                      <th className="py-2.5 px-3 text-left font-bold">Clave / Folio del Curso</th>
+                      <th className="py-2.5 px-3 text-left font-bold">Folio Personal</th>
+                      <th className="py-2.5 px-3 text-center font-bold">Asistencia</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {listaAsistenciaFiltrada.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-8 text-center text-slate-400">
+                          No se encontraron registros de asistencia con los filtros seleccionados.
+                        </td>
+                      </tr>
+                    ) : (
+                      listaAsistenciaFiltrada.map((item, idx) => (
+                        <tr key={idx} className="hover:bg-slate-50 transition-colors">
+                          <td className="py-2 px-3 text-center text-slate-400 font-mono">{idx + 1}</td>
+                          <td className="py-2 px-3 font-bold text-itd-navy">{item.nombre}</td>
+                          <td className="py-2 px-3 text-slate-700 font-medium">{item.curso}</td>
+                          <td className="py-2 px-3 text-slate-600">{item.departamento}</td>
+                          <td className="py-2 px-3 font-mono font-semibold text-slate-800">
+                            {item.folioCurso || item.folio || 'S/F'}
+                          </td>
+                          <td className="py-2 px-3 font-mono text-slate-500">
+                            {item.folioPersonal || item.folio || 'S/F'}
+                          </td>
+                          <td className="py-2 px-3 text-center">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                item.asistencia === 'Aprobada' || item.asistencia === 'Acreditado'
+                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                  : 'bg-amber-100 text-amber-800 border border-amber-200'
+                              }`}
+                            >
+                              {item.asistencia === 'Aprobada' || item.asistencia === 'Acreditado'
+                                ? '✓ Aprobada'
+                                : '⏳ Pendiente'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* VISTAS EXISTENTES */}
           {vista === 'oficio' ? (
             <div className="space-y-6 animate-fade-in">
               {/* Panel de configuración de parámetros del Oficio Oficial */}
@@ -918,10 +1216,9 @@ export default function AdminReportes() {
                 </div>
               </div>
 
-              {/* Vista Previa en Vivo de la Hoja Membretada (Idéntica al Formato Oficial PDF) */}
+              {/* Vista Previa en Vivo de la Hoja Membretada */}
               <div className="bg-slate-200/80 p-4 sm:p-8 rounded-2xl flex justify-center overflow-x-auto shadow-inner">
                 <div className="bg-white text-slate-900 shadow-2xl border border-slate-300 w-full max-w-[760px] text-xs sm:text-sm font-sans relative overflow-hidden flex flex-col justify-between min-h-[920px]">
-                  {/* Membrete Superior Oficial Institucional (Extraído directamente de plantilla oficial) */}
                   <div className="w-full bg-white select-none">
                     <img
                       src={HEADER_OFICIO_BASE64}
@@ -931,7 +1228,6 @@ export default function AdminReportes() {
                   </div>
 
                   <div className="p-8 sm:p-12 pt-5 pb-4 flex-1">
-                    {/* Encabezado superior derecho: Instituto Tecnológico de Durango, Depto., Fecha y Oficio No. */}
                     <div className="text-right mb-6 space-y-0.5">
                       <p className="font-bold text-slate-900 text-xs sm:text-sm">Instituto Tecnológico de Durango</p>
                       <p className="text-slate-700 text-[11px] sm:text-xs mb-1.5">Departamento de desarrollo académico</p>
@@ -939,19 +1235,16 @@ export default function AdminReportes() {
                       <p className="font-bold text-slate-900 text-xs sm:text-sm">Oficio No. {numOficio}/{anio}</p>
                     </div>
 
-                    {/* Destinatario */}
                     <div className="mb-5 space-y-0.5 font-bold text-slate-900 text-xs sm:text-sm">
                       <p className="tracking-wide">{nombreJefe.toUpperCase()}</p>
                       <p>{cargoJefe.toUpperCase()}</p>
                       <p>PRESENTE</p>
                     </div>
 
-                    {/* Párrafo de apertura */}
                     <p className="text-justify text-slate-800 text-xs sm:text-sm mb-4 leading-relaxed">
                       Sirva la presente para informarle que durante {periodoTextoOficio()}, el programa de Formación y Actualización Docente presenta los siguientes resultados:
                     </p>
 
-                    {/* Tabla con los 14 Indicadores Oficiales */}
                     <div className="border border-slate-300 rounded-xs overflow-hidden mb-4 shadow-2xs">
                       <table className="w-full text-xs border-collapse">
                         <thead>
@@ -975,7 +1268,6 @@ export default function AdminReportes() {
                       </table>
                     </div>
 
-                    {/* Párrafo de conclusión */}
                     <p className="text-justify text-slate-800 text-xs sm:text-sm mb-8 leading-relaxed">
                       Los indicadores muestran una participación en las actividades de actualización docente, alcanzando una cobertura del{' '}
                       <strong className="text-slate-900 font-bold">
@@ -986,7 +1278,6 @@ export default function AdminReportes() {
                       .
                     </p>
 
-                    {/* Bloque de firma */}
                     <div className="space-y-0.5 mb-8 text-xs sm:text-sm">
                       <p className="font-bold tracking-widest text-slate-900">A T E N T A M E N T E</p>
                       <p className="italic text-slate-700 text-[11px]">Excelencia en Educación Tecnológica®</p>
@@ -998,11 +1289,9 @@ export default function AdminReportes() {
                       </div>
                     </div>
 
-                    {/* c.c.p Archivo */}
                     <p className="text-[11px] text-slate-500 mb-6">c.c.p Archivo</p>
                   </div>
 
-                  {/* Membrete Inferior Oficial Institucional (Pie de Página extraído de plantilla oficial) */}
                   <div className="w-full mt-auto bg-white select-none">
                     <img
                       src={FOOTER_OFICIO_BASE64}

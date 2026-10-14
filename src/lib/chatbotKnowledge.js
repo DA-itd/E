@@ -144,6 +144,51 @@ export function responderPreguntaBaseDatos(preguntaRaw, liveData = null) {
   const p = (preguntaRaw || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
   const stats = ESTADISTICAS_ESTATICAS_ITD
 
+  // 0. Convocatoria y Estado de Cursos (Aún no está abierta la nueva convocatoria / Aún no hay cursos registrados)
+  const esPreguntaDeptoEspecifico = p.includes('sistema') || p.includes('tierra') || p.includes('industrial') ||
+    p.includes('electr') || p.includes('econom') || p.includes('administra') || p.includes('metal') ||
+    p.includes('quimic') || p.includes('bioquim') || p.includes('basica')
+
+  if (
+    !esPreguntaDeptoEspecifico && (
+      p.includes('abierta') ||
+      p.includes('abierto') ||
+      p.includes('disponible') ||
+      p.includes('registrado') ||
+      p.includes('nueva convocatoria') ||
+      p.includes('no hay cursos') ||
+      p.includes('no esta abierta') ||
+      p.includes('aun no') ||
+      p.includes('cuando abre') ||
+      p.includes('abrir') ||
+      p.includes('hay cursos') ||
+      p.includes('que cursos hay') ||
+      p.includes('cuales cursos hay') ||
+      p.includes('oferta de cursos') ||
+      p.includes('puedo inscribirme')
+    )
+  ) {
+    return {
+      tipoRespuesta: 'estado_convocatoria',
+      texto: `📢 **Estado de la Convocatoria y Cursos Registrados:**\n\n` +
+        `Actualmente **aún no está abierta la nueva convocatoria** (o aún no hay cursos registrados para este nuevo ciclo en la plataforma de Actualización Docente).\n\n` +
+        `• 🏛️ **Fase Institucional:** La Coordinación de Desarrollo Académico se encuentra en la etapa de planeación, recepción de propuestas de instructores y validación de temarios con las jefaturas de departamento.\n` +
+        `• 📅 **Periodo estimado de realización:** Las sesiones se programan habitualmente en las semanas intersemestrales (enero o junio-agosto) de 09:00 a 15:00 hrs (30 horas curriculares acreditables ante TecNM).\n` +
+        `• 🔔 **Apertura de inscripciones:** En cuanto la convocatoria sea publicada oficialmente, se enviará una notificación por correo institucional y podrás seleccionar tus cursos en la pestaña **Inscripción a Cursos**.\n` +
+        `• 📚 **¿Qué puedes consultar mientras tanto?**\n` +
+        `  1. Puedes revisar tus cursos acreditados y descargar constancias en **Histórico y Constancias**.\n` +
+        `  2. Puedes preguntarme por la oferta curricular habitual de tu departamento (ejemplo: *"Cursos de Sistemas"* o *"Cursos de Industrial"*).\n` +
+        `  3. Puedes solicitarme reportes, estadísticas 2022-2026 o realizarme cualquier pregunta general pedagógica o técnica.`,
+      sugerencias: [
+        'Cursos por departamento',
+        '¿Cuáles son las fechas estimadas de los periodos?',
+        '¿Cómo descargo el reporte en PDF?',
+        '¿Cuántos cursos hay de tipo docente y profesional?',
+      ],
+      widget: 'convocatoria',
+    }
+  }
+
   // 1. Fechas de cursos y convocatoria
   if (
     p.includes('fecha') ||
@@ -157,15 +202,18 @@ export function responderPreguntaBaseDatos(preguntaRaw, liveData = null) {
     return {
       tipoRespuesta: 'fechas',
       texto: `📅 **Fechas y Periodos de Cursos de Actualización Docente ITD:**\n\n` +
-        `• **Convocatoria Oficial:** ${conv.nombre || 'Intersemestral Enero'}\n` +
-        `• **Periodo 1:** 11 al 15 de enero de 2027\n` +
-        `• **Periodo 2:** 18 al 22 de enero de 2027\n` +
+        `*(Aviso: Actualmente aún no está abierta la nueva convocatoria formal en el sistema; estos son los periodos y horarios habituales de referencia del calendario oficial TecNM / ITD)*:\n\n` +
+        `• **Convocatoria de Referencia:** ${conv.nombre || 'Intersemestral Enero'}\n` +
+        `• **Periodo 1 (Semana 1):** 11 al 15 de enero de 2027\n` +
+        `• **Periodo 2 (Semana 2):** 18 al 22 de enero de 2027\n` +
         `• **Horario habitual de sesiones:** 09:00 a 15:00 hrs (total 30 horas acreditables con valor curricular ante TecNM).\n\n` +
-        `Todos los cursos se imparten en las instalaciones del Instituto Tecnológico de Durango (laboratorios y aulas de los departamentos oferentes) y en modalidades híbrida/en línea según la ficha del curso.`,
+        `Todos los cursos se imparten en las instalaciones del Instituto Tecnológico de Durango (laboratorios y aulas de los departamentos oferentes) y en modalidades híbrida/en línea según la ficha del curso.\n\n` +
+        `En cuanto Desarrollo Académico publique formalmente las fechas definitivas, se habilitará la inscripción en el menú principal.`,
       sugerencias: [
+        '¿Está abierta la nueva convocatoria?',
         '¿Qué cursos se ofrecen para mi departamento?',
         '¿Cuántos cursos hay de tipo docente y profesional?',
-        '¿Cómo me inscribo?',
+        '¿Cómo descargo el reporte en PDF?',
       ],
       widget: 'convocatoria',
     }
@@ -570,7 +618,51 @@ export function responderPreguntaBaseDatos(preguntaRaw, liveData = null) {
     }
   }
 
-  // 14. Preguntas generales de pedagogía, didáctica y evaluación
+  // 14. Preguntas sobre conexión de API / Gemini / Internet / Preguntas Generales
+  if (
+    p.includes('api') ||
+    p.includes('conectar') ||
+    p.includes('internet') ||
+    p.includes('por que no contesta') ||
+    p.includes('porque no contesta') ||
+    p.includes('preguntas generales') ||
+    p.includes('falta conectar') ||
+    p.includes('gemini') ||
+    p.includes('api key') ||
+    p.includes('clave') ||
+    p.includes('token')
+  ) {
+    return {
+      tipoRespuesta: 'configuracion_api',
+      texto: `🌐 **Conexión de la API de Google Gemini para Preguntas Generales y del Internet:**\n\n` +
+        `¡Excelente pregunta! Para que **AIBot** pueda responder cualquier pregunta abierta, navegar conceptualmente por internet y generar respuestas dinámicas sobre cualquier tema fuera de la base de datos, se requiere una **API Key de Google Gemini**:\n\n` +
+        `### 🔑 1. ¿Por qué se necesita una API?\n` +
+        `• **Sin API (Modo Base de Datos):** AIBot responde de forma instantánea sobre todos los datos oficiales del ITD (cursos, convocatorias, reportes en PDF, 616 encuestas, histórico 2022-2026, equidad de género y rezago).\n` +
+        `• **Con API (Modo IA Generativa Completa):** AIBot utiliza el modelo \`gemini-2.5-flash\` para razonar, buscar y responder cualquier duda libre de ciencia, pedagogía, tecnología, código, redacción o del internet en general.\n\n` +
+        `### 🚀 2. ¿Cómo conectarla en Vercel (Paso a Paso)?\n` +
+        `1. Entra a [Google AI Studio](https://aistudio.google.com) y da clic en **"Get API key"** (es 100% gratuita).\n` +
+        `2. En tu panel de [vercel.com](https://vercel.com), entra a tu proyecto de **Actualización Docente ITD**.\n` +
+        `3. Ve a **Settings** → **Environment Variables**.\n` +
+        `4. Agrega una variable con:\n` +
+        `   • **Key:** \`GEMINI_API_KEY\`\n` +
+        `   • **Value:** *(Pega tu clave de Gemini que comienza con AIzaSy...)*\n` +
+        `5. Haz clic en **Save** y después en la pestaña **Deployments** da clic en los 3 puntos de tu último build y selecciona **Redeploy**.\n\n` +
+        `### 💻 3. En desarrollo local (si ejecutas con npm run dev):\n` +
+        `En tu archivo \`.env\` en la raíz, agrega la línea:\n` +
+        `\`\`\`env\n` +
+        `GEMINI_API_KEY=tu_clave_aqui\n` +
+        `\`\`\`\n\n` +
+        `¡Una vez conectada, AIBot contestará en tiempo real sobre cualquier tema que le preguntes!`,
+      sugerencias: [
+        '¿Aún no está abierta la nueva convocatoria?',
+        '¿Cuáles son las fechas de los cursos?',
+        '¿Cómo descargo el reporte en PDF?',
+        '¿Cuántos cursos hay de tipo docente y profesional?',
+      ],
+    }
+  }
+
+  // 15. Preguntas generales de pedagogía, didáctica, rúbricas y evaluación
   if (
     p.includes('rubrica') ||
     p.includes('evaluacion') ||
@@ -579,16 +671,20 @@ export function responderPreguntaBaseDatos(preguntaRaw, liveData = null) {
     p.includes('competencia') ||
     p.includes('constructivismo') ||
     p.includes('bloom') ||
-    p.includes('aprendizaje activo')
+    p.includes('aprendizaje activo') ||
+    p.includes('aula') ||
+    p.includes('alumno') ||
+    p.includes('clase')
   ) {
     return {
       tipoRespuesta: 'pedagogica',
-      texto: `💡 **Orientación Académica y Pedagógica:**\n\n` +
-        `Para el diseño formativo y la planeación docente bajo el modelo del TecNM e ITD:\n\n` +
-        `1. **Definición de Competencias:** Articula metas de aprendizaje claras con verbos de desempeño según la Taxonomía de Bloom (conocer, comprender, aplicar, analizar, evaluar, crear).\n` +
-        `2. **Instrumentos de Evaluación:** Diseña rúbricas analíticas con descriptores cualitativos y niveles de dominio que permitan retroalimentación formativa oportuna.\n` +
-        `3. **Estrategias Didácticas Activas:** Incorpora Aprendizaje Basado en Proyectos (ABP), Estudio de Casos y Resolución de Problemas para enriquecer el ambiente de aprendizaje.\n\n` +
-        `*Nota:* El catálogo de Actualización Docente del ITD ofrece cursos semestrales enfocados precisamente en estas metodologías.`,
+      texto: `💡 **Orientación Académica y Pedagógica para Docentes:**\n\n` +
+        `Para el diseño formativo y la planeación didáctica bajo el modelo del TecNM e ITD:\n\n` +
+        `1. **Definición de Competencias:** Articula metas de aprendizaje claras con verbos de desempeño según la Taxonomía de Bloom (*conocer, comprender, aplicar, analizar, evaluar, crear*).\n` +
+        `2. **Instrumentos de Evaluación:** Diseña rúbricas analíticas con descriptores cualitativos y niveles de dominio (*Excelente, Notable, Bueno, Suficiente, Insuficiente*) que permitan retroalimentación formativa oportuna.\n` +
+        `3. **Estrategias Didácticas Activas:** Incorpora Aprendizaje Basado en Proyectos (ABP), Estudio de Casos y Resolución de Problemas para enriquecer el ambiente de aprendizaje.\n` +
+        `4. **Manejo de Grupos:** Fomenta la participación mediante preguntas detonadoras, trabajo colaborativo en equipos pequeños y pausas activas para mantener el enfoque.\n\n` +
+        `*(💡 Nota: Para respuestas dinámicas ilimitadas y personalizadas con IA generativa, puedes conectar tu \`GEMINI_API_KEY\` en Vercel).*`,
       sugerencias: [
         '¿Cuáles son las fechas de los cursos?',
         '¿Cuántos cursos hay de tipo docente y profesional?',
@@ -597,7 +693,35 @@ export function responderPreguntaBaseDatos(preguntaRaw, liveData = null) {
     }
   }
 
-  // 15. Preguntas generales de tecnología, ciencia y software
+  // 16. Redacción, corrección de estilo, cartas y documentos
+  if (
+    p.includes('redact') ||
+    p.includes('redaccion') ||
+    p.includes('ortografia') ||
+    p.includes('carta') ||
+    p.includes('ensayo') ||
+    p.includes('resumen') ||
+    p.includes('sintesis') ||
+    p.includes('articulo') ||
+    p.includes('parrafo')
+  ) {
+    return {
+      tipoRespuesta: 'redaccion',
+      texto: `✍️ **Consejos y Criterios de Redacción Académica:**\n\n` +
+        `• **Estructura Clara:** Todo documento académico o institucional debe seguir la estructura: *Introducción/Propósito → Desarrollo/Argumentación → Conclusión/Acuerdos*.\n` +
+        `• **Claridad y Concisión:** Utiliza oraciones breves con estructura directa (*Sujeto + Verbo + Predicado*). Evita repeticiones innecesarias.\n` +
+        `• **Tono Institucional:** Mantén un lenguaje formal, respetuoso e impersonal en informes oficiales.\n` +
+        `• **Citas y Referencias:** Recuerda apegarte al formato APA (7ª edición) para artículos de investigación y materiales didácticos.\n\n` +
+        `*(💡 Tip: Si conectas tu clave \`GEMINI_API_KEY\` en Vercel, AIBot puede redactar y corregir textos completos en tiempo real).*`,
+      sugerencias: [
+        '¿Cómo conecto la API de Gemini?',
+        '¿Aún no está abierta la nueva convocatoria?',
+        '¿Cómo descargo el reporte en PDF?',
+      ],
+    }
+  }
+
+  // 17. Preguntas generales de tecnología, ciencia y software
   if (
     p.includes('python') ||
     p.includes('javascript') ||
@@ -606,44 +730,45 @@ export function responderPreguntaBaseDatos(preguntaRaw, liveData = null) {
     p.includes('excel') ||
     p.includes('codigo') ||
     p.includes('software') ||
-    p.includes('computacion')
+    p.includes('computacion') ||
+    p.includes('algoritmo') ||
+    p.includes('base de datos')
   ) {
     return {
       tipoRespuesta: 'tecnologia',
       texto: `💻 **Orientación Tecnológica y de Software:**\n\n` +
-        `Como **AIBot**, puedo orientarte tanto en herramientas computacionales como en su aplicación práctica:\n\n` +
-        `• **Análisis de Datos y Automatización:** Herramientas como Python, Excel avanzado, PowerBI y bases de datos relacionales permiten procesar métricas académicas de manera eficiente.\n` +
-        `• **Tecnologías en el Aula:** Plataformas de colaboración, simuladores y recursos interactivos potencian la comprensión técnica en ingeniería.\n` +
+        `Como **AIBot**, puedo orientarte tanto en herramientas computacionales como en su aplicación práctica en ingeniería y docencia:\n\n` +
+        `• **Análisis de Datos y Automatización:** Herramientas como Python (Pandas/NumPy), Excel avanzado, PowerBI y SQL permiten procesar métricas académicas de manera eficiente.\n` +
+        `• **Tecnologías en el Aula:** Plataformas de colaboración, simuladores de circuitos, entornos en la nube y repositorios Git potencian el aprendizaje práctico.\n` +
         `• **Capacitación en el ITD:** Disponemos de cursos de Actualización Profesional orientados a tecnologías emergentes y herramientas de software industrial y educativo.\n\n` +
-        `¿Deseas profundizar en algún concepto o herramienta específica?`,
+        `*(💡 Tip: Para resolver código específico o consultas técnicas en vivo, conecta tu clave \`GEMINI_API_KEY\` en Vercel).*`,
       sugerencias: [
         '¿Cuántos cursos hay de tipo docente y profesional?',
         '¿Qué cursos se ofrecen para Sistemas y Computación?',
-        'Fechas de cursos de la convocatoria actual',
+        '¿Cómo conecto la API de Gemini?',
       ],
     }
   }
 
-  // Respuesta general y bienvenida de AIBot (atiende tanto base de datos como preguntas abiertas)
+  // 18. Respuesta general y bienvenida de AIBot (atiende tanto base de datos como preguntas abiertas)
   return {
     tipoRespuesta: 'general',
     texto: `Hola, soy **AIBot**, el asistente inteligente institucional de Actualización Docente del Instituto Tecnológico de Durango (ITD).\n\n` +
-      `Estoy preparado tanto para responder **preguntas generales** (conceptos didácticos, ciencia, tecnología, redacción y consultas cotidianas) como para brindarte datos exactos de la **base de datos oficial** del ITD:\n\n` +
-      `• 📅 **Fechas de cursos y periodos de la convocatoria.**\n` +
-      `• 🏢 **¿Qué cursos se ofrecen para determinado departamento?** (Sistemas, Industrial, Tierra, etc.).\n` +
-      `• 📄 **Descarga de Reportes y Gráficas de Evolución en PDF.**\n` +
-      `• 📈 **Datos de reportes actuales e históricos (2022 a 2026).**\n` +
-      `• 📊 **Datos del dashboard institucional y métricas demográficas.**\n` +
-      `• 📚 **¿Cuántos cursos hay de tipo docente y profesional?**\n` +
-      `• 👥 **¿Cuántas mujeres y hombres participan?** (Estadísticas por género).\n` +
-      `• 📋 **Participación en encuestas de opinión y rezago docente.**\n\n` +
-      `¿En qué puedo apoyarte hoy?`,
+      `He recibido tu consulta. Puedo ayudarte con información de la **base de datos oficial** o temas académicos:\n\n` +
+      `• 📢 **Estado de Convocatoria:** Consulta si la nueva convocatoria está abierta o si hay cursos registrados.\n` +
+      `• 📅 **Fechas y Periodos:** Conoce las fechas estimadas de los periodos intersemestrales.\n` +
+      `• 🏢 **Cursos por Departamento:** Consulta la oferta para Sistemas, Industrial, Tierra, Química, etc.\n` +
+      `• 📄 **Reportes Oficiales:** Cómo descargar el reporte de evolución y gráficas en PDF (2022-2026).\n` +
+      `• 📊 **Métricas Demográficas y Dashboard:** Consulta estadísticas de equidad de género, encuestas y rezago docente.\n` +
+      `• 🌐 **Preguntas Generales y del Internet:** Conecta tu \`GEMINI_API_KEY\` en Vercel para respuestas libres ilimitadas.\n\n` +
+      `¿En qué puedo apoyarte específicamente?`,
     sugerencias: [
+      '¿Aún no está abierta la nueva convocatoria?',
       '¿Cuáles son las fechas de los cursos?',
       '¿Cómo descargo el reporte de evolución en PDF?',
       '¿Cuántos cursos hay de tipo docente y profesional?',
-      '¿Cuántas mujeres y hombres participan?',
-      '¿Qué departamento participa más en encuestas?',
+      '¿Cómo conecto la API de Gemini para preguntas generales?',
     ],
   }
 }
+

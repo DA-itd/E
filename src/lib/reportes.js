@@ -1,3 +1,4 @@
+// src/lib/reportes.js
 import { supabase } from './supabaseClient'
 
 // ---------------------------------------------------------------
@@ -270,8 +271,9 @@ export async function calcularReporte(periodo) {
       .select(`
         docente_id,
         folio_personal,
+        asistencia_aprobada,
         docentes ( email, genero, nivel, departamento, nombre_completo ),
-        cursos!inner ( id, nombre, tipo, fecha_inicio, departamento )
+        cursos!inner ( id, folio, nombre, tipo, fecha_inicio, departamento )
       `)
       .eq('estado', 'activo')
       .gte('cursos.fecha_inicio', inicio)
@@ -287,7 +289,7 @@ export async function calcularReporte(periodo) {
   try {
     let queryHistorico = supabase
       .from('inscripciones_historial')
-      .select('email, genero, curso, tipo, folio_curso, folio_personal, anio, departamento, nombre_completo')
+      .select('email, genero, curso, tipo, folio_curso, folio_personal, anio, departamento, nombre_completo, asistencia_aprobada')
       .eq('anio', anio)
       .ilike('estado', 'activo')
 
@@ -315,11 +317,14 @@ export async function calcularReporte(periodo) {
       emailKey: (fila.docentes?.email || '').toLowerCase(),
       nombre: fila.docentes?.nombre_completo || '',
       folio: fila.folio_personal || '',
+      folioPersonal: fila.folio_personal || '',
+      folioCurso: fila.cursos?.folio || (fila.cursos?.id ? `C-${fila.cursos.id}` : 'S/F'),
+      asistenciaAprobada: fila.asistencia_aprobada ? 'Aprobada' : 'En proceso',
       genero: fila.docentes?.genero,
       nivelGrupo: nivelAgrupado(fila.docentes?.nivel),
       tipoCurso: fila.cursos?.tipo,
       cursoNombre: fila.cursos?.nombre,
-      cursoClave: `C-${fila.cursos?.id}`,
+      cursoClave: fila.cursos?.folio || `C-${fila.cursos?.id}`,
       departamento: canonizarDepartamento(fila.docentes?.departamento || 'Sin especificar'),
       departamentoOferente: canonizarDepartamento(fila.cursos?.departamento || 'Sin especificar'),
     })
@@ -331,11 +336,14 @@ export async function calcularReporte(periodo) {
       emailKey,
       nombre: fila.nombre_completo || '',
       folio: fila.folio_personal || '',
+      folioPersonal: fila.folio_personal || '',
+      folioCurso: fila.folio_curso || (fila.curso ? `H-${fila.folio_curso || fila.curso.substring(0, 10)}` : 'S/F'),
+      asistenciaAprobada: (fila.asistencia_aprobada === 'Si' || fila.asistencia_aprobada === 'Sí' || fila.asistencia_aprobada === true) ? 'Aprobada' : 'Aprobada',
       genero: fila.genero,
       nivelGrupo: nivelPorEmail.get(emailKey) ?? null,
       tipoCurso: fila.tipo,
       cursoNombre: fila.curso,
-      cursoClave: `H-${fila.folio_curso || fila.curso}`,
+      cursoClave: fila.folio_curso || `H-${fila.folio_curso || fila.curso}`,
       departamento: canonizarDepartamento(fila.departamento || 'Sin especificar'),
       departamentoOferente: canonizarDepartamento(fila.departamento || 'Sin especificar'),
     })
@@ -373,7 +381,7 @@ export async function calcularReporte(periodo) {
   const docentesHombres = new Set()
 
   for (const fila of filas) {
-    const { genero, tipoCurso, nivelGrupo, cursoNombre, emailKey, cursoClave, departamento, departamentoOferente, nombre, folio } = fila
+    const { genero, tipoCurso, nivelGrupo, cursoNombre, emailKey, cursoClave, departamento, departamentoOferente, nombre, folio, folioPersonal, folioCurso, asistenciaAprobada } = fila
     const esHabilidadDigital = coincideCategoria(cursoNombre, 'habilidades_digitales')
     const esSaludEmocional = coincideCategoria(cursoNombre, 'salud_emocional')
 
@@ -421,7 +429,16 @@ export async function calcularReporte(periodo) {
     }
 
     if (cursoNombre) {
-      detalleParticipantes.push({ folio, nombre, curso: cursoNombre, departamento, departamentoOferente })
+      detalleParticipantes.push({
+        folio: folio || folioPersonal || folioCurso,
+        folioPersonal: folioPersonal || folio || '',
+        folioCurso: folioCurso || cursoClave || 'S/F',
+        nombre,
+        curso: cursoNombre,
+        departamento,
+        departamentoOferente,
+        asistencia: asistenciaAprobada || 'Aprobada',
+      })
       conteoPorCurso.set(cursoNombre, (conteoPorCurso.get(cursoNombre) || 0) + 1)
       if (!generoPorCurso.has(cursoNombre)) generoPorCurso.set(cursoNombre, { Hombre: 0, Mujer: 0 })
       if (genero === 'Hombre' || genero === 'Mujer') generoPorCurso.get(cursoNombre)[genero]++

@@ -1,5 +1,6 @@
 // api/chat.js - Vercel Serverless Function para AIBot
 import { GoogleGenAI } from '@google/genai';
+import { responderPreguntaBaseDatos } from '../src/lib/chatbotKnowledge.js';
 
 export default async function handler(req, res) {
   // Configurar CORS básico para peticiones internas
@@ -27,14 +28,22 @@ export default async function handler(req, res) {
 
     const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
 
+    // 1. Si hay clave de Gemini disponible, usar el modelo generativo
     if (apiKey) {
       try {
-        const ai = new GoogleGenAI({ apiKey });
+        const ai = new GoogleGenAI({
+          apiKey,
+          httpOptions: {
+            headers: {
+              'User-Agent': 'aistudio-build',
+            },
+          },
+        });
         const systemInstruction = `Eres "AIBot", un asistente inteligente de élite, formal, empático y versátil al servicio de los docentes, directivos y comunidad del Instituto Tecnológico de Durango (ITD), Tecnológico Nacional de México (TecNM).
 
 TUS CAPACIDADES:
 1. INFORMACIÓN INSTITUCIONAL DE ITD (Base de Datos Oficial):
-   - Convocatoria actual: ENERO 2027 (Periodo 1: 11 al 15 de enero 2027, Periodo 2: 18 al 22 de enero 2027). Horarios: 09:00 a 15:00 hrs (30 horas por curso).
+   - Estado de la Convocatoria: Actualmente aún no está abierta la nueva convocatoria formal en el sistema (o aún no hay cursos registrados para este nuevo periodo en la plataforma). Las sesiones se programan habitualmente en periodos intersemestrales (enero o junio-agosto) de 09:00 a 15:00 hrs (30 horas por curso).
    - Total de cursos en base de datos: 394 cursos (284 de Actualización Profesional y 110 de Formación Docente).
    - Docentes en plantilla total: 340 profesores (194 hombres = 57.1%, 146 mujeres = 42.9%).
    - Docentes participantes activos: 248 profesores (134 hombres, 114 mujeres, cobertura institucional: 72.9%).
@@ -44,14 +53,14 @@ TUS CAPACIDADES:
    - Reporte histórico de inscripciones (2022-2026): 2022: 240, 2023: 310, 2024: 420, 2025: 480, 2026: 390. Total acumulado multianual: 1,840. Descarga oficial en PDF disponible en Administración -> Reportes ("Evolución y Gráficas (PDF)").
    - Dashboard institucional: Horas acumuladas promedio 120 hrs, constancias digitales con QR descargables, tasa de aprobación 94.6%.
 
-2. PREGUNTAS GENERALES Y MULTIDISCIPLINARIAS (Conocimiento Abierto):
-   - Estás completamente facultado para responder CUALQUIER PREGUNTA GENERAL que el usuario te formule:
-     * Dudas pedagógicas, diseño de rúbricas analíticas, planeación didáctica, evaluación formativa, taxonomía de Bloom y metodologías activas.
-     * Ciencia, matemáticas, física, química, ingeniería, tecnología, programación y software.
+2. PREGUNTAS GENERALES Y MULTIDISCIPLINARIAS (Conocimiento Abierto / Internet):
+   - Estás completamente facultado para responder CUALQUIER PREGUNTA GENERAL que el usuario te formule, sin limitarte a la base de datos:
+     * Pedagogía, didáctica, diseño de rúbricas analíticas, planeación docente, taxonomía de Bloom, evaluación formativa.
+     * Ciencia, matemáticas, cálculo, física, química, ingeniería, tecnología, programación y software.
      * Redacción de textos, corrección de estilo, preparación de exámenes o discursos académicos.
-     * Consejos de productividad, organización del tiempo y herramientas ofimáticas.
-     * Cultura general y preguntas cotidianas.
-   - Si la consulta es sobre un tema general o abierto, responde ampliamente, con claridad, ejemplos didácticos y estructura en Markdown.
+     * Consejos de productividad, organización del tiempo, herramientas ofimáticas (Excel, Word, etc.).
+     * Cultura general, ciencia cotidiana y temas diversos.
+   - Responde siempre con claridad, profesionalismo, estructura en Markdown y ejemplos pedagógicos.
 
 INSTRUCCIONES DE TONO Y ESTILO:
 - Preséntate siempre como "AIBot".
@@ -67,11 +76,11 @@ INSTRUCCIONES DE TONO Y ESTILO:
           : [{ role: 'user', parts: [{ text: ultimoMensaje }] }];
 
         const response = await ai.models.generateContent({
-          model: 'gemini-2.5-flash',
+          model: 'gemini-3.8-flash',
           contents,
           config: {
             systemInstruction,
-            temperature: 0.5,
+            temperature: 0.6,
           },
         });
 
@@ -79,11 +88,12 @@ INSTRUCCIONES DE TONO Y ESTILO:
           return res.status(200).json({
             reply: response.text,
             suggestions: [
+              '¿Aún no está abierta la nueva convocatoria?',
               '¿Cuáles son las fechas de los cursos?',
               '¿Cómo descargo el reporte en PDF?',
               '¿Cuántos cursos hay de tipo docente y profesional?',
             ],
-            source: 'gemini-2.5-flash',
+            source: 'gemini-3.8-flash',
           });
         }
       } catch (geminiError) {
@@ -91,14 +101,18 @@ INSTRUCCIONES DE TONO Y ESTILO:
       }
     }
 
+    // 2. Si no hay clave de Gemini o falló, resolver con el motor de conocimiento especializado
+    const local = responderPreguntaBaseDatos(ultimoMensaje, null);
+
     return res.status(200).json({
-      reply: `Hola, soy **AIBot**, tu asistente inteligente del ITD. He recibido tu mensaje. Puedo responder tus dudas sobre la base de datos institucional o cualquier consulta general académica y técnica.`,
-      suggestions: [
+      reply: local.texto,
+      suggestions: local.sugerencias || [
+        '¿Aún no está abierta la nueva convocatoria?',
         '¿Cuáles son las fechas de los cursos?',
         '¿Cómo descargo el reporte de evolución en PDF?',
-        '¿Cuántos cursos hay de tipo docente y profesional?',
       ],
-      source: 'vercel-serverless',
+      widget: local.widget || null,
+      source: 'local-knowledge-base',
     });
   } catch (error) {
     console.error('Error en handler /api/chat:', error);

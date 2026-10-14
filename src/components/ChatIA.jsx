@@ -145,6 +145,7 @@ export default function ChatIA({
   }
 
   const preguntasFrecuentes = [
+    { label: '📢 Convocatoria y Cursos', query: '¿Aún no está abierta la nueva convocatoria o aún no hay cursos registrados?' },
     { label: '📅 Fechas de cursos', query: '¿Cuáles son las fechas de los cursos de la convocatoria actual?' },
     { label: '🏢 Cursos por departamento', accion: () => setDeptoFiltroModal(true) },
     { label: '📄 Reporte en PDF (2022-2026)', query: '¿Cómo descargo el reporte de evolución y gráficas en PDF?' },
@@ -154,8 +155,8 @@ export default function ChatIA({
     { label: '🏆 ¿Quién participa más?', query: '¿Qué departamento participa más en cursos?' },
     { label: '⚠️ Docentes sin participar', query: '¿Cuántos docentes no participan en ningún curso?' },
     { label: '📈 Histórico 2022-2026', query: '¿Cuáles son los datos de reportes actuales e históricos de inscripciones?' },
-    { label: '📊 Dashboard institucional', query: 'Dame un resumen de los datos del dashboard institucional' },
     { label: '📊 Métricas y Demografía', query: 'Muestra la visualización demográfica y métricas docentes' },
+    { label: '🌐 Conectar API / Internet', query: '¿Cómo conecto la API de Gemini para responder preguntas generales o del internet?' },
   ]
 
   return (

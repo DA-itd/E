@@ -184,17 +184,6 @@ export default function MenuPrincipal({ docente, esAdmin, onIr }) {
               </svg>
             </button>
 
-            {/* Acceso Directo a Chat IA */}
-            <button
-              type="button"
-              onClick={() => onIr('chat')}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1B396A] hover:bg-blue-900 text-white text-xs font-bold shadow-xs transition-all border border-amber-400/50 cursor-pointer"
-              title="Abrir Asistente Chat IA (AIBot)"
-            >
-              <span className="text-sm">🤖</span>
-              <span className="hidden sm:inline">Chat IA</span>
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            </button>
 
             {/* Pastilla de Usuario */}
             <div className="relative">
@@ -895,19 +884,6 @@ export default function MenuPrincipal({ docente, esAdmin, onIr }) {
           </button>
         </div>
 
-        {/* Botón Flotante AIBot */}
-        <button
-          type="button"
-          onClick={() => onIr('chat')}
-          className="fixed bottom-6 right-6 z-40 bg-[#1B396A] hover:bg-blue-950 text-white p-3.5 sm:px-5 sm:py-3.5 rounded-full shadow-2xl border-2 border-amber-400 flex items-center gap-2.5 transition-all hover:scale-105 cursor-pointer group"
-          title="Abrir Asistente Chat IA (AIBot)"
-        >
-          <span className="text-xl group-hover:rotate-12 transition-transform">🤖</span>
-          <span className="text-xs font-bold tracking-wide hidden sm:inline">
-            Chat IA Institucional
-          </span>
-          <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-        </button>
 
       </main>
 

@@ -33,16 +33,24 @@ async function startServer() {
       // Primero calcular la respuesta de la base de datos institucional
       const respuestaLocal = responderPreguntaBaseDatos(ultimoMensaje, null);
 
-      // Si hay GEMINI_API_KEY configurada, enriquecer con Gemini
-      if (process.env.GEMINI_API_KEY) {
+      // Si hay GEMINI_API_KEY o VITE_GEMINI_API_KEY configurada, enriquecer con Gemini
+      const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
+      if (apiKey) {
         try {
-          const ai = new GoogleGenAI();
+          const ai = new GoogleGenAI({
+            apiKey,
+            httpOptions: {
+              headers: {
+                'User-Agent': 'aistudio-build',
+              },
+            },
+          });
           const systemInstruction = `Eres "AIBot", un asistente inteligente de élite, formal, empático y versátil al servicio de los docentes, directivos y comunidad del Instituto Tecnológico de Durango (ITD), Tecnológico Nacional de México (TecNM).
 
 TUS CAPACIDADES:
 1. INFORMACIÓN INSTITUCIONAL DE ITD (Base de Datos Oficial):
    Tienes acceso directo a todos los datos verificados del sistema de Actualización Docente del ITD:
-   - Convocatoria actual: ENERO 2027 (Periodo 1: 11 al 15 de enero 2027, Periodo 2: 18 al 22 de enero 2027). Horarios: 09:00 a 15:00 hrs (30 horas por curso).
+   - Convocatoria actual: Actualmente aún no está abierta la nueva convocatoria formal en el sistema (o aún no hay cursos registrados para este nuevo ciclo en la plataforma). Las sesiones se programan habitualmente en periodos intersemestrales (enero o junio-agosto) de 09:00 a 15:00 hrs (30 horas curriculares acreditables ante TecNM).
    - Total de cursos en base de datos: 394 cursos (284 de Actualización Profesional y 110 de Formación Docente).
    - Docentes en plantilla total: 340 profesores (194 hombres = 57.1%, 146 mujeres = 42.9%).
    - Docentes participantes activos: 248 profesores (134 hombres, 114 mujeres, cobertura institucional: 72.9%).
@@ -67,13 +75,13 @@ TUS CAPACIDADES:
    - Dashboard institucional: Horas acumuladas promedio 120 hrs, constancias digitales con QR descargables, tasa de aprobación 94.6%.
    - Visualización Demográfica y Métricas: Panel interactivo con estadísticas de género, acreditación y departamentos.
 
-2. PREGUNTAS GENERALES Y MULTIDISCIPLINARIAS (Conocimiento Abierto):
+2. PREGUNTAS GENERALES Y MULTIDISCIPLINARIAS (Conocimiento Abierto / Internet):
    - Estás completamente facultado para responder CUALQUIER PREGUNTA GENERAL que el usuario te formule, sin limitarte a la base de datos:
      * Dudas pedagógicas, diseño de rúbricas analíticas, planeación didáctica, evaluación formativa, taxonomía de Bloom y metodologías activas.
      * Ciencia, matemáticas, física, química, ingeniería, tecnología, programación y software.
      * Redacción de textos, corrección de estilo, preparación de exámenes o discursos académicos.
      * Consejos de productividad, organización del tiempo, herramientas ofimáticas (Excel, Word, etc.).
-     * Preguntas cotidianas y cultura general.
+     * Preguntas cotidianas, cultura general e información actual del internet.
    - Si la consulta es sobre un tema general o abierto, responde ampliamente, con claridad, ejemplos didácticos y estructura en Markdown.
 
 INSTRUCCIONES DE TONO Y ESTILO:
@@ -90,11 +98,11 @@ INSTRUCCIONES DE TONO Y ESTILO:
             : [{ role: 'user', parts: [{ text: ultimoMensaje }] }];
 
           const response = await ai.models.generateContent({
-            model: 'gemini-2.5-flash',
+            model: 'gemini-3.8-flash',
             contents,
             config: {
               systemInstruction,
-              temperature: 0.5,
+              temperature: 0.6,
             },
           });
 
@@ -103,7 +111,7 @@ INSTRUCCIONES DE TONO Y ESTILO:
               reply: response.text,
               suggestions: respuestaLocal.sugerencias,
               widget: respuestaLocal.widget,
-              source: 'gemini-2.5-flash',
+              source: 'gemini-3.8-flash',
             });
           }
         } catch (geminiError: any) {
