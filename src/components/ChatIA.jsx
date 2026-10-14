@@ -98,9 +98,23 @@ export default function ChatIA({
               }
             }
           }
+        } else {
+          // Si el servidor devolvió un mensaje diagnóstico (ej. 400, 500 con json)
+          try {
+            const errJson = await res.json()
+            if (errJson && errJson.reply) {
+              respuestaFinal = {
+                texto: errJson.reply,
+                sugerencias: errJson.suggestions || [],
+                widget: null,
+              }
+            }
+          } catch {
+            // Ignorar si no es json
+          }
         }
       } catch (errApi) {
-        // Fallback local instantáneo y garantizado
+        // Fallback local instantáneo
         console.warn('Backend API proxy en espera, usando motor de conocimiento ITD:', errApi)
       }
 

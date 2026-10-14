@@ -1,5 +1,5 @@
 // src/lib/reportes.js
-import { supabase } from './supabaseClient'
+import { supabase } from './supabaseClient.js'
 
 // ---------------------------------------------------------------
 // Determina el rango de fechas (mes exacto) según el periodo elegido.

@@ -98,10 +98,48 @@ INSTRUCCIONES DE TONO Y ESTILO:
         }
       } catch (geminiError) {
         console.warn('Fallo Gemini en Vercel Serverless:', geminiError?.message || geminiError);
+        const localTest = responderPreguntaBaseDatos(ultimoMensaje, null);
+        if (localTest.tipoRespuesta === 'general') {
+          return res.status(200).json({
+            reply: `⚠️ **Aviso de Conexión con Gemini:**\n\n` +
+              `Intenté consultar a Google Gemini pero el servicio devolvió el siguiente aviso:\n\n` +
+              `> *${geminiError?.message || 'Clave no válida o error al invocar modelo'}*\n\n` +
+              `💡 **Diagnóstico:**\n` +
+              `• Revisa tu clave en [Google AI Studio](https://aistudio.google.com/app/apikey). Las claves oficiales de Gemini para desarrolladores inician con \`AIzaSy...\`.\n` +
+              `• Asegúrate de haber asignado la variable \`GEMINI_API_KEY\` a todos los entornos (*Production*, *Preview*) y haber hecho un **Redeploy** en Vercel.`,
+            suggestions: [
+              '¿Aún no está abierta la nueva convocatoria?',
+              '¿Cuáles son las fechas de los cursos?',
+              '¿Cómo descargo el reporte de evolución en PDF?',
+            ],
+            source: 'gemini-error-diagnostic',
+          });
+        }
+      }
+    } else {
+      // Si no hay apiKey y el usuario preguntó algo general
+      const localTest = responderPreguntaBaseDatos(ultimoMensaje, null);
+      if (localTest.tipoRespuesta === 'general') {
+        return res.status(200).json({
+          reply: `⚠️ **Variable de entorno GEMINI_API_KEY no detectada en Vercel:**\n\n` +
+            `El servidor de Vercel aún no tiene activa la variable \`GEMINI_API_KEY\` para este despliegue.\n\n` +
+            `**Para activarla:**\n` +
+            `1. Ve a tu proyecto en Vercel → **Settings** → **Environment Variables**.\n` +
+            `2. Verifica que el nombre sea exactamente \`GEMINI_API_KEY\` y que estén marcadas las casillas **Production** y **Preview**.\n` +
+            `3. Ve a la pestaña **Deployments**, haz clic en los tres puntos \`...\` del último despliegue y selecciona **Redeploy**.\n\n` +
+            `*(Las consultas sobre la base de datos de actualización docente del ITD continúan disponibles normalmente).*`,
+          suggestions: [
+            '¿Aún no está abierta la nueva convocatoria?',
+            '¿Cuáles son las fechas de los cursos?',
+            '¿Cómo descargo el reporte de evolución en PDF?',
+            '¿Cuántos cursos hay de tipo docente y profesional?',
+          ],
+          source: 'missing-gemini-key',
+        });
       }
     }
 
-    // 2. Si no hay clave de Gemini o falló, resolver con el motor de conocimiento especializado
+    // 2. Si es una consulta institucional de base de datos, resolver con el motor ITD
     const local = responderPreguntaBaseDatos(ultimoMensaje, null);
 
     return res.status(200).json({

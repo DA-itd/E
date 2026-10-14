@@ -1,6 +1,5 @@
-// src/lib/chatbotKnowledge.js
-import { supabase } from './supabaseClient'
-import { canonizarDepartamento } from './reportes'
+import { supabase } from './supabaseClient.js'
+import { canonizarDepartamento } from './reportes.js'
 
 export const ITD_DEPARTAMENTOS_CATALOGO = [
   'DEPARTAMENTO DE SISTEMAS Y COMPUTACION',

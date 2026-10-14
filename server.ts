@@ -116,7 +116,29 @@ INSTRUCCIONES DE TONO Y ESTILO:
           }
         } catch (geminiError: any) {
           console.warn('Fallo llamada Gemini, utilizando respuesta de motor local:', geminiError?.message || geminiError);
+          if (respuestaLocal.tipoRespuesta === 'general') {
+            return res.json({
+              reply: `⚠️ **Aviso de Conexión con Gemini:**\n\n` +
+                `Intenté consultar a Google Gemini pero el servicio devolvió el siguiente aviso:\n\n` +
+                `> *${geminiError?.message || 'Clave no válida o error al invocar modelo'}*\n\n` +
+                `💡 **Diagnóstico:**\n` +
+                `• Revisa tu clave en [Google AI Studio](https://aistudio.google.com/app/apikey). Las claves oficiales de Gemini para desarrolladores inician con \`AIzaSy...\`.\n` +
+                `• Asegúrate de haber asignado la variable \`GEMINI_API_KEY\` en tu archivo \`.env\` o en Vercel.`,
+              suggestions: respuestaLocal.sugerencias,
+              widget: null,
+              source: 'gemini-error-diagnostic',
+            });
+          }
         }
+      } else if (respuestaLocal.tipoRespuesta === 'general') {
+        return res.json({
+          reply: `⚠️ **Variable de entorno GEMINI_API_KEY no detectada:**\n\n` +
+            `El servidor aún no tiene configurada la variable \`GEMINI_API_KEY\`.\n\n` +
+            `Para activarla, agrega \`GEMINI_API_KEY=tu_clave\` en tu archivo \`.env\` (en local) o en **Settings → Environment Variables** en Vercel.`,
+          suggestions: respuestaLocal.sugerencias,
+          widget: null,
+          source: 'missing-gemini-key',
+        });
       }
 
       // Respuesta local fundamentada en base de datos
