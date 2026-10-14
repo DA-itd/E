@@ -216,6 +216,14 @@ export default function ChatIA({
         }
       }
 
+      const debeMostrarPowerBI =
+        Boolean(respuestaFinal.mostrarPowerBI) ||
+        respuestaFinal.widget === 'powerbi_card' ||
+        texto.toLowerCase().includes('powerbi') ||
+        texto.toLowerCase().includes('power bi') ||
+        texto.toLowerCase().includes('demografi') ||
+        texto.toLowerCase().includes('metricas')
+
       const mensajeAsistente = {
         id: `assistant-${Date.now()}`,
         role: 'assistant',
@@ -223,7 +231,7 @@ export default function ChatIA({
         texto: respuestaFinal.texto,
         sugerencias: respuestaFinal.sugerencias || [],
         widget: respuestaFinal.widget,
-        mostrarPowerBI: respuestaFinal.mostrarPowerBI,
+        mostrarPowerBI: debeMostrarPowerBI,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       }
 
@@ -293,11 +301,19 @@ export default function ChatIA({
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => enviarMensaje('Muestra la visualización demográfica y métricas docentes en PowerBI')}
+              className="text-xs bg-amber-400 hover:bg-amber-300 text-slate-900 font-bold px-3 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer flex items-center gap-1.5"
+              title="Abrir panel interactivo de PowerBI con métricas del ciclo 2026"
+            >
+              <span>📊 PowerBI (2026)</span>
+            </button>
             {esAdmin && (
               <button
                 type="button"
                 onClick={() => setBuzonModal(true)}
-                className="text-xs bg-amber-400 hover:bg-amber-300 text-slate-900 font-bold px-3 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer flex items-center gap-1.5"
+                className="text-xs bg-blue-900 hover:bg-blue-800 text-amber-300 border border-amber-400/40 font-bold px-3 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer flex items-center gap-1.5"
                 title="Ver preguntas no resueltas de docentes para retroalimentar el sistema"
               >
                 <span>📥 Buzón Dudas</span>
