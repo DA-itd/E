@@ -24,7 +24,14 @@ const CONMEMORACIONES_MES = {
   11: { lema: 'Mes de la Fraternidad y Cierre de Ciclo Institucional', icono: '✨', bg: '#0F2942' }, // Diciembre (Azul Noche)
 }
 
-export default function MenuPrincipal({ docente, esAdmin, onIr }) {
+export default function MenuPrincipal({
+  docente,
+  esAdmin,
+  esUsuarioProyectosDocencia = false,
+  mostrarTarjetaProyectos = false,
+  departamentoProyectosDocencia = '',
+  onIr,
+}) {
   const [estadisticas, setEstadisticas] = useState({
     cursosRealizados: 12,
     constanciasDisponibles: 8,
@@ -206,7 +213,7 @@ export default function MenuPrincipal({ docente, esAdmin, onIr }) {
                     Hola, {primerNombre}
                   </p>
                   <p className={`text-[10px] font-medium ${esNoche ? 'text-slate-400' : 'text-slate-500'}`}>
-                    {esAdmin ? 'Administrador' : 'Docente'} ▾
+                    {esAdmin ? 'Administrador' : esUsuarioProyectosDocencia ? 'Proyectos de Docencia' : 'Docente'} ▾
                   </p>
                 </div>
               </button>
@@ -760,6 +767,49 @@ export default function MenuPrincipal({ docente, esAdmin, onIr }) {
 
               <span className={`text-xl font-bold transition-all group-hover:translate-x-1 ${
                 esNoche ? 'text-slate-400 group-hover:text-teal-300' : 'text-slate-400 group-hover:text-teal-800'
+              }`}>
+                →
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* ======================================================================= */}
+        {/* 3.4b. ACCESO A PROYECTOS DE DOCENCIA / LISTAS DE ASISTENCIA             */}
+        {/* ======================================================================= */}
+        {mostrarTarjetaProyectos && (
+          <div className="space-y-3">
+            <div
+              onClick={() => onIr('proyectos-docencia')}
+              className={`group rounded-2xl border p-5 transition-all flex items-center justify-between cursor-pointer ${
+                esNoche
+                  ? 'bg-gradient-to-r from-[#132247] via-[#1c2e5a] to-[#132247] border-emerald-800 hover:border-emerald-600 shadow-none'
+                  : 'bg-gradient-to-r from-emerald-50/90 via-teal-50/60 to-blue-50/60 border-emerald-200 hover:border-emerald-400 shadow-xs hover:shadow-md'
+              }`}
+            >
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 rounded-xl bg-emerald-700 text-white flex items-center justify-center text-2xl shrink-0 shadow-xs">
+                  📋
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className={`font-serif text-base font-bold transition-colors ${
+                      esNoche ? 'text-white group-hover:text-emerald-300' : 'text-[#1B396A] group-hover:text-emerald-800'
+                    }`}>
+                      Proyectos de Docencia · Listas de Asistencia
+                    </h4>
+                    <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-full border border-emerald-300">
+                      {departamentoProyectosDocencia || docente?.departamento}
+                    </span>
+                  </div>
+                  <p className={`text-xs mt-0.5 ${esNoche ? 'text-slate-300' : 'text-slate-600'}`}>
+                    Consulta los cursos de tu departamento y descarga las listas oficiales de asistencia (PDF / Excel).
+                  </p>
+                </div>
+              </div>
+
+              <span className={`text-xl font-bold transition-all group-hover:translate-x-1 ${
+                esNoche ? 'text-slate-400 group-hover:text-emerald-300' : 'text-slate-400 group-hover:text-emerald-800'
               }`}>
                 →
               </span>

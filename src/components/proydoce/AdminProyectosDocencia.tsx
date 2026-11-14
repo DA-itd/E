@@ -153,8 +153,9 @@ export default function AdminProyectosDocencia({
   const [cargando, setCargando] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Permisos Departamentales persistidos
+  // Permisos Departamentales persistidos en Supabase
   const [permisosDeptos, setPermisosDeptos] = useState<any[]>([]);
+  const [usuariosLocalesPendientes, setUsuariosLocalesPendientes] = useState<any[]>([]);
   const [nuevoEmail, setNuevoEmail] = useState('');
   const [nuevoNombre, setNuevoNombre] = useState('');
   const [nuevoDepto, setNuevoDepto] = useState(DEPARTAMENTOS_ITD[0]);
@@ -193,7 +194,7 @@ export default function AdminProyectosDocencia({
     cargarPermisos();
   }, [userEmail]);
 
-  // Carga directa de Supabase o almacenamiento sincronizado
+  // Carga directa de Supabase
   async function cargarCursosReales() {
     setCargando(true);
     setErrorMsg('');
@@ -213,17 +214,69 @@ export default function AdminProyectosDocencia({
     }
   }
 
-  // Carga de permisos
+  // Carga de permisos desde Supabase (+ detección de registros previos en localStorage)
   async function cargarPermisos() {
     try {
-      const raw = localStorage.getItem('itd_permisos_departamentos');
-      if (raw) setPermisosDeptos(JSON.parse(raw));
+      const { data, error } = await supabase
+        .from('proyectos_docencia_usuarios')
+        .select('*')
+        .order('creado_el', { ascending: false });
+
+      if (error) throw error;
+      const listaBD = data || [];
+      setPermisosDeptos(listaBD);
+
+      try {
+        const raw = localStorage.getItem('itd_permisos_departamentos');
+        if (raw) {
+          const locales = JSON.parse(raw);
+          const emailsBD = new Set(listaBD.map((u: any) => u.email?.trim().toLowerCase()));
+          const faltantes = locales.filter(
+            (u: any) => u.email && !emailsBD.has(u.email.trim().toLowerCase())
+          );
+          setUsuariosLocalesPendientes(faltantes);
+        } else {
+          setUsuariosLocalesPendientes([]);
+        }
+      } catch {
+        setUsuariosLocalesPendientes([]);
+      }
     } catch (e) {
-      console.error('Error al leer permisos locales:', e);
+      console.error('Error al leer permisos desde Supabase:', e);
     }
   }
 
-  function handleGuardarPermiso(e: React.FormEvent) {
+  async function handleMigrarLocales() {
+    if (usuariosLocalesPendientes.length === 0) return;
+    setGuardandoPermiso(true);
+    setMensajeExito('');
+    try {
+      const filas = usuariosLocalesPendientes.map((u) => ({
+        email: u.email.trim().toLowerCase(),
+        nombre_completo: (u.nombre_completo || '').trim().toUpperCase(),
+        departamento: u.departamento,
+        rol: 'JEFE_DEPARTAMENTO',
+        activo: true,
+      }));
+
+      const { error } = await supabase
+        .from('proyectos_docencia_usuarios')
+        .upsert(filas, { onConflict: 'email' });
+
+      if (error) throw error;
+
+      setMensajeExito(`Se sincronizaron ${filas.length} usuario(s) a la base de datos.`);
+      setUsuariosLocalesPendientes([]);
+      await cargarPermisos();
+    } catch (err) {
+      console.error('Error al migrar usuarios a Supabase:', err);
+      alert('No se pudieron sincronizar los usuarios locales a Supabase.');
+    } finally {
+      setGuardandoPermiso(false);
+    }
+  }
+
+  async function handleGuardarPermiso(e: React.FormEvent) {
     e.preventDefault();
     setMensajeExito('');
     const emailLimpo = nuevoEmail.trim().toLowerCase();
@@ -236,31 +289,54 @@ export default function AdminProyectosDocencia({
       return;
     }
 
-    const nuevoRegistro = {
-      id: String(Date.now()),
-      email: emailLimpo,
-      nombre_completo: nuevoNombre.trim().toUpperCase(),
-      departamento: nuevoDepto,
-      rol: 'JEFE_DEPARTAMENTO',
-      activo: true,
-      creado_el: new Date().toISOString(),
-    };
+    setGuardandoPermiso(true);
+    try {
+      const { data, error } = await supabase
+        .from('proyectos_docencia_usuarios')
+        .upsert(
+          {
+            email: emailLimpo,
+            nombre_completo: nuevoNombre.trim().toUpperCase(),
+            departamento: nuevoDepto,
+            rol: 'JEFE_DEPARTAMENTO',
+            activo: true,
+          },
+          { onConflict: 'email' }
+        )
+        .select()
+        .single();
 
-    const filtrados = permisosDeptos.filter((p) => p.email?.toLowerCase() !== emailLimpo);
-    const actualizados = [nuevoRegistro, ...filtrados];
-    setPermisosDeptos(actualizados);
-    localStorage.setItem('itd_permisos_departamentos', JSON.stringify(actualizados));
-    setMensajeExito(`Acceso autorizado para ${nuevoNombre.trim()} (${nuevoDepto})`);
-    setNuevoEmail('');
-    setNuevoNombre('');
+      if (error) throw error;
+
+      const filtrados = permisosDeptos.filter((p) => p.email?.toLowerCase() !== emailLimpo);
+      setPermisosDeptos([data, ...filtrados]);
+      setMensajeExito(`Acceso autorizado para ${nuevoNombre.trim()} (${nuevoDepto})`);
+      setNuevoEmail('');
+      setNuevoNombre('');
+    } catch (err) {
+      console.error('Error al guardar permiso en Supabase:', err);
+      alert('No se pudo registrar el usuario en Supabase.');
+    } finally {
+      setGuardandoPermiso(false);
+    }
   }
 
-  function handleEliminarPermiso(id: string, nombre: string) {
+  async function handleEliminarPermiso(id: string | number, nombre: string) {
     if (!confirm(`¿Dar de baja el acceso a las listas de asistencia para ${nombre}?`)) return;
-    const actualizados = permisosDeptos.filter((p) => p.id !== id);
-    setPermisosDeptos(actualizados);
-    localStorage.setItem('itd_permisos_departamentos', JSON.stringify(actualizados));
-    setMensajeExito(`Acceso revocado a ${nombre}`);
+    try {
+      const { error } = await supabase
+        .from('proyectos_docencia_usuarios')
+        .delete()
+        .eq('id', id);
+
+      if (error) throw error;
+
+      setPermisosDeptos((prev) => prev.filter((p) => p.id !== id));
+      setMensajeExito(`Acceso revocado a ${nombre}`);
+    } catch (err) {
+      console.error('Error al eliminar permiso en Supabase:', err);
+      alert('No se pudo dar de baja el acceso en Supabase.');
+    }
   }
 
   // Función para determinar si un curso pertenece a un periodo en curso / activo
@@ -291,9 +367,16 @@ export default function AdminProyectosDocencia({
     return true;
   }
 
+  // Para usuarios departamentales, restringir primero al departamento asignado
+  // para que los contadores y la vista vacía reflejen únicamente su departamento.
+  const cursosPorRol =
+    esUsuarioDepto && deptoAsignado
+      ? cursos.filter((c) => coincideDepartamento(c.departamento, deptoAsignado))
+      : cursos;
+
   // Separación clara entre cursos activos del periodo actual e historial de periodos cerrados
-  const cursosActivos = cursos.filter((c) => esCursoActivo(c));
-  const cursosHistorial = cursos.filter((c) => !esCursoActivo(c));
+  const cursosActivos = cursosPorRol.filter((c) => esCursoActivo(c));
+  const cursosHistorial = cursosPorRol.filter((c) => !esCursoActivo(c));
 
   const baseCursos = modoVista === 'activos' ? cursosActivos : cursosHistorial;
 
@@ -473,7 +556,7 @@ export default function AdminProyectosDocencia({
           </div>
 
           {/* MENSAJE EXCLUSIVO PARA USUARIOS DE DEPARTAMENTO SI ESTÁN EN CURSOS ACTIVOS */}
-          {esUsuarioDepto && modoVista === 'activos' && cursosActivos.length === 0 && (
+          {esUsuarioDepto && modoVista === 'activos' && cursosActivos.length === 0 && !cargando && (
             <div className="bg-white rounded-3xl border border-amber-200/80 bg-gradient-to-b from-white to-amber-50/20 shadow-sm p-8 sm:p-12 text-center space-y-4">
               <div className="w-16 h-16 mx-auto rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-3xl shadow-xs">
                 🏢
@@ -828,12 +911,28 @@ export default function AdminProyectosDocencia({
             </div>
           )}
 
+          {usuariosLocalesPendientes.length > 0 && (
+            <div className="p-4 bg-amber-50 border border-amber-300 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p className="text-xs text-amber-900">
+                Se detectaron <strong>{usuariosLocalesPendientes.length} usuario(s)</strong> guardados anteriormente en este navegador. Sincronízalos con Supabase para que tengan acceso desde cualquier cuenta.
+              </p>
+              <button
+                type="button"
+                onClick={handleMigrarLocales}
+                disabled={guardandoPermiso}
+                className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shrink-0"
+              >
+                ☁️ Sincronizar a Supabase
+              </button>
+            </div>
+          )}
+
           <div className="bg-white rounded-2xl border border-itd-navy/10 shadow-sm p-6 sm:p-8 space-y-4">
             <h3 className="font-display text-base font-semibold text-itd-navy">
               👤 Dar de Alta a Usuario para Ver Listas de su Departamento
             </h3>
             <p className="text-xs text-itd-navyDark/60">
-              Otorga acceso a jefes de departamento o coordinadores para consultar únicamente las listas oficiales del periodo actual de su área sin filtros adicionales.
+              Otorga acceso a jefes de departamento o coordinadores para consultar únicamente las listas oficiales de su área sin necesidad de agregarlos como administradores.
             </p>
 
             <form onSubmit={handleGuardarPermiso} className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2">
