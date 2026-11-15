@@ -7,7 +7,7 @@ const BASE = import.meta.env.BASE_URL?.endsWith('/') ? import.meta.env.BASE_URL 
 const LOGO_TECNM_LOCAL = `${BASE}logos/logo-tecnm.jpg`
 const LOGO_TECNM_REMOTE = 'https://raw.githubusercontent.com/DA-itd/E/main/public/logos/logo-tecnm.jpg'
 const FACHADA_ITD_LOCAL = `${BASE}FachadaITD.png`
-const FACHADA_ITD_REMOTE = 'https://github.com/DA-itd/E/blob/main/FachadaITD.png?raw=true'
+const FACHADA_ITD_REMOTE = 'https://raw.githubusercontent.com/DA-itd/E/main/public/FachadaITD.png'
 
 const CONMEMORACIONES_MES = {
   0: { lema: 'Inicio de Periodo y Actualización Docente', icono: '🎯', bg: '#1B396A' }, // Enero (Azul TecNM)
@@ -298,10 +298,10 @@ export default function MenuPrincipal({
           {/* Marca de agua de la fachada del ITD en la parte derecha */}
           <div className="absolute right-0 top-0 bottom-0 w-1/2 pointer-events-none overflow-hidden opacity-20">
             <img
-              src={FACHADA_ITD_REMOTE}
+              src={FACHADA_ITD_LOCAL}
               onError={(e) => {
-                if (e.currentTarget.src !== FACHADA_ITD_LOCAL) {
-                  e.currentTarget.src = FACHADA_ITD_LOCAL
+                if (e.currentTarget.src !== FACHADA_ITD_REMOTE) {
+                  e.currentTarget.src = FACHADA_ITD_REMOTE
                 }
               }}
               alt=""
