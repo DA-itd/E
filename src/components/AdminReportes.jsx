@@ -1,5 +1,10 @@
 import { useState, useEffect, useMemo } from 'react'
-import { calcularReporte, calcularHistoricoMultianual } from '../lib/reportes'
+import {
+  calcularReporte,
+  calcularHistoricoMultianual,
+  obtenerPadronInscritos,
+  CAMPOS_PADRON_INSCRITOS,
+} from '../lib/reportes'
 import * as XLSX from 'xlsx'
 import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
@@ -66,16 +71,73 @@ export default function AdminReportes() {
   const [regenerando, setRegenerando] = useState('') // clave de la fila/formato en proceso
 
   // Pestaña actual y filtros para la lista de asistencia
-  const [vista, setVista] = useState('oficio') // 'oficio' | 'asistencia' | 'tabla' | 'graficas' | 'participantes'
+  const [vista, setVista] = useState('oficio') // 'oficio' | 'asistencia' | 'inscritos' | 'tabla' | 'graficas' | 'participantes'
   const [filtroDepartamento, setFiltroDepartamento] = useState('')
   const [busquedaNombre, setBusquedaNombre] = useState('')
   const [filtroEstatusAsistencia, setFiltroEstatusAsistencia] = useState('')
+
+  // Estados y filtros para la descarga de Padrón de Inscritos (Excel, CSV y PDF)
+  const [padronAnio, setPadronAnio] = useState(String(ANIO_ACTUAL))
+  const [padronPeriodo, setPadronPeriodo] = useState('todos') // 'todos' | '1' | '2' | '3' | '4'
+  const [padronDepto, setPadronDepto] = useState('')
+  const [padronEstado, setPadronEstado] = useState('todos') // 'todos' | 'activo' | 'cancelado'
+  const [padronBusqueda, setPadronBusqueda] = useState('')
+  const [padronInscritos, setPadronInscritos] = useState([])
+  const [cargandoPadron, setCargandoPadron] = useState(false)
 
   useEffect(() => {
     cargarHistorialSupabase()
     // Generar reporte inicial al cargar
     generar()
   }, [])
+
+  useEffect(() => {
+    if (vista === 'inscritos') {
+      cargarPadronInscritos()
+    }
+  }, [vista, padronAnio, padronPeriodo])
+
+  async function cargarPadronInscritos() {
+    setCargandoPadron(true)
+    setErrorMsg('')
+    try {
+      const lista = await obtenerPadronInscritos({
+        anio: padronAnio,
+        periodo: padronPeriodo,
+        incluirCancelados: true,
+      })
+      setPadronInscritos(lista)
+    } catch (err) {
+      console.error(err)
+      setErrorMsg('No se pudo cargar el padrón de inscritos: ' + err.message)
+    } finally {
+      setCargandoPadron(false)
+    }
+  }
+
+  const deptosPadron = useMemo(() => {
+    const s = new Set(padronInscritos.map((r) => r.Departamento).filter(Boolean))
+    return Array.from(s).sort((a, b) => a.localeCompare(b, 'es'))
+  }, [padronInscritos])
+
+  const padronFiltrado = useMemo(() => {
+    const q = padronBusqueda.trim().toLowerCase()
+    return padronInscritos.filter((r) => {
+      if (padronDepto && r.Departamento !== padronDepto) return false
+      if (padronEstado !== 'todos' && String(r.Estado).toLowerCase() !== padronEstado) return false
+      if (q) {
+        const coincide =
+          (r.NombreCompleto || '').toLowerCase().includes(q) ||
+          (r.Curp || '').toLowerCase().includes(q) ||
+          (r.Email || '').toLowerCase().includes(q) ||
+          (r['Folio personal'] || '').toLowerCase().includes(q) ||
+          (r.Curso || '').toLowerCase().includes(q) ||
+          String(r.Id_Curso || '').toLowerCase().includes(q)
+        if (!coincide) return false
+      }
+      return true
+    })
+  }, [padronInscritos, padronDepto, padronEstado, padronBusqueda])
 
   async function cargarHistorialSupabase() {
     try {
@@ -425,6 +487,114 @@ export default function AdminReportes() {
       : '_Todos'
     const sufijoPeriodo = tipoPeriodo === 'anio' ? `_${anio}` : `_${reporte.rango.inicio}_${reporte.rango.fin}`
     doc.save(`Lista_Asistencia${sufijoDepto}${sufijoPeriodo}.pdf`)
+  }
+
+  // ============================================================
+  // EXPORTACIÓN EXCEL / CSV / PDF: PADRÓN DE PERSONAL INSCRITO
+  // ============================================================
+  function sufijoArchivoPadron() {
+    const a = padronAnio === 'todos' ? 'TodosAnios' : padronAnio
+    const p = padronPeriodo === 'todos' ? 'TodosPeriodos' : `T${padronPeriodo}`
+    const d = padronDepto
+      ? `_${padronDepto.replace(/[^a-zA-Z0-9]/g, '_').slice(0, 25)}`
+      : '_TodosDeptos'
+    return `${a}_${p}${d}`
+  }
+
+  function exportarPadronExcel() {
+    if (padronFiltrado.length === 0) return
+    const filasLimpias = padronFiltrado.map((row) => {
+      const obj = {}
+      for (const col of CAMPOS_PADRON_INSCRITOS) obj[col] = row[col] ?? ''
+      return obj
+    })
+    const ws = XLSX.utils.json_to_sheet(filasLimpias, { header: CAMPOS_PADRON_INSCRITOS })
+    ws['!cols'] = [
+      { wch: 20 }, { wch: 20 }, { wch: 34 }, { wch: 20 }, { wch: 30 },
+      { wch: 10 }, { wch: 36 }, { wch: 18 }, { wch: 44 }, { wch: 30 },
+      { wch: 24 }, { wch: 20 }, { wch: 8 },  { wch: 14 }, { wch: 12 },
+      { wch: 10 }, { wch: 15 },
+    ]
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Personal Inscrito')
+    XLSX.writeFile(wb, `Personal_Inscrito_${sufijoArchivoPadron()}.xlsx`)
+  }
+
+  function exportarPadronCSV() {
+    if (padronFiltrado.length === 0) return
+    const escapar = (val) => {
+      const str = String(val ?? '')
+      return /[",\n\r]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str
+    }
+    const lineas = [
+      CAMPOS_PADRON_INSCRITOS.map(escapar).join(','),
+      ...padronFiltrado.map((row) =>
+        CAMPOS_PADRON_INSCRITOS.map((col) => escapar(row[col])).join(',')
+      ),
+    ]
+    const blob = new Blob(['\uFEFF' + lineas.join('\r\n')], {
+      type: 'text/csv;charset=utf-8;',
+    })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `Personal_Inscrito_${sufijoArchivoPadron()}.csv`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+  }
+
+  async function exportarPadronPDF() {
+    if (padronFiltrado.length === 0) return
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'legal' })
+    const anioMembrete = padronAnio === 'todos' ? ANIO_ACTUAL : Number(padronAnio)
+    const descPeriodo =
+      padronPeriodo === 'todos'
+        ? 'Todos los periodos'
+        : `Trimestre ${padronPeriodo} (${NOMBRES_TRIMESTRE[Number(padronPeriodo)] || ''})`
+    const descDepto = padronDepto || 'Todos los departamentos'
+
+    const startY = await dibujarEncabezadoPDF(
+      doc,
+      'PADRÓN DE PERSONAL INSCRITO A CURSOS DE ACTUALIZACIÓN DOCENTE',
+      [
+        `Año: ${padronAnio === 'todos' ? 'Todos' : padronAnio} · Periodo: ${descPeriodo} · Departamento: ${descDepto}`,
+        `Total de registros: ${padronFiltrado.length} · Emisión: ${new Date().toLocaleDateString('es-MX')}`,
+      ],
+      anioMembrete
+    )
+
+    const optsMembrete = opcionesTablaMembrete(doc)
+
+    autoTable(doc, {
+      startY,
+      ...optsMembrete,
+      margin: {
+        ...optsMembrete.margin,
+        left: 6,
+        right: 6,
+      },
+      head: [CAMPOS_PADRON_INSCRITOS],
+      body: padronFiltrado.map((row) =>
+        CAMPOS_PADRON_INSCRITOS.map((col) => String(row[col] ?? ''))
+      ),
+      styles: {
+        fontSize: 5.2,
+        cellPadding: 1.1,
+        overflow: 'linebreak',
+        textColor: [30, 41, 59],
+      },
+      headStyles: {
+        fillColor: [27, 57, 106],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        fontSize: 5.2,
+      },
+      alternateRowStyles: { fillColor: [248, 250, 252] },
+    })
+
+    doc.save(`Personal_Inscrito_${sufijoArchivoPadron()}.pdf`)
   }
 
   function filasPlanas(r) {
@@ -809,6 +979,20 @@ export default function AdminReportes() {
             </>
           )}
         </button>
+
+        <button
+          type="button"
+          onClick={() => setVista(vista === 'inscritos' ? 'oficio' : 'inscritos')}
+          className={`rounded-lg px-4 py-2 text-sm font-bold transition-colors cursor-pointer shadow-xs flex items-center gap-1.5 border ${
+            vista === 'inscritos'
+              ? 'bg-emerald-700 text-white border-emerald-800'
+              : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-300'
+          }`}
+          title="Abrir descarga directa de personal inscrito en Excel, CSV o PDF"
+        >
+          <span>📥</span>
+          <span>{vista === 'inscritos' ? 'Volver a Reportes' : 'Descargar Base de Inscritos (Excel / CSV / PDF)'}</span>
+        </button>
       </div>
 
       {errorMsg && (
@@ -825,7 +1009,156 @@ export default function AdminReportes() {
         </div>
       )}
 
-      {reporte && (
+      {vista === 'inscritos' && (
+        <div className="space-y-4 animate-fade-in">
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Año</label>
+                <select
+                  value={padronAnio}
+                  onChange={(e) => setPadronAnio(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+                >
+                  <option value="todos">Todos los años</option>
+                  {ANIOS.map((a) => (
+                    <option key={a} value={String(a)}>{a}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Periodo</label>
+                <select
+                  value={padronPeriodo}
+                  onChange={(e) => setPadronPeriodo(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+                >
+                  <option value="todos">Todo el año</option>
+                  <option value="1">Trimestre 1 (Enero)</option>
+                  <option value="2">Trimestre 2 (Junio)</option>
+                  <option value="3">Trimestre 3 (Agosto)</option>
+                  <option value="4">Trimestre 4 (Oct - Dic)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Departamento</label>
+                <select
+                  value={padronDepto}
+                  onChange={(e) => setPadronDepto(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+                >
+                  <option value="">Todos los departamentos ({deptosPadron.length})</option>
+                  {deptosPadron.map((dep) => (
+                    <option key={dep} value={dep}>{dep}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Estado</label>
+                <select
+                  value={padronEstado}
+                  onChange={(e) => setPadronEstado(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+                >
+                  <option value="todos">Todos</option>
+                  <option value="activo">Solo Activos</option>
+                  <option value="cancelado">Solo Cancelados</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Buscar</label>
+                <input
+                  type="text"
+                  value={padronBusqueda}
+                  onChange={(e) => setPadronBusqueda(e.target.value)}
+                  placeholder="Nombre, CURP, folio, curso…"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+              <span className="text-xs font-bold text-itd-navy">
+                {cargandoPadron
+                  ? 'Cargando inscripciones…'
+                  : `${padronFiltrado.length} registro(s) encontrados`}
+              </span>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={exportarPadronExcel}
+                  disabled={cargandoPadron || padronFiltrado.length === 0}
+                  className="rounded-lg bg-green-700 hover:bg-green-800 text-white px-3.5 py-2 text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  📊 Descargar Excel (.xlsx)
+                </button>
+                <button
+                  type="button"
+                  onClick={exportarPadronCSV}
+                  disabled={cargandoPadron || padronFiltrado.length === 0}
+                  className="rounded-lg bg-blue-700 hover:bg-blue-800 text-white px-3.5 py-2 text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  🧾 Descargar CSV (.csv)
+                </button>
+                <button
+                  type="button"
+                  onClick={exportarPadronPDF}
+                  disabled={cargandoPadron || padronFiltrado.length === 0}
+                  className="rounded-lg bg-itd-guinda hover:bg-itd-guinda/90 text-white px-3.5 py-2 text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  📄 Descargar PDF (.pdf)
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto max-h-[540px] overflow-y-auto rounded-xl border border-slate-200">
+            <table className="w-full text-[11px] border-collapse whitespace-nowrap">
+              <thead className="sticky top-0 bg-[#1B396A] text-white">
+                <tr>
+                  {CAMPOS_PADRON_INSCRITOS.map((col) => (
+                    <th key={col} className="py-2 px-2.5 text-left font-bold">
+                      {col}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 bg-white">
+                {cargandoPadron ? (
+                  <tr>
+                    <td colSpan={CAMPOS_PADRON_INSCRITOS.length} className="py-8 text-center text-slate-400">
+                      Consultando registros…
+                    </td>
+                  </tr>
+                ) : padronFiltrado.length === 0 ? (
+                  <tr>
+                    <td colSpan={CAMPOS_PADRON_INSCRITOS.length} className="py-8 text-center text-slate-400">
+                      No hay inscripciones para los filtros seleccionados.
+                    </td>
+                  </tr>
+                ) : (
+                  padronFiltrado.map((row, idx) => (
+                    <tr key={idx} className="hover:bg-slate-50">
+                      {CAMPOS_PADRON_INSCRITOS.map((col) => (
+                        <td key={col} className="py-1.5 px-2.5 text-slate-700">
+                          {row[col] !== '' && row[col] !== null && row[col] !== undefined ? row[col] : '—'}
+                        </td>
+                      ))}
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {reporte && vista !== 'inscritos' && (
         <div className="space-y-5">
           {/* Métricas Resumen */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -908,6 +1241,14 @@ export default function AdminReportes() {
                 }`}
               >
                 <span>📋</span> Lista de Asistencia (por Depto)
+              </button>
+              <button
+                onClick={() => setVista('inscritos')}
+                className={`px-3 py-1.5 text-xs font-bold rounded-md transition-all cursor-pointer flex items-center gap-1.5 ${
+                  vista === 'inscritos' ? 'bg-itd-navy text-white shadow-xs' : 'text-emerald-900 bg-emerald-50 hover:bg-emerald-100 font-bold'
+                }`}
+              >
+                <span>📥</span> Descarga Inscritos
               </button>
               <button
                 onClick={() => setVista('tabla')}
@@ -1419,7 +1760,7 @@ export default function AdminReportes() {
             </div>
           ) : vista === 'graficas' ? (
             <ReportesGraficas reporte={reporte} anioSeleccionado={anio} tipoPeriodo={tipoPeriodo} />
-          ) : (
+          ) : vista === 'participantes' ? (
             /* VISTA PARTICIPANTES */
             <div className="space-y-3">
               <div className="flex flex-wrap items-end gap-3 bg-slate-50/70 p-3.5 rounded-xl border border-slate-200">
@@ -1488,7 +1829,7 @@ export default function AdminReportes() {
                 </table>
               </div>
             </div>
-          )}
+          ) : null}
         </div>
       )}
     </div>

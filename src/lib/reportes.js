@@ -1,5 +1,6 @@
 // src/lib/reportes.js
 import { supabase } from './supabaseClient.js'
+import { formatearRangoFechas, formatearHora } from './formatoFechas.js'
 
 // ---------------------------------------------------------------
 // Determina el rango de fechas (mes exacto) según el periodo elegido.
@@ -591,4 +592,231 @@ export async function calcularHistoricoMultianual(anios = [2022, 2023, 2024, 202
       totalAcumulado: acumulado,
     }
   })
+}
+
+export const CAMPOS_PADRON_INSCRITOS = [
+  'Folio personal',
+  'Timestamp',
+  'NombreCompleto',
+  'Curp',
+  'Email',
+  'Genero',
+  'Departamento',
+  'Id_Curso',
+  'Curso',
+  'FechaCurso',
+  'Lugar',
+  'Horario',
+  'Horas',
+  'tipo',
+  'Estado',
+  'Nivel',
+  'Telefono',
+]
+
+function formatearTimestamp(valor) {
+  if (!valor) return ''
+  try {
+    const d = new Date(valor)
+    if (isNaN(d.getTime())) return String(valor)
+    return d.toLocaleString('es-MX', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    })
+  } catch {
+    return String(valor)
+  }
+}
+
+function construirFechaCurso(cur, fallbackTexto = '') {
+  if (cur?.fecha_inicio && cur?.fecha_fin) {
+    return formatearRangoFechas(cur.fecha_inicio, cur.fecha_fin)
+  }
+  if (cur?.fecha_inicio) return String(cur.fecha_inicio)
+  return fallbackTexto || ''
+}
+
+function construirHorarioCurso(cur, fallbackHorario = '') {
+  if (cur?.hora_inicio && cur?.hora_fin) {
+    return `${formatearHora(cur.hora_inicio)} a ${formatearHora(cur.hora_fin)} hrs`
+  }
+  return fallbackHorario || ''
+}
+
+/**
+ * Obtiene el padrón de personal inscrito con los 17 campos requeridos,
+ * filtrable por año, periodo (trimestre 1-4 o 'todos') y departamento.
+ */
+export async function obtenerPadronInscritos({
+  anio = 'todos',
+  periodo = 'todos',
+  departamento = '',
+  incluirCancelados = true,
+} = {}) {
+  async function traerTodos(consultaBase) {
+    let todos = []
+    let desde = 0
+    const paso = 1000
+    while (true) {
+      const { data, error } = await consultaBase.range(desde, desde + paso - 1)
+      if (error) {
+        console.warn('Aviso consulta Supabase:', error.message)
+        break
+      }
+      if (!data || data.length === 0) break
+      todos = todos.concat(data)
+      if (data.length < paso) break
+      desde += paso
+    }
+    return todos
+  }
+
+  // Catálogos completos para enriquecer datos faltantes en registros históricos
+  const [{ data: docentesData }, { data: cursosData }] = await Promise.all([
+    supabase.from('docentes').select('*'),
+    supabase.from('cursos').select('*'),
+  ])
+
+  const docPorId = new Map((docentesData || []).map((d) => [d.id, d]))
+  const docPorEmail = new Map(
+    (docentesData || [])
+      .filter((d) => d.email)
+      .map((d) => [d.email.toLowerCase().trim(), d])
+  )
+  const cursoPorId = new Map((cursosData || []).map((c) => [c.id, c]))
+  const cursoPorFolio = new Map(
+    (cursosData || [])
+      .filter((c) => c.folio)
+      .map((c) => [String(c.folio).trim(), c])
+  )
+
+  const anioNum = anio !== 'todos' ? Number(anio) : null
+  const periodoNum = periodo !== 'todos' ? Number(periodo) : null
+  let rango = null
+  if (anioNum) {
+    rango = periodoNum
+      ? calcularRango({ tipo: 'trimestre', anio: anioNum, trimestre: periodoNum })
+      : calcularRango({ tipo: 'anio', anio: anioNum })
+  }
+
+  // 1. Inscripciones actuales
+  let qAct = supabase
+    .from('inscripciones')
+    .select('*, docentes(*), cursos!inner(*)')
+
+  if (!incluirCancelados) {
+    qAct = qAct.eq('estado', 'activo')
+  }
+  if (rango) {
+    qAct = qAct
+      .gte('cursos.fecha_inicio', rango.inicio)
+      .lte('cursos.fecha_inicio', rango.fin)
+  }
+
+  const actuales = await traerTodos(qAct)
+
+  // 2. Inscripciones históricas
+  let qHist = supabase.from('inscripciones_historial').select('*')
+  if (!incluirCancelados) {
+    qHist = qHist.ilike('estado', 'activo')
+  }
+  if (anioNum) {
+    qHist = qHist.eq('anio', anioNum)
+  }
+  if (periodoNum && MESES_TRIMESTRE[periodoNum]) {
+    const nomMes = NOMBRE_MES[MESES_TRIMESTRE[periodoNum]]
+    if (nomMes) qHist = qHist.ilike('fecha_curso_texto', `%${nomMes}%`)
+  }
+
+  const historicas = await traerTodos(qHist)
+
+  const filas = []
+
+  for (const r of actuales) {
+    const doc = r.docentes || docPorId.get(r.docente_id) || {}
+    const cur = r.cursos || cursoPorId.get(r.curso_id) || {}
+
+    if (!anioNum && periodoNum && MESES_TRIMESTRE[periodoNum] && cur.fecha_inicio) {
+      const mesCurso = Number(String(cur.fecha_inicio).slice(5, 7))
+      if (mesCurso !== MESES_TRIMESTRE[periodoNum]) continue
+    }
+
+    const deptoCanon = canonizarDepartamento(
+      doc.departamento || cur.departamento || 'Sin especificar'
+    )
+
+    filas.push({
+      'Folio personal': r.folio_personal || '',
+      Timestamp: formatearTimestamp(r.fecha_inscripcion || r.created_at),
+      NombreCompleto: doc.nombre_completo || '',
+      Curp: (doc.curp || '').toUpperCase(),
+      Email: (doc.email || '').toLowerCase(),
+      Genero: doc.genero || '',
+      Departamento: deptoCanon,
+      Id_Curso: cur.folio || cur.id || r.curso_id || '',
+      Curso: cur.nombre || '',
+      FechaCurso: construirFechaCurso(cur),
+      Lugar: cur.lugar || '',
+      Horario: construirHorarioCurso(cur),
+      Horas: cur.horas ?? '',
+      tipo: cur.tipo || '',
+      Estado: r.estado || 'activo',
+      Nivel: doc.nivel || '',
+      Telefono: doc.telefono || '',
+    })
+  }
+
+  for (const h of historicas) {
+    const emailNorm = (h.email || '').toLowerCase().trim()
+    const doc = docPorEmail.get(emailNorm) || docPorId.get(h.docente_id) || {}
+    const cur =
+      cursoPorId.get(h.curso_id) ||
+      (h.folio_curso ? cursoPorFolio.get(String(h.folio_curso).trim()) : null) ||
+      {}
+
+    if (!anioNum && periodoNum && MESES_TRIMESTRE[periodoNum]) {
+      const nomMes = NOMBRE_MES[MESES_TRIMESTRE[periodoNum]]
+      if (nomMes && !normalizar(h.fecha_curso_texto || '').includes(nomMes)) continue
+    }
+
+    const deptoCanon = canonizarDepartamento(
+      h.departamento || doc.departamento || cur.departamento || 'Sin especificar'
+    )
+
+    filas.push({
+      'Folio personal': h.folio_personal || '',
+      Timestamp: formatearTimestamp(h.fecha_inscripcion || h.timestamp || h.created_at),
+      NombreCompleto: h.nombre_completo || doc.nombre_completo || '',
+      Curp: (h.curp || doc.curp || '').toUpperCase(),
+      Email: emailNorm || (doc.email || '').toLowerCase(),
+      Genero: h.genero || doc.genero || '',
+      Departamento: deptoCanon,
+      Id_Curso: h.folio_curso || h.id_curso || cur.folio || h.curso_id || '',
+      Curso: h.curso || cur.nombre || '',
+      FechaCurso: construirFechaCurso(cur, h.fecha_curso_texto),
+      Lugar: h.lugar || cur.lugar || '',
+      Horario: construirHorarioCurso(cur, h.horario),
+      Horas: h.horas ?? cur.horas ?? '',
+      tipo: h.tipo || cur.tipo || '',
+      Estado: h.estado || 'activo',
+      Nivel: h.nivel || doc.nivel || '',
+      Telefono: h.telefono || doc.telefono || '',
+    })
+  }
+
+  const resultado = departamento
+    ? filas.filter((f) => f.Departamento === departamento)
+    : filas
+
+  resultado.sort(
+    (a, b) =>
+      (a.NombreCompleto || '').localeCompare(b.NombreCompleto || '', 'es') ||
+      (a.Curso || '').localeCompare(b.Curso || '', 'es')
+  )
+
+  return resultado
 }

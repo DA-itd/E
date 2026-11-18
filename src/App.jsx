@@ -15,6 +15,7 @@ import AdminAdministradores from './components/AdminAdministradores'
 import AdminConvocatorias from './components/AdminConvocatorias'
 import AdminPreregistro from './components/AdminPreregistro'
 import AdminReportes from './components/AdminReportes'
+import AdminDescargaBaseDatos from './components/AdminDescargaBaseDatos'
 import AnalisisEncuestas from './components/AnalisisEncuestas'
 import AdminReporteRH from './components/AdminReporteRH'
 import AdminProgramaInstitucional from './components/AdminProgramaInstitucional'
@@ -62,9 +63,16 @@ export default function App() {
   const esUsuarioProyectosDocencia = Boolean(proyectoDocenciaInfo && proyectoDocenciaInfo.activo !== false)
 
   const subTabsAdmin = useMemo(() => {
-    if (esSuperAdmin) return [...PESTANAS_ADMIN, { id: 'administradores', label: 'Administradores' }]
+    const tabDescarga = { id: 'descarga-bd', label: '📥 Descarga Base de Datos' }
+    if (esSuperAdmin) {
+      return [...PESTANAS_ADMIN, tabDescarga, { id: 'administradores', label: 'Administradores' }]
+    }
     const permisos = adminInfo?.permisos || []
-    return PESTANAS_ADMIN.filter((t) => permisos.includes(t.id))
+    const tabs = PESTANAS_ADMIN.filter((t) => permisos.includes(t.id))
+    if (permisos.includes('reportes') || permisos.includes('descarga-bd')) {
+      tabs.push(tabDescarga)
+    }
+    return tabs
   }, [esSuperAdmin, adminInfo])
 
   const mostrarTarjetaProyectos =
@@ -115,6 +123,7 @@ export default function App() {
         es_superadmin: true,
         permisos: [
           'reportes',
+          'descarga-bd',
           'analisis-encuestas',
           'docentes',
           'convocatorias',
@@ -568,6 +577,7 @@ export default function App() {
             {subTabAdmin === 'constancias' && <AdminConstancias />}
             {subTabAdmin === 'respaldo' && <AdminRespaldo />}
             {subTabAdmin === 'reportes' && <AdminReportes />}
+            {subTabAdmin === 'descarga-bd' && <AdminDescargaBaseDatos />}
             {subTabAdmin === 'analisis-encuestas' && <AnalisisEncuestas />}
             {subTabAdmin === 'reporte-rh' && <AdminReporteRH />}
             {subTabAdmin === 'programa-institucional' && <AdminProgramaInstitucional />}
