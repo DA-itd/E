@@ -88,10 +88,9 @@ export default function AdminDescargaBaseDatos() {
     })
     const ws = XLSX.utils.json_to_sheet(filasLimpias, { header: CAMPOS_PADRON_INSCRITOS })
     ws['!cols'] = [
-      { wch: 20 }, { wch: 20 }, { wch: 34 }, { wch: 20 }, { wch: 30 },
-      { wch: 10 }, { wch: 36 }, { wch: 18 }, { wch: 44 }, { wch: 30 },
-      { wch: 24 }, { wch: 20 }, { wch: 8 },  { wch: 14 }, { wch: 12 },
-      { wch: 10 }, { wch: 15 },
+      { wch: 20 }, { wch: 34 }, { wch: 20 }, { wch: 30 }, { wch: 10 },
+      { wch: 36 }, { wch: 18 }, { wch: 44 }, { wch: 30 }, { wch: 24 },
+      { wch: 20 }, { wch: 8 },  { wch: 14 }, { wch: 10 },
     ]
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, 'Personal Inscrito')
@@ -158,8 +157,8 @@ export default function AdminDescargaBaseDatos() {
         CAMPOS_PADRON_INSCRITOS.map((col) => String(row[col] ?? ''))
       ),
       styles: {
-        fontSize: 5.2,
-        cellPadding: 1.1,
+        fontSize: 5.8,
+        cellPadding: 1.2,
         overflow: 'linebreak',
         textColor: [30, 41, 59],
       },
@@ -167,7 +166,7 @@ export default function AdminDescargaBaseDatos() {
         fillColor: [27, 57, 106],
         textColor: [255, 255, 255],
         fontStyle: 'bold',
-        fontSize: 5.2,
+        fontSize: 5.8,
       },
       alternateRowStyles: { fillColor: [248, 250, 252] },
     })

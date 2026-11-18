@@ -593,10 +593,8 @@ export async function calcularHistoricoMultianual(anios = [2022, 2023, 2024, 202
     }
   })
 }
-
 export const CAMPOS_PADRON_INSCRITOS = [
   'Folio personal',
-  'Timestamp',
   'NombreCompleto',
   'Curp',
   'Email',
@@ -609,9 +607,7 @@ export const CAMPOS_PADRON_INSCRITOS = [
   'Horario',
   'Horas',
   'tipo',
-  'Estado',
   'Nivel',
-  'Telefono',
 ]
 
 function formatearTimestamp(valor) {
