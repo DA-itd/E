@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabaseClient';
 import { formatearRangoFechas } from '../lib/formatoFechas';
 import { descargarOficioRegistro } from '../lib/oficio';
 import { descargarCriteriosInstructor } from '../lib/criteriosInstructor';
-import { buscarCursoAsociado, resolverFechasPreregistro } from '../lib/preregistroCursoMatch';
+import { buscarCursoAsociado, inferirPeriodoPorFechas, resolverFechasPreregistro } from '../lib/preregistroCursoMatch';
 import { imprimirExpedienteCompletoPDF } from '../lib/expedientePreregistro';
 import AutocompleteInput from './AutocompleteInput';
 import EvaluacionInstructor from './EvaluacionInstructor';
@@ -806,7 +806,14 @@ export default function PreregistroCurso({ docente, onSalir }) {
               type="date"
               required
               value={form.fecha_inicio || ''}
-              onChange={(e) => setForm({ ...form, fecha_inicio: e.target.value })}
+              onChange={(e) => {
+                const nuevaIni = e.target.value;
+                setForm((prev) => ({
+                  ...prev,
+                  fecha_inicio: nuevaIni,
+                  periodo: inferirPeriodoPorFechas(nuevaIni, prev.fecha_fin, convocatoria, prev.periodo),
+                }));
+              }}
               className="mt-1 w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm text-itd-navyDark"
             />
           </label>
@@ -817,7 +824,14 @@ export default function PreregistroCurso({ docente, onSalir }) {
               type="date"
               required
               value={form.fecha_fin || ''}
-              onChange={(e) => setForm({ ...form, fecha_fin: e.target.value })}
+              onChange={(e) => {
+                const nuevaFin = e.target.value;
+                setForm((prev) => ({
+                  ...prev,
+                  fecha_fin: nuevaFin,
+                  periodo: inferirPeriodoPorFechas(prev.fecha_inicio, nuevaFin, convocatoria, prev.periodo),
+                }));
+              }}
               className="mt-1 w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm text-itd-navyDark"
             />
           </label>

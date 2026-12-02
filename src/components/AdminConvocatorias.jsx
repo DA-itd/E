@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabaseClient'
+import { inferirPeriodoPorFechas, normalizarSemanaPeriodo } from '../lib/preregistroCursoMatch'
 import GestionInscritosCurso from './GestionInscritosCurso'
 
 const TIPOS_CURSO = ['Docente', 'Profesional']
@@ -110,8 +111,10 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
     e.preventDefault()
     setGuardando(true)
     setErrorMsg('')
+    const semanaNormalizada = normalizarSemanaPeriodo(formCurso.semana)
     const datos = {
       ...formCurso,
+      semana: semanaNormalizada,
       cupo_max: Number(formCurso.cupo_max),
       horas: Number(formCurso.horas),
     }
@@ -131,15 +134,19 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
       return
     }
 
-    // Si este curso proviene de un preregistro vinculado, sincronizar sus fechas (si existen las columnas)
+    // Si este curso proviene de un preregistro vinculado, sincronizar sus fechas y periodo
     if (!esNuevo && datos.id) {
       try {
+        const syncPayload = {
+          fecha_inicio: datos.fecha_inicio || null,
+          fecha_fin: datos.fecha_fin || null,
+          ...(semanaNormalizada === 'PERIODO_1' || semanaNormalizada === 'PERIODO_2'
+            ? { periodo: semanaNormalizada }
+            : {}),
+        }
         await supabase
           .from('preregistro_cursos')
-          .update({
-            fecha_inicio: datos.fecha_inicio || null,
-            fecha_fin: datos.fecha_fin || null,
-          })
+          .update(syncPayload)
           .eq('curso_id', datos.id)
       } catch {}
     }
@@ -516,29 +523,62 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                           </select>
                         )}
                       </div>
-                      <input
-                        list="opciones-periodo"
-                        required
-                        placeholder="Periodo o Semana"
-                        value={formCurso.semana || ''}
-                        onChange={(e) => {
-                          const periodo = e.target.value
-                          const conv = convocatorias.find((c) => c.id === formCurso.convocatoria_id)
-                          const auto =
-                            periodo === 'PERIODO_1' || periodo === 'Periodo 1'
-                              ? { fecha_inicio: conv?.periodo1_inicio || '', fecha_fin: conv?.periodo1_fin || '' }
-                              : periodo === 'PERIODO_2' || periodo === 'Periodo 2'
-                              ? { fecha_inicio: conv?.periodo2_inicio || '', fecha_fin: conv?.periodo2_fin || '' }
-                              : {}
-                          setFormCurso({ ...formCurso, semana: periodo, ...auto })
-                        }}
-                        className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
-                      />
-                      <datalist id="opciones-periodo">
-                        <option value="Periodo 1" />
-                        <option value="Periodo 2" />
-                        <option value="Extemporáneo" />
-                      </datalist>
+                      {(() => {
+                        const semanaNorm = normalizarSemanaPeriodo(formCurso.semana || '')
+                        const esOpcionEstandar =
+                          semanaNorm === '' ||
+                          semanaNorm === 'PERIODO_1' ||
+                          semanaNorm === 'PERIODO_2' ||
+                          semanaNorm === 'Extemporáneo'
+                        return (
+                          <div className="flex gap-2">
+                            <select
+                              required
+                              value={esOpcionEstandar ? semanaNorm : '__OTRO__'}
+                              onChange={(e) => {
+                                const val = e.target.value
+                                if (val === '__OTRO__') {
+                                  setFormCurso((prev) => ({ ...prev, semana: esOpcionEstandar ? 'Semana ' : prev.semana }))
+                                  return
+                                }
+                                const auto =
+                                  val === 'PERIODO_1'
+                                    ? {
+                                        fecha_inicio: conv.periodo1_inicio || formCurso.fecha_inicio || '',
+                                        fecha_fin: conv.periodo1_fin || formCurso.fecha_fin || '',
+                                      }
+                                    : val === 'PERIODO_2'
+                                    ? {
+                                        fecha_inicio: conv.periodo2_inicio || formCurso.fecha_inicio || '',
+                                        fecha_fin: conv.periodo2_fin || formCurso.fecha_fin || '',
+                                      }
+                                    : {}
+                                setFormCurso((prev) => ({ ...prev, semana: val, ...auto }))
+                              }}
+                              className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm flex-1 bg-white"
+                            >
+                              <option value="">Periodo o Semana…</option>
+                              <option value="PERIODO_1">
+                                PERIODO_1{conv.periodo1_inicio && conv.periodo1_fin ? ` (${conv.periodo1_inicio} a ${conv.periodo1_fin})` : ''}
+                              </option>
+                              <option value="PERIODO_2">
+                                PERIODO_2{conv.periodo2_inicio && conv.periodo2_fin ? ` (${conv.periodo2_inicio} a ${conv.periodo2_fin})` : ''}
+                              </option>
+                              <option value="Extemporáneo">Extemporáneo</option>
+                              <option value="__OTRO__">Otro (escribir manualmente)…</option>
+                            </select>
+                            {!esOpcionEstandar && (
+                              <input
+                                required
+                                placeholder="Especificar periodo"
+                                value={formCurso.semana || ''}
+                                onChange={(e) => setFormCurso((prev) => ({ ...prev, semana: e.target.value }))}
+                                className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm w-36"
+                              />
+                            )}
+                          </div>
+                        )
+                      })()}
                       <input required placeholder="Nombre del curso" value={formCurso.nombre || ''} onChange={(e) => setFormCurso({ ...formCurso, nombre: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm sm:col-span-2" />
                       <input placeholder="Instructor" value={formCurso.instructor || ''} onChange={(e) => setFormCurso({ ...formCurso, instructor: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm" />
                       <input placeholder="Departamento" value={formCurso.departamento || ''} onChange={(e) => setFormCurso({ ...formCurso, departamento: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm" />
@@ -551,11 +591,37 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                       />
                       <label className="text-xs text-itd-navyDark/60">
                         Fecha inicio
-                        <input required type="date" value={formCurso.fecha_inicio || ''} onChange={(e) => setFormCurso({ ...formCurso, fecha_inicio: e.target.value })} className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm mt-1" />
+                        <input
+                          required
+                          type="date"
+                          value={formCurso.fecha_inicio || ''}
+                          onChange={(e) => {
+                            const nuevaIni = e.target.value
+                            setFormCurso((prev) => ({
+                              ...prev,
+                              fecha_inicio: nuevaIni,
+                              semana: inferirPeriodoPorFechas(nuevaIni, prev.fecha_fin, conv, prev.semana),
+                            }))
+                          }}
+                          className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm mt-1"
+                        />
                       </label>
                       <label className="text-xs text-itd-navyDark/60">
                         Fecha fin
-                        <input required type="date" value={formCurso.fecha_fin || ''} onChange={(e) => setFormCurso({ ...formCurso, fecha_fin: e.target.value })} className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm mt-1" />
+                        <input
+                          required
+                          type="date"
+                          value={formCurso.fecha_fin || ''}
+                          onChange={(e) => {
+                            const nuevaFin = e.target.value
+                            setFormCurso((prev) => ({
+                              ...prev,
+                              fecha_fin: nuevaFin,
+                              semana: inferirPeriodoPorFechas(prev.fecha_inicio, nuevaFin, conv, prev.semana),
+                            }))
+                          }}
+                          className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm mt-1"
+                        />
                       </label>
                       <input required type="number" placeholder="Horas" value={formCurso.horas || ''} onChange={(e) => setFormCurso({ ...formCurso, horas: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm" />
                       <input required type="number" placeholder="Cupo máximo" value={formCurso.cupo_max || ''} onChange={(e) => setFormCurso({ ...formCurso, cupo_max: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm" />
@@ -600,7 +666,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                           <button 
                             onClick={() => setFormCurso({
                               ...curso,
-                              semana: curso.semana || '',
+                              semana: normalizarSemanaPeriodo(curso.semana || ''),
                               instructor: curso.instructor || '',
                               departamento: curso.departamento || '',
                               objetivo: curso.objetivo || '',

@@ -87,3 +87,54 @@ export function resolverFechasPreregistro(item, cursoAsociado, convocatoria) {
 
   return { fechaInicio, fechaFin };
 }
+
+export function normalizarSemanaPeriodo(valor) {
+  const v = String(valor || '').trim();
+  const upper = v.toUpperCase();
+  if (upper === 'PERIODO_1' || upper === 'PERIODO 1') return 'PERIODO_1';
+  if (upper === 'PERIODO_2' || upper === 'PERIODO 2') return 'PERIODO_2';
+  return v;
+}
+
+export function inferirPeriodoPorFechas(fechaInicio, fechaFin, convocatoria, periodoActual = '') {
+  const actualNorm = normalizarSemanaPeriodo(periodoActual);
+  // Si el curso tiene un valor personalizado distinto a Periodo 1 / Periodo 2 (ej. Extemporáneo), respetarlo
+  if (actualNorm && actualNorm !== 'PERIODO_1' && actualNorm !== 'PERIODO_2') {
+    return periodoActual;
+  }
+  if (!convocatoria) return actualNorm || periodoActual;
+
+  const ini = String(fechaInicio || '').slice(0, 10);
+  const fin = String(fechaFin || '').slice(0, 10);
+  if (!ini && !fin) return actualNorm || periodoActual;
+
+  const p1Ini = String(convocatoria.periodo1_inicio || '').slice(0, 10);
+  const p1Fin = String(convocatoria.periodo1_fin || '').slice(0, 10);
+  const p2Ini = String(convocatoria.periodo2_inicio || '').slice(0, 10);
+  const p2Fin = String(convocatoria.periodo2_fin || '').slice(0, 10);
+
+  if (ini) {
+    const dentroP1 = Boolean(p1Ini && ini >= p1Ini && (!p1Fin || ini <= p1Fin) && (!fin || !p1Fin || fin <= p1Fin));
+    const dentroP2 = Boolean(p2Ini && ini >= p2Ini && (!p2Fin || ini <= p2Fin) && (!fin || !p2Fin || fin <= p2Fin));
+    if (dentroP2 && !dentroP1) return 'PERIODO_2';
+    if (dentroP1 && !dentroP2) return 'PERIODO_1';
+
+    const iniEnP1 = Boolean(p1Ini && ini >= p1Ini && (!p1Fin || ini <= p1Fin));
+    const iniEnP2 = Boolean(p2Ini && ini >= p2Ini && (!p2Fin || ini <= p2Fin));
+    if (iniEnP2 && !iniEnP1) return 'PERIODO_2';
+    if (iniEnP1 && !iniEnP2) return 'PERIODO_1';
+
+    if (p2Ini && (!p1Fin || p2Ini > p1Fin) && ini >= p2Ini) return 'PERIODO_2';
+    if (p1Ini && p2Ini && p1Ini < p2Ini && ini >= p1Ini && ini < p2Ini) return 'PERIODO_1';
+  }
+
+  if (fin) {
+    const finEnP2 = Boolean(p2Ini && fin >= p2Ini && (!p2Fin || fin <= p2Fin));
+    const finEnP1 = Boolean(p1Ini && fin >= p1Ini && (!p1Fin || fin <= p1Fin));
+    if (finEnP2 && !finEnP1 && (!ini || ini >= p2Ini)) return 'PERIODO_2';
+    if (finEnP1 && !finEnP2) return 'PERIODO_1';
+  }
+
+  return actualNorm || periodoActual;
+}
+

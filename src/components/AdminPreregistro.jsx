@@ -7,6 +7,7 @@ import { formatearRangoFechas } from '../lib/formatoFechas'
 import {
   buscarCursoAsociado,
   resolverFechasPreregistro,
+  inferirPeriodoPorFechas,
   DEPARTAMENTOS_PREREGISTRO,
   MODALIDADES_PREREGISTRO,
   HORARIOS_PREREGISTRO,
@@ -994,7 +995,14 @@ export default function AdminPreregistro({ onAprobar }) {
                   type="date"
                   required
                   value={formEdit.fecha_inicio || ''}
-                  onChange={(e) => setFormEdit({ ...formEdit, fecha_inicio: e.target.value })}
+                  onChange={(e) => {
+                    const nuevaIni = e.target.value
+                    setFormEdit((prev) => ({
+                      ...prev,
+                      fecha_inicio: nuevaIni,
+                      periodo: inferirPeriodoPorFechas(nuevaIni, prev.fecha_fin, convActiva, prev.periodo),
+                    }))
+                  }}
                   className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
                 />
               </div>
@@ -1005,7 +1013,14 @@ export default function AdminPreregistro({ onAprobar }) {
                   type="date"
                   required
                   value={formEdit.fecha_fin || ''}
-                  onChange={(e) => setFormEdit({ ...formEdit, fecha_fin: e.target.value })}
+                  onChange={(e) => {
+                    const nuevaFin = e.target.value
+                    setFormEdit((prev) => ({
+                      ...prev,
+                      fecha_fin: nuevaFin,
+                      periodo: inferirPeriodoPorFechas(prev.fecha_inicio, nuevaFin, convActiva, prev.periodo),
+                    }))
+                  }}
                   className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
                 />
               </div>
