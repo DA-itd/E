@@ -121,8 +121,8 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
       : supabase.from('cursos').update(datos).eq('id', datos.id)
       
     const { error } = await query
-    setGuardando(false)
     if (error) {
+      setGuardando(false)
       if (error.code === '23505') {
         setErrorMsg(`El folio "${datos.folio}" ya está en uso. Usa otro folio.`)
       } else {
@@ -130,6 +130,21 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
       }
       return
     }
+
+    // Si este curso proviene de un preregistro vinculado, sincronizar sus fechas (si existen las columnas)
+    if (!esNuevo && datos.id) {
+      try {
+        await supabase
+          .from('preregistro_cursos')
+          .update({
+            fecha_inicio: datos.fecha_inicio || null,
+            fecha_fin: datos.fecha_fin || null,
+          })
+          .eq('curso_id', datos.id)
+      } catch {}
+    }
+
+    setGuardando(false)
     setFormCurso(null)
     cargarCursos(datos.convocatoria_id)
   }

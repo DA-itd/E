@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { formatearRangoFechas } from '../lib/formatoFechas';
 import { descargarOficioRegistro } from '../lib/oficio';
 import { descargarCriteriosInstructor } from '../lib/criteriosInstructor';
+import { buscarCursoAsociado, resolverFechasPreregistro } from '../lib/preregistroCursoMatch';
 import AutocompleteInput from './AutocompleteInput';
 import EvaluacionInstructor from './EvaluacionInstructor';
 
@@ -49,6 +50,8 @@ function formVacio() {
     curso: '',
     objetivo: '',
     periodo: '',
+    fecha_inicio: '',
+    fecha_fin: '',
     horario: '',
     duracion_horas: '',
     modalidad: '',
@@ -79,15 +82,19 @@ function aMayusculas(texto) {
 
 export default function PreregistroCurso({ docente, onSalir }) {
   const [misPreregistros, setMisPreregistros] = useState(null);
+  const [cursosExistentes, setCursosExistentes] = useState([]);
   const [formAbierto, setFormAbierto] = useState(false);
+  const [editandoItem, setEditandoItem] = useState(null); // { id, estadoOriginal, folioOriginal, cursoIdOriginal }
   const [form, setForm] = useState(formVacio());
   const [archivos, setArchivos] = useState(archivosVacios());
   const [guardando, setGuardando] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [mensajeExito, setMensajeExito] = useState('');
   const [convocatoria, setConvocatoria] = useState(null);
   const [alcanceDirigido, setAlcanceDirigido] = useState('MISMO');
   const [formKey, setFormKey] = useState(Date.now());
   const [docentesNombres, setDocentesNombres] = useState([]);
+  const formRef = useRef(null);
   
   // Estados para evaluación
   const [mostrarEvaluacion, setMostrarEvaluacion] = useState(false);
@@ -213,12 +220,20 @@ export default function PreregistroCurso({ docente, onSalir }) {
   }
 
   async function cargar() {
-    const { data } = await supabase
-      .from('preregistro_cursos')
-      .select('*, docentes(nombre_completo, email, departamento)')
-      .eq('docente_id', docente.id)
-      .order('created_at', { ascending: false });
+    const [{ data }, { data: cursosData }] = await Promise.all([
+      supabase
+        .from('preregistro_cursos')
+        .select('*, docentes(nombre_completo, email, departamento)')
+        .eq('docente_id', docente.id)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('cursos')
+        .select('id, folio, nombre, instructor, convocatoria_id, fecha_inicio, fecha_fin, semana, horario, horas, tipo, status, objetivo, departamento')
+        .order('created_at', { ascending: false })
+        .limit(500),
+    ]);
     setMisPreregistros(data || []);
+    setCursosExistentes(cursosData || []);
 
     if (data && data.length > 0) {
       cargarEvaluaciones(data.map(item => item.id));
@@ -242,7 +257,7 @@ export default function PreregistroCurso({ docente, onSalir }) {
   async function cargarConvocatoria() {
     const { data } = await supabase
       .from('convocatorias')
-      .select('periodo1_inicio, periodo1_fin, periodo2_inicio, periodo2_fin')
+      .select('id, periodo1_inicio, periodo1_fin, periodo2_inicio, periodo2_fin')
       .eq('activo', true)
       .not('periodo1_inicio', 'is', null)
       .order('fecha_inicio', { ascending: true })
@@ -257,14 +272,78 @@ export default function PreregistroCurso({ docente, onSalir }) {
     return PREFIJOS_LUGAR_VALIDOS.some((prefijo) => l.startsWith(prefijo));
   }
 
+  function resetearFormulario() {
+    setForm(formVacio());
+    setArchivos(archivosVacios());
+    setInfoArchivos({
+      cvu: { error: null, peso: null, nombre: null },
+      fichaTecnica: { error: null, peso: null, nombre: null },
+    });
+    setFormKey(Date.now());
+    setAlcanceDirigido('MISMO');
+    setEditandoItem(null);
+    setErrorMsg('');
+  }
+
+  function iniciarEdicion(item, cursoAsociado) {
+    const { fechaInicio, fechaFin } = resolverFechasPreregistro(item, cursoAsociado, convocatoria);
+    const esTodoItd = item.dirigido_a === 'INSTITUTO TECNOLÓGICO DE DURANGO';
+    const deptoDefault = item.docentes?.departamento || docente?.departamento || DEPARTAMENTOS[0];
+
+    setForm({
+      curso: item.curso || '',
+      objetivo: item.objetivo || '',
+      periodo: item.periodo || '',
+      fecha_inicio: fechaInicio ? String(fechaInicio).slice(0, 10) : '',
+      fecha_fin: fechaFin ? String(fechaFin).slice(0, 10) : '',
+      horario: item.horario || '',
+      duracion_horas: item.duracion_horas ? String(item.duracion_horas) : '',
+      modalidad: item.modalidad || '',
+      lugar: item.lugar || '',
+      dirigido_a: esTodoItd ? deptoDefault : (item.dirigido_a || ''),
+      nombre_jefe: item.nombre_jefe || '',
+      jefatura_cargo: item.jefatura_cargo || '',
+      oficio_no: String(item.oficio_no || '').split('/')[0].replace(/[^0-9]/g, ''),
+    });
+    setAlcanceDirigido(esTodoItd ? 'TODO_ITD' : 'MISMO');
+    setArchivos(archivosVacios());
+    setInfoArchivos({
+      cvu: { error: null, peso: null, nombre: null },
+      fichaTecnica: { error: null, peso: null, nombre: null },
+    });
+    setEditandoItem({
+      id: item.id,
+      estadoOriginal: item.estado,
+      folioOriginal: item.folio_asignado || cursoAsociado?.folio || null,
+      cursoIdOriginal: item.curso_id || cursoAsociado?.id || null,
+    });
+    setErrorMsg('');
+    setMensajeExito('');
+    setFormKey(Date.now());
+    setFormAbierto(true);
+
+    setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  }
+
+  function esErrorColumnaInexistente(err) {
+    if (!err) return false;
+    const msg = `${err.message || ''} ${err.details || ''} ${err.hint || ''}`.toLowerCase();
+    return err.code === '42703' || err.code === 'PGRST204' || msg.includes('column') || msg.includes('schema cache');
+  }
+
   async function guardar(e) {
     e.preventDefault();
     setErrorMsg('');
+    setMensajeExito('');
 
     const faltantes = [];
     if (!form.curso.trim()) faltantes.push('Nombre del curso');
     if (!form.objetivo.trim()) faltantes.push('Objetivo');
     if (!form.periodo) faltantes.push('Periodo');
+    if (!form.fecha_inicio) faltantes.push('Fecha de inicio');
+    if (!form.fecha_fin) faltantes.push('Fecha de fin');
     if (!form.horario) faltantes.push('Horario');
     if (!form.duracion_horas) faltantes.push('Duración');
     if (!form.modalidad) faltantes.push('Modalidad');
@@ -274,11 +353,19 @@ export default function PreregistroCurso({ docente, onSalir }) {
     if (!form.jefatura_cargo.trim()) faltantes.push('Cargo del jefe(a) de departamento');
     if (!form.oficio_no.trim()) faltantes.push('Número de oficio');
     
-    if (!archivos.cvu) faltantes.push('Archivo PDF 1 (CVU)');
-    if (!archivos.fichaTecnica) faltantes.push('Archivo PDF 2 (Ficha Técnica)');
+    // Al crear una nueva propuesta ambos PDFs son obligatorios; al editar son opcionales (se conservan los anteriores)
+    if (!editandoItem) {
+      if (!archivos.cvu) faltantes.push('Archivo PDF 1 (CVU)');
+      if (!archivos.fichaTecnica) faltantes.push('Archivo PDF 2 (Ficha Técnica)');
+    }
 
     if (faltantes.length) {
       setErrorMsg('Faltan campos/archivos por llenar: ' + faltantes.join(', '));
+      return;
+    }
+
+    if (form.fecha_inicio && form.fecha_fin && form.fecha_fin < form.fecha_inicio) {
+      setErrorMsg('La fecha de fin del curso no puede ser anterior a la fecha de inicio.');
       return;
     }
 
@@ -289,21 +376,144 @@ export default function PreregistroCurso({ docente, onSalir }) {
 
     setGuardando(true);
     const dirigidoAFinal = alcanceDirigido === 'TODO_ITD' ? 'INSTITUTO TECNOLÓGICO DE DURANGO' : form.dirigido_a;
-    
-    const { data: nuevoRegistro, error } = await supabase.from('preregistro_cursos').insert({
-      ...form,
-      dirigido_a: dirigidoAFinal,
-      docente_id: docente.id,
-      duracion_horas: Number(form.duracion_horas),
-    }).select().single();
 
-    if (error) {
-      setErrorMsg(error.message);
+    if (editandoItem) {
+      const payloadBase = {
+        curso: form.curso,
+        objetivo: form.objetivo,
+        periodo: form.periodo,
+        horario: form.horario,
+        duracion_horas: Number(form.duracion_horas),
+        modalidad: form.modalidad,
+        lugar: form.modalidad === 'Virtual' ? '' : form.lugar,
+        dirigido_a: dirigidoAFinal,
+        nombre_jefe: form.nombre_jefe,
+        jefatura_cargo: form.jefatura_cargo,
+        oficio_no: form.oficio_no,
+        estado: 'pendiente',
+      };
+
+      const payloadExtendido = {
+        ...payloadBase,
+        fecha_inicio: form.fecha_inicio || null,
+        fecha_fin: form.fecha_fin || null,
+        ...(editandoItem.folioOriginal ? { folio_asignado: editandoItem.folioOriginal } : {}),
+        ...(editandoItem.cursoIdOriginal ? { curso_id: editandoItem.cursoIdOriginal } : {}),
+      };
+
+      let resp = await supabase
+        .from('preregistro_cursos')
+        .update(payloadExtendido)
+        .eq('id', editandoItem.id)
+        .select();
+
+      if (resp.error && esErrorColumnaInexistente(resp.error)) {
+        resp = await supabase
+          .from('preregistro_cursos')
+          .update(payloadBase)
+          .eq('id', editandoItem.id)
+          .select();
+      }
+
+      if (resp.error) {
+        setErrorMsg('No se pudo actualizar el oficio: ' + resp.error.message);
+        setGuardando(false);
+        return;
+      }
+
+      if (!resp.data || resp.data.length === 0) {
+        setErrorMsg('La base de datos no permitió modificar este preregistro por permisos (RLS). Solicita al Superadministrador ejecutar el script SQL `supabase/preregistro_edicion.sql`.');
+        setGuardando(false);
+        return;
+      }
+
+      // Reemplazar PDFs solo si el usuario seleccionó archivos nuevos
+      try {
+        const bucket = 'documentos_preregistro';
+        const subidas = [];
+        if (archivos.cvu) {
+          subidas.push(
+            supabase.storage.from(bucket).upload(`${editandoItem.id}/1_cvu_instructor.pdf`, archivos.cvu, {
+              cacheControl: '3600',
+              upsert: true,
+            })
+          );
+        }
+        if (archivos.fichaTecnica) {
+          subidas.push(
+            supabase.storage.from(bucket).upload(`${editandoItem.id}/2_ficha_tecnica.pdf`, archivos.fichaTecnica, {
+              cacheControl: '3600',
+              upsert: true,
+            })
+          );
+        }
+        if (subidas.length > 0) {
+          const resultados = await Promise.all(subidas);
+          for (const res of resultados) {
+            if (res.error) throw res.error;
+          }
+        }
+      } catch (uploadError) {
+        console.error('Error al reemplazar archivos:', uploadError);
+        setErrorMsg('Los datos del oficio se actualizaron, pero hubo un error al subir los nuevos archivos PDF.');
+        setGuardando(false);
+        return;
+      }
+
+      // Sincronizar el nombre del curso en la evaluación existente si cambió
+      try {
+        await supabase
+          .from('evaluaciones_instructores')
+          .update({ curso_nombre: form.curso })
+          .eq('preregistro_id', editandoItem.id);
+      } catch {}
+
+      const folioAviso = editandoItem.folioOriginal;
+      setGuardando(false);
+      resetearFormulario();
+      setFormAbierto(false);
+      setMensajeExito(
+        folioAviso
+          ? `✅ Oficio actualizado correctamente. Regresó a "En revisión" para nueva aprobación del Superadministrador conservando su folio ${folioAviso}. Ya puedes descargar el nuevo PDF del oficio.`
+          : '✅ Oficio actualizado correctamente y enviado a revisión. Ya puedes descargar el nuevo PDF del oficio.'
+      );
+      cargar();
+      return;
+    }
+
+    // Alta de nueva propuesta
+    const insertBase = {
+      curso: form.curso,
+      objetivo: form.objetivo,
+      periodo: form.periodo,
+      horario: form.horario,
+      duracion_horas: Number(form.duracion_horas),
+      modalidad: form.modalidad,
+      lugar: form.modalidad === 'Virtual' ? '' : form.lugar,
+      dirigido_a: dirigidoAFinal,
+      nombre_jefe: form.nombre_jefe,
+      jefatura_cargo: form.jefatura_cargo,
+      oficio_no: form.oficio_no,
+      docente_id: docente.id,
+    };
+    const insertExtendido = {
+      ...insertBase,
+      fecha_inicio: form.fecha_inicio || null,
+      fecha_fin: form.fecha_fin || null,
+    };
+
+    let respNuevo = await supabase.from('preregistro_cursos').insert(insertExtendido).select().single();
+    if (respNuevo.error && esErrorColumnaInexistente(respNuevo.error)) {
+      respNuevo = await supabase.from('preregistro_cursos').insert(insertBase).select().single();
+    }
+
+    if (respNuevo.error) {
+      setErrorMsg(respNuevo.error.message);
       setGuardando(false);
       return;
     }
 
-    const registroId = nuevoRegistro.id;
+    const registroId = respNuevo.data.id;
 
     try {
       const bucket = 'documentos_preregistro';
@@ -331,11 +541,9 @@ export default function PreregistroCurso({ docente, onSalir }) {
     }
 
     setGuardando(false);
-    setForm(formVacio());
-    setArchivos(archivosVacios());
-    setFormKey(Date.now());
-    setAlcanceDirigido('MISMO');
+    resetearFormulario();
     setFormAbierto(false);
+    setMensajeExito('✅ Propuesta registrada correctamente. Ahora puedes evaluar al instructor y descargar tu Oficio de Registro.');
     cargar();
   }
 
@@ -402,7 +610,16 @@ export default function PreregistroCurso({ docente, onSalir }) {
 
         <button
           type="button"
-          onClick={() => setFormAbierto((v) => !v)}
+          onClick={() => {
+            if (formAbierto) {
+              resetearFormulario();
+              setFormAbierto(false);
+            } else {
+              resetearFormulario();
+              setMensajeExito('');
+              setFormAbierto(true);
+            }
+          }}
           disabled={!convocatoria}
           className={`shrink-0 rounded-xl px-5 py-3 text-sm font-bold shadow-md transition-all flex items-center justify-center gap-2.5 cursor-pointer transform hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-40 disabled:cursor-not-allowed ${
             formAbierto
@@ -411,9 +628,26 @@ export default function PreregistroCurso({ docente, onSalir }) {
           }`}
         >
           <span className="text-base">{formAbierto ? '✕' : '✨'}</span>
-          <span>{formAbierto ? 'Cancelar propuesta' : '➕ Proponer nuevo curso'}</span>
+          <span>
+            {formAbierto
+              ? (editandoItem ? 'Cancelar edición' : 'Cancelar propuesta')
+              : '➕ Proponer nuevo curso'}
+          </span>
         </button>
       </div>
+
+      {mensajeExito && (
+        <div className="mb-5 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm font-medium flex items-center justify-between gap-3">
+          <span>{mensajeExito}</span>
+          <button
+            type="button"
+            onClick={() => setMensajeExito('')}
+            className="text-emerald-700 hover:text-emerald-950 font-bold text-xs px-2 py-0.5 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* SECCIÓN DISCRETA Y PLEGABLE: FORMATOS EN BLANCO (SOLO SI LE FALTAN AL DOCENTE) */}
       {formatosDescargables.length > 0 && (
@@ -486,10 +720,28 @@ export default function PreregistroCurso({ docente, onSalir }) {
       )}
 
       {formAbierto && convocatoria && (
-        <form key={formKey} onSubmit={guardar} className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-itd-navy/10 pt-6">
-          <div className="sm:col-span-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800">
-            ⚠️ Cuida la ortografía y los acentos. <strong>Todos los campos y documentos PDF son obligatorios.</strong>
-          </div>
+        <form ref={formRef} key={formKey} onSubmit={guardar} className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-itd-navy/10 pt-6">
+          {editandoItem ? (
+            <div className="sm:col-span-2 rounded-xl border border-blue-300 bg-blue-50 p-3.5 text-xs text-blue-900 space-y-1">
+              <p className="font-bold flex items-center gap-1.5">
+                <span>✏️ Editando Oficio de Registro y datos de propuesta</span>
+                {editandoItem.folioOriginal && (
+                  <span className="px-2 py-0.5 rounded bg-blue-600 text-white font-mono text-[11px]">
+                    Folio: {editandoItem.folioOriginal}
+                  </span>
+                )}
+              </p>
+              <p>
+                {editandoItem.estadoOriginal === 'aprobado'
+                  ? `Este curso ya estaba autorizado${editandoItem.folioOriginal ? ` con el folio ${editandoItem.folioOriginal}` : ''}. Al guardar los cambios, volverá a "En revisión" para que el Superadministrador lo autorice nuevamente conservando exactamente el mismo folio.`
+                  : 'Actualiza los datos o fechas del curso. Puedes conservar los archivos PDF que ya cargaste o subir nuevos para reemplazarlos.'}
+              </p>
+            </div>
+          ) : (
+            <div className="sm:col-span-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800">
+              ⚠️ Cuida la ortografía y los acentos. <strong>Todos los campos y documentos PDF son obligatorios.</strong>
+            </div>
+          )}
 
           {errorMsg && <p className="sm:col-span-2 text-sm font-medium text-red-600 bg-red-50 p-3 rounded-lg border border-red-200">{errorMsg}</p>}
 
@@ -497,7 +749,22 @@ export default function PreregistroCurso({ docente, onSalir }) {
           <textarea required placeholder="Objetivo del curso" value={form.objetivo} onChange={(e) => setForm({ ...form, objetivo: e.target.value })} rows={3} className="sm:col-span-2 rounded-lg border border-itd-navy/20 px-3 py-2 text-sm" />
 
           <div>
-            <select required value={form.periodo} onChange={(e) => setForm({ ...form, periodo: e.target.value })} className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm">
+            <select
+              required
+              value={form.periodo}
+              onChange={(e) => {
+                const p = e.target.value;
+                const autoIni = p === 'PERIODO_2' ? convocatoria?.periodo2_inicio : p === 'PERIODO_1' ? convocatoria?.periodo1_inicio : '';
+                const autoFin = p === 'PERIODO_2' ? convocatoria?.periodo2_fin : p === 'PERIODO_1' ? convocatoria?.periodo1_fin : '';
+                setForm({
+                  ...form,
+                  periodo: p,
+                  fecha_inicio: autoIni || form.fecha_inicio,
+                  fecha_fin: autoFin || form.fecha_fin,
+                });
+              }}
+              className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
+            >
               <option value="">Periodo…</option>
               <option value="PERIODO_1">Periodo 1{fechasPeriodo1 ? ` (${fechasPeriodo1})` : ''}</option>
               <option value="PERIODO_2">Periodo 2{fechasPeriodo2 ? ` (${fechasPeriodo2})` : ''}</option>
@@ -508,6 +775,28 @@ export default function PreregistroCurso({ docente, onSalir }) {
             <option value="">Horario…</option>
             {HORARIOS.map((h) => <option key={h} value={h}>{h}</option>)}
           </select>
+
+          <label className="text-xs font-medium text-itd-navyDark/70">
+            Fecha de inicio del curso *
+            <input
+              type="date"
+              required
+              value={form.fecha_inicio || ''}
+              onChange={(e) => setForm({ ...form, fecha_inicio: e.target.value })}
+              className="mt-1 w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm text-itd-navyDark"
+            />
+          </label>
+
+          <label className="text-xs font-medium text-itd-navyDark/70">
+            Fecha de fin del curso *
+            <input
+              type="date"
+              required
+              value={form.fecha_fin || ''}
+              onChange={(e) => setForm({ ...form, fecha_fin: e.target.value })}
+              className="mt-1 w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm text-itd-navyDark"
+            />
+          </label>
 
           <input required placeholder="Duración (horas)" type="number" value={form.duracion_horas} onChange={(e) => setForm({ ...form, duracion_horas: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm" />
 
@@ -574,15 +863,20 @@ export default function PreregistroCurso({ docente, onSalir }) {
               {/* 1. CVU */}
               <div>
                 <label className="block text-xs font-medium text-itd-navyDark/70 mb-1">
-                  1. CVU - Currículum del Instructor *
+                  1. CVU - Currículum del Instructor {editandoItem ? '(Opcional: reemplazar PDF)' : '*'}
                 </label>
                 <input 
                   type="file" 
                   accept="application/pdf" 
-                  required 
+                  required={!editandoItem}
                   onChange={(e) => manejarCambioArchivo(e, 'cvu', 'CVU')} 
                   className="text-xs w-full file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-itd-navy file:text-white cursor-pointer" 
                 />
+                {editandoItem && !infoArchivos.cvu.peso && !infoArchivos.cvu.error && (
+                  <p className="mt-1.5 text-[11px] text-slate-500">
+                    ✓ Se conservará el CVU cargado anteriormente si no subes uno nuevo.
+                  </p>
+                )}
                 {infoArchivos.cvu.error && (
                   <p className="mt-1.5 text-xs text-rose-700 font-semibold bg-rose-50 border border-rose-200 p-2 rounded-lg leading-relaxed">
                     {infoArchivos.cvu.error}
@@ -599,15 +893,20 @@ export default function PreregistroCurso({ docente, onSalir }) {
               {/* 2. Ficha Técnica */}
               <div>
                 <label className="block text-xs font-medium text-itd-navyDark/70 mb-1">
-                  2. Ficha Técnica del Curso *
+                  2. Ficha Técnica del Curso {editandoItem ? '(Opcional: reemplazar PDF)' : '*'}
                 </label>
                 <input 
                   type="file" 
                   accept="application/pdf" 
-                  required 
+                  required={!editandoItem}
                   onChange={(e) => manejarCambioArchivo(e, 'fichaTecnica', 'Ficha Técnica')} 
                   className="text-xs w-full file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-itd-navy file:text-white cursor-pointer" 
                 />
+                {editandoItem && !infoArchivos.fichaTecnica.peso && !infoArchivos.fichaTecnica.error && (
+                  <p className="mt-1.5 text-[11px] text-slate-500">
+                    ✓ Se conservará la Ficha Técnica cargada anteriormente si no subes una nueva.
+                  </p>
+                )}
                 {infoArchivos.fichaTecnica.error && (
                   <p className="mt-1.5 text-xs text-rose-700 font-semibold bg-rose-50 border border-rose-200 p-2 rounded-lg leading-relaxed">
                     {infoArchivos.fichaTecnica.error}
@@ -623,9 +922,27 @@ export default function PreregistroCurso({ docente, onSalir }) {
             </div>
           </div>
 
-          <button type="submit" disabled={guardando} className="sm:col-span-2 rounded-lg bg-itd-navy text-white px-4 py-3 text-sm font-semibold hover:bg-itd-navyDark disabled:opacity-50 mt-2">
-            {guardando ? 'Guardando propuesta...' : 'Enviar propuesta'}
-          </button>
+          <div className="sm:col-span-2 flex flex-col sm:flex-row gap-2 mt-2">
+            {editandoItem && (
+              <button
+                type="button"
+                onClick={() => {
+                  resetearFormulario();
+                  setFormAbierto(false);
+                }}
+                className="rounded-lg border border-slate-300 bg-white text-slate-700 px-4 py-3 text-sm font-semibold hover:bg-slate-50 cursor-pointer"
+              >
+                Cancelar edición
+              </button>
+            )}
+            <button type="submit" disabled={guardando} className="flex-1 rounded-lg bg-itd-navy text-white px-4 py-3 text-sm font-semibold hover:bg-itd-navyDark disabled:opacity-50 cursor-pointer">
+              {guardando
+                ? 'Guardando cambios...'
+                : editandoItem
+                  ? '💾 Guardar cambios y enviar a revisión'
+                  : 'Enviar propuesta'}
+            </button>
+          </div>
         </form>
       )}
 
@@ -640,18 +957,50 @@ export default function PreregistroCurso({ docente, onSalir }) {
             {misPreregistros.map((item) => {
               const estado = ESTADO_LABEL[item.estado] || ESTADO_LABEL.pendiente;
               const evaluacion = evaluacionesExistentes[item.id];
+              const cursoAsociado = buscarCursoAsociado(item, cursosExistentes, convocatoria?.id);
+              const folioMostrar = item.folio_asignado || cursoAsociado?.folio || null;
+              const { fechaInicio, fechaFin } = resolverFechasPreregistro(item, cursoAsociado, convocatoria);
+              const rangoFechasTexto = fechaInicio && fechaFin ? formatearRangoFechas(fechaInicio, fechaFin) : null;
+              const itemParaOficio = {
+                ...item,
+                fecha_inicio: fechaInicio,
+                fecha_fin: fechaFin,
+              };
 
               return (
                 <div key={item.id} className="rounded-xl border border-itd-navy/10 p-4">
-                  <div className="flex items-start justify-between gap-4">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                     <div className="flex-1">
                       <p className="font-semibold text-itd-navyDark">{item.curso}</p>
-                      <p className="text-xs text-itd-navyDark/50 mt-1">{etiquetaPeriodo(item.periodo)}</p>
+                      <p className="text-xs text-itd-navyDark/60 mt-1 flex flex-wrap items-center gap-2">
+                        <span>{etiquetaPeriodo(item.periodo)}</span>
+                        {rangoFechasTexto && (
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
+                            📅 {rangoFechasTexto}
+                          </span>
+                        )}
+                        {folioMostrar && (
+                          <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 font-mono font-bold text-[11px]">
+                            Folio: {folioMostrar}
+                          </span>
+                        )}
+                      </p>
                     </div>
-                    <div className="flex flex-col items-end gap-2">
-                      <span className={`shrink-0 text-xs font-medium px-2 py-1 rounded-full ${estado.clase}`}>
-                        {estado.texto}
-                      </span>
+                    <div className="flex flex-wrap sm:flex-col items-center sm:items-end gap-2">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => iniciarEdicion(item, cursoAsociado)}
+                          disabled={!convocatoria}
+                          className="text-xs font-semibold text-itd-navy bg-slate-100 hover:bg-blue-50 hover:text-blue-800 border border-slate-300 hover:border-blue-300 px-3 py-1 rounded-lg transition-colors cursor-pointer disabled:opacity-40"
+                          title="Editar oficio, fechas o datos del curso conservando su folio asignado"
+                        >
+                          ✏️ Editar oficio
+                        </button>
+                        <span className={`shrink-0 text-xs font-medium px-2.5 py-1 rounded-full ${estado.clase}`}>
+                          {estado.texto}
+                        </span>
+                      </div>
                       
                       {evaluacion && (
                         <div className="text-xs text-itd-navyDark/60 flex items-center gap-2">
@@ -702,7 +1051,7 @@ export default function PreregistroCurso({ docente, onSalir }) {
                       {item.oficio_no ? (
                         <button
                           type="button"
-                          onClick={() => descargarOficioRegistro(item, convocatoria)}
+                          onClick={() => descargarOficioRegistro(itemParaOficio, convocatoria)}
                           className="group flex flex-col justify-between p-3 rounded-xl border border-blue-200/80 bg-gradient-to-br from-blue-50/70 via-white to-blue-50/30 hover:border-blue-400 hover:shadow-xs text-left transition-all cursor-pointer"
                         >
                           <div className="flex items-center justify-between mb-1.5">

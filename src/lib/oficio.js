@@ -13,7 +13,9 @@ const MESES = [
 
 function partesFecha(fechaISO) {
   if (!fechaISO) return null;
-  const [anio, mes, dia] = fechaISO.split('-').map(Number);
+  const limpia = String(fechaISO).slice(0, 10);
+  const [anio, mes, dia] = limpia.split('-').map(Number);
+  if (!anio || !mes || !dia) return null;
   return { anio, mes, dia };
 }
 
@@ -178,7 +180,7 @@ export async function descargarOficioRegistro(item, convocatoria) {
     const fontNegrita = await cargarFuente(pdfDoc, 'Roboto-Bold.ttf', StandardFonts.HelveticaBold);
     const fontNegritaItalica = await cargarFuente(pdfDoc, 'Roboto-BoldItalic.ttf', StandardFonts.HelveticaBoldOblique);
 
-    const fechaEmision = new Date(item.created_at || Date.now());
+    const fechaEmision = new Date(item.fecha_emision || item.updated_at || item.created_at || Date.now());
     const fechaTexto = fechaEmision.toLocaleDateString('es-MX', { year: 'numeric', month: 'long', day: 'numeric' });
     const anioEmision = fechaEmision.getFullYear();
     const numeroOficio = String(item.oficio_no || '').split('/')[0].trim();
@@ -198,8 +200,12 @@ export async function descargarOficioRegistro(item, convocatoria) {
       dibujarTexto(page, linea, 374.7, 228.3 + i * 13.6, fontNegrita, 10);
     });
 
-    const inicioISO = item.periodo === 'PERIODO_2' ? convocatoria?.periodo2_inicio : convocatoria?.periodo1_inicio;
-    const finISO = item.periodo === 'PERIODO_2' ? convocatoria?.periodo2_fin : convocatoria?.periodo1_fin;
+    const inicioISO =
+      item.fecha_inicio ||
+      (item.periodo === 'PERIODO_2' ? convocatoria?.periodo2_inicio : convocatoria?.periodo1_inicio);
+    const finISO =
+      item.fecha_fin ||
+      (item.periodo === 'PERIODO_2' ? convocatoria?.periodo2_fin : convocatoria?.periodo1_fin);
     const ini = inicioISO ? partesFecha(inicioISO) : null;
     const fin = finISO ? partesFecha(finISO) : null;
     const diaMes1 = ini ? `${ini.dia} de ${MESES[ini.mes - 1]}` : '';

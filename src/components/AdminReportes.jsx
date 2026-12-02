@@ -510,10 +510,9 @@ export default function AdminReportes() {
     })
     const ws = XLSX.utils.json_to_sheet(filasLimpias, { header: CAMPOS_PADRON_INSCRITOS })
     ws['!cols'] = [
-      { wch: 20 }, { wch: 20 }, { wch: 34 }, { wch: 20 }, { wch: 30 },
-      { wch: 10 }, { wch: 36 }, { wch: 18 }, { wch: 44 }, { wch: 30 },
-      { wch: 24 }, { wch: 20 }, { wch: 8 },  { wch: 14 }, { wch: 12 },
-      { wch: 10 }, { wch: 15 },
+      { wch: 20 }, { wch: 34 }, { wch: 20 }, { wch: 30 }, { wch: 10 },
+      { wch: 36 }, { wch: 18 }, { wch: 44 }, { wch: 30 }, { wch: 24 },
+      { wch: 20 }, { wch: 8 },  { wch: 14 }, { wch: 10 },
     ]
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, 'Personal Inscrito')
