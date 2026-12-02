@@ -68,6 +68,40 @@ export function buscarCursoAsociado(item, cursosLista = [], convocatoriaIdPrefer
   return candidatos[0];
 }
 
+export function buscarPreregistroPorCurso(curso, preregistrosLista = []) {
+  if (!curso || !Array.isArray(preregistrosLista) || preregistrosLista.length === 0) return null;
+
+  // 1. Vínculo directo por curso_id
+  if (curso.id) {
+    const porCursoId = preregistrosLista.find((p) => p.curso_id === curso.id);
+    if (porCursoId) return porCursoId;
+  }
+
+  // 2. Vínculo directo por folio asignado
+  if (curso.folio) {
+    const porFolio = preregistrosLista.find((p) => p.folio_asignado === curso.folio);
+    if (porFolio) return porFolio;
+  }
+
+  // 3. Coincidencia por nombre del curso + instructor (para cursos aprobados previamente)
+  const nombreCurso = normalizarTextoComparacion(curso.nombre);
+  const instructorCurso = normalizarTextoComparacion(curso.instructor);
+  if (!nombreCurso) return null;
+
+  const candidatos = preregistrosLista.filter((p) => {
+    if (normalizarTextoComparacion(p.curso) !== nombreCurso) return false;
+    const instructorPrereg = normalizarTextoComparacion(p.docentes?.nombre_completo);
+    if (instructorCurso && instructorPrereg) {
+      return instructorPrereg === instructorCurso;
+    }
+    return true;
+  });
+
+  if (candidatos.length === 0) return null;
+  const aprobado = candidatos.find((p) => p.estado === 'aprobado');
+  return aprobado || candidatos[0];
+}
+
 export function resolverFechasPreregistro(item, cursoAsociado, convocatoria) {
   const fechaInicioPeriodo =
     item?.periodo === 'PERIODO_2' ? convocatoria?.periodo2_inicio : convocatoria?.periodo1_inicio;

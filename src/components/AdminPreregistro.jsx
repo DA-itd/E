@@ -49,7 +49,8 @@ export default function AdminPreregistro({ onAprobar }) {
   const [folioSeleccionado, setFolioSeleccionado] = useState({})
   const [anioFolio, setAnioFolio] = useState(new Date().getFullYear())
   const [mostrarAnioFolio, setMostrarAnioFolio] = useState(false)
-  const [verAprobados, setVerAprobados] = useState(false)
+  const [verAprobados, setVerAprobados] = useState(true)
+  const [busquedaAprobados, setBusquedaAprobados] = useState('')
   const [evaluaciones, setEvaluaciones] = useState({})
   const [convActiva, setConvActiva] = useState(null)
   const [aprobandoId, setAprobandoId] = useState(null)
@@ -750,13 +751,39 @@ export default function AdminPreregistro({ onAprobar }) {
       )}
 
       {aprobados.length > 0 && (
-        <div className="mt-8 border-t border-itd-navy/10 pt-4">
-          <button onClick={() => setVerAprobados((v) => !v)} className="text-xs font-semibold text-itd-navy hover:underline cursor-pointer">
-            {verAprobados ? '▾ Ocultar' : '▸ Ver'} ya aprobados ({aprobados.length})
-          </button>
+        <div className="mt-8 border-t border-itd-navy/10 pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setVerAprobados((v) => !v)}
+              className="text-sm font-semibold text-itd-navy bg-slate-100 hover:bg-slate-200 border border-slate-200 px-3.5 py-2 rounded-lg transition-colors cursor-pointer flex items-center gap-2"
+            >
+              <span>{verAprobados ? '▾ Ocultar' : '▸ Ver'} cursos registrados / aprobados ({aprobados.length})</span>
+            </button>
+            {verAprobados && (
+              <input
+                type="search"
+                value={busquedaAprobados}
+                onChange={(e) => setBusquedaAprobados(e.target.value)}
+                placeholder="Buscar por curso, folio o instructor…"
+                className="rounded-lg border border-itd-navy/20 px-3 py-1.5 text-xs w-full sm:w-72"
+              />
+            )}
+          </div>
           {verAprobados && (
             <div className="mt-3 space-y-3">
-              {aprobados.map((item) => {
+              {aprobados
+                .filter((item) => {
+                  const q = busquedaAprobados.trim().toLowerCase()
+                  if (!q) return true
+                  const folioItem = (item.folio_asignado || cursosAsociados[item.id]?.folio || '').toLowerCase()
+                  return (
+                    (item.curso || '').toLowerCase().includes(q) ||
+                    (item.docentes?.nombre_completo || '').toLowerCase().includes(q) ||
+                    folioItem.includes(q)
+                  )
+                })
+                .map((item) => {
                 const cursoAsociado = cursosAsociados[item.id] || null
                 const folioItem = item.folio_asignado || cursoAsociado?.folio || null
                 const { fechaInicio, fechaFin } = resolverFechasPreregistro(item, cursoAsociado, convActiva)

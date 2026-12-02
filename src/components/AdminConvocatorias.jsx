@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabaseClient'
-import { inferirPeriodoPorFechas, normalizarSemanaPeriodo } from '../lib/preregistroCursoMatch'
+import {
+  buscarPreregistroPorCurso,
+  inferirPeriodoPorFechas,
+  normalizarSemanaPeriodo,
+  resolverFechasPreregistro,
+} from '../lib/preregistroCursoMatch'
+import { descargarOficioRegistro } from '../lib/oficio'
+import { descargarCriteriosInstructor } from '../lib/criteriosInstructor'
+import { imprimirExpedienteCompletoPDF } from '../lib/expedientePreregistro'
 import GestionInscritosCurso from './GestionInscritosCurso'
 
 const TIPOS_CURSO = ['Docente', 'Profesional']
@@ -42,6 +50,10 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
   const [formConvocatoria, setFormConvocatoria] = useState(null) // null = cerrado; objeto = editando/creando
   const [formCurso, setFormCurso] = useState(null)
   const [gestionInscritosCursoId, setGestionInscritosCursoId] = useState(null)
+  const [documentosCursoId, setDocumentosCursoId] = useState(null)
+  const [preregistrosLista, setPreregistrosLista] = useState([])
+  const [evaluacionesPorPreregistro, setEvaluacionesPorPreregistro] = useState({})
+  const [imprimiendoCursoId, setImprimiendoCursoId] = useState(null)
   const [guardando, setGuardando] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [anioFolio, setAnioFolio] = useState(new Date().getFullYear())
@@ -63,7 +75,143 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
 
   useEffect(() => {
     cargarConvocatorias()
+    cargarDocumentosVinculados()
   }, [])
+
+  async function cargarDocumentosVinculados() {
+    const [{ data: preregData }, { data: evalData }] = await Promise.all([
+      supabase
+        .from('preregistro_cursos')
+        .select('*, docentes(nombre_completo, email, departamento)')
+        .order('created_at', { ascending: false }),
+      supabase.from('evaluaciones_instructores').select('*'),
+    ])
+    setPreregistrosLista(preregData || [])
+    const mapaEval = {}
+    ;(evalData || []).forEach((ev) => {
+      mapaEval[ev.preregistro_id] = ev
+    })
+    setEvaluacionesPorPreregistro(mapaEval)
+  }
+
+  function obtenerUrlArchivo(registroId, nombreArchivo) {
+    const { data } = supabase.storage
+      .from('documentos_preregistro')
+      .getPublicUrl(`${registroId}/${nombreArchivo}`)
+    return data.publicUrl
+  }
+
+  async function manejarImprimirTodosCurso(cursoId, itemParaOficio, evaluacion, folio) {
+    setImprimiendoCursoId(cursoId)
+    try {
+      const res = await imprimirExpedienteCompletoPDF({
+        item: itemParaOficio,
+        evaluacion,
+        convocatoria: convocatorias.find((c) => c.id === itemParaOficio.convocatoria_id) || null,
+        folio,
+        modo: 'abrir',
+      })
+      if (res.omitidos.length > 0) {
+        alert(`Se generó el PDF unificado con ${res.totalIncluidos} documento(s): ${res.nombresIncluidos.join(', ')}.\n\nNo incluidos: ${res.omitidos.join(', ')}.`)
+      }
+    } catch (e) {
+      alert('No se pudo imprimir el expediente completo: ' + e.message)
+    } finally {
+      setImprimiendoCursoId(null)
+    }
+  }
+
+  function construirItemParaOficio(curso, conv, preregistro, enEdicion = false) {
+    const { fechaInicio, fechaFin } = resolverFechasPreregistro(preregistro, curso, conv)
+    return {
+      ...preregistro,
+      convocatoria_id: conv?.id || curso.convocatoria_id,
+      curso: curso.nombre || preregistro.curso,
+      objetivo: curso.objetivo || preregistro.objetivo,
+      duracion_horas: curso.horas || preregistro.duracion_horas,
+      periodo: normalizarSemanaPeriodo(curso.semana || preregistro.periodo),
+      fecha_inicio: curso.fecha_inicio || fechaInicio,
+      fecha_fin: curso.fecha_fin || fechaFin,
+      ...(enEdicion ? { updated_at: new Date().toISOString() } : {}),
+    }
+  }
+
+  function renderExpedienteCurso(curso, conv, preregistro, enEdicion = false) {
+    if (!preregistro) return null
+    const ev = evaluacionesPorPreregistro[preregistro.id] || null
+    const itemParaOficio = construirItemParaOficio(curso, conv, preregistro, enEdicion)
+    const cursoClave = curso.id || preregistro.id
+
+    return (
+      <div className={`rounded-xl border border-itd-navy/10 bg-itd-sand/20 p-3 space-y-2.5 ${enEdicion ? 'sm:col-span-2' : 'mt-1'}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-semibold text-itd-navyDark/80">
+            {enEdicion
+              ? '🖨️ Documentos de este curso (con los datos actuales del formulario):'
+              : 'Expediente del Curso (4 Documentos):'}
+          </p>
+          <button
+            type="button"
+            disabled={imprimiendoCursoId === cursoClave}
+            onClick={() => manejarImprimirTodosCurso(cursoClave, itemParaOficio, ev, curso.folio || preregistro.folio_asignado)}
+            className="text-xs font-bold text-white bg-[#1B396A] hover:bg-[#152e55] px-3 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+          >
+            <span>🖨️</span>
+            <span>{imprimiendoCursoId === cursoClave ? 'Preparando PDF…' : 'Imprimir todos (4 docs)'}</span>
+          </button>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {preregistro.oficio_no && (
+            <button
+              type="button"
+              onClick={() => descargarOficioRegistro(itemParaOficio, conv)}
+              className="text-xs text-purple-700 bg-purple-50 border border-purple-200 px-3 py-1.5 rounded-lg hover:bg-purple-100 transition cursor-pointer"
+            >
+              📄 1. Oficio de Registro
+            </button>
+          )}
+          {ev ? (
+            <button
+              type="button"
+              onClick={() =>
+                descargarCriteriosInstructor({
+                  ...ev,
+                  curso_nombre: itemParaOficio.curso || ev.curso_nombre,
+                  instructor_nombre: ev.instructor_nombre || curso.instructor || preregistro.docentes?.nombre_completo,
+                  jefe_departamento: ev.jefe_departamento || preregistro.nombre_jefe,
+                  cargo_evaluador: ev.cargo_evaluador || preregistro.jefatura_cargo,
+                })
+              }
+              className="text-xs text-green-700 bg-green-50 border border-green-200 px-3 py-1.5 rounded-lg hover:bg-green-100 transition cursor-pointer"
+            >
+              📄 2. Criterios Evaluados
+            </button>
+          ) : (
+            <span className="text-xs text-amber-700 font-medium px-2.5 py-1.5 bg-amber-50 rounded-lg border border-amber-200">
+              ⚠️ Sin evaluación de criterios registrada
+            </span>
+          )}
+          <a
+            href={obtenerUrlArchivo(preregistro.id, '1_cvu_instructor.pdf')}
+            target="_blank"
+            rel="noreferrer"
+            className="text-xs text-blue-600 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg hover:bg-blue-100 transition"
+          >
+            📄 3. Ver CVU (PDF)
+          </a>
+          <a
+            href={obtenerUrlArchivo(preregistro.id, '2_ficha_tecnica.pdf')}
+            target="_blank"
+            rel="noreferrer"
+            className="text-xs text-blue-600 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg hover:bg-blue-100 transition"
+          >
+            📄 4. Ver Ficha Técnica (PDF)
+          </a>
+        </div>
+      </div>
+    )
+  }
 
   async function cargarConvocatorias() {
     setCargando(true)
@@ -154,6 +302,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
     setGuardando(false)
     setFormCurso(null)
     cargarCursos(datos.convocatoria_id)
+    cargarDocumentosVinculados()
   }
 
   async function guardarConvocatoria(e) {
@@ -634,6 +783,12 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                       <select value={formCurso.tipo || 'Docente'} onChange={(e) => setFormCurso({ ...formCurso, tipo: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm sm:col-span-2">
                         {TIPOS_CURSO.map((t) => <option key={t} value={t}>{t}</option>)}
                       </select>
+                      {formCurso.id && renderExpedienteCurso(
+                        formCurso,
+                        conv,
+                        buscarPreregistroPorCurso(formCurso, preregistrosLista),
+                        true
+                      )}
                       <div className="sm:col-span-2 flex gap-2 justify-end">
                         <button type="button" onClick={() => setFormCurso(null)} className="rounded-lg px-4 py-2 text-sm text-itd-navyDark/60">Cancelar</button>
                         <button type="submit" disabled={guardando} className="rounded-lg bg-itd-navy text-white px-4 py-2 text-sm font-medium disabled:opacity-50">
@@ -643,64 +798,84 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                     </form>
                   )}
 
-                  {(cursosPorConvocatoria[conv.id] || []).map((curso) => (
-                    <div key={curso.id} className="rounded-lg border border-itd-navy/10 bg-white p-3 flex flex-col gap-2">
-                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                        <div>
-                          <p className="text-sm font-medium text-itd-navyDark">
-                            {curso.nombre}
-                            {curso.status !== 'activo' && <span className="ml-2 text-xs text-amber-600">(borrador · no visible)</span>}
-                            {curso.cerrado_manualmente && <span className="ml-2 text-xs text-itd-guinda">(inscripciones cerradas)</span>}
-                          </p>
-                          <p className="text-xs text-itd-navyDark/60">
-                            Folio {curso.folio} · {curso.tipo} · {curso.horas} hrs · {curso.horario || 'sin horario'} · cupo <strong className="text-itd-navy">{curso.cupo_max}</strong>
-                          </p>
+                  {(cursosPorConvocatoria[conv.id] || []).map((curso) => {
+                    const preregistroVinculado = buscarPreregistroPorCurso(curso, preregistrosLista)
+                    return (
+                      <div key={curso.id} className="rounded-lg border border-itd-navy/10 bg-white p-3 flex flex-col gap-2">
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-medium text-itd-navyDark">
+                              {curso.nombre}
+                              {curso.status !== 'activo' && <span className="ml-2 text-xs text-amber-600">(borrador · no visible)</span>}
+                              {curso.cerrado_manualmente && <span className="ml-2 text-xs text-itd-guinda">(inscripciones cerradas)</span>}
+                            </p>
+                            <p className="text-xs text-itd-navyDark/60">
+                              Folio {curso.folio} · {curso.tipo} · {curso.horas} hrs · {curso.horario || 'sin horario'} · cupo <strong className="text-itd-navy">{curso.cupo_max}</strong>
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap gap-2 shrink-0">
+                            {preregistroVinculado && (
+                              <button
+                                type="button"
+                                onClick={() => setDocumentosCursoId(documentosCursoId === curso.id ? null : curso.id)}
+                                className={`text-xs rounded-lg px-3 py-1.5 font-medium cursor-pointer ${
+                                  documentosCursoId === curso.id
+                                    ? 'bg-blue-50 text-blue-800 border border-blue-300'
+                                    : 'border border-blue-200 text-blue-700 hover:bg-blue-50'
+                                }`}
+                              >
+                                📄 Documentos
+                              </button>
+                            )}
+                            <button 
+                              onClick={() => setGestionInscritosCursoId(gestionInscritosCursoId === curso.id ? null : curso.id)} 
+                              className={`text-xs rounded-lg px-3 py-1.5 font-medium ${gestionInscritosCursoId === curso.id ? 'bg-itd-sand border border-itd-navy/20' : 'border border-itd-navy/20 hover:bg-itd-sand'}`}
+                            >
+                              Inscritos
+                            </button>
+                            <button 
+                              onClick={() => setFormCurso({
+                                ...curso,
+                                semana: normalizarSemanaPeriodo(curso.semana || ''),
+                                instructor: curso.instructor || '',
+                                departamento: curso.departamento || '',
+                                objetivo: curso.objetivo || '',
+                                fecha_inicio: curso.fecha_inicio || '',
+                                fecha_fin: curso.fecha_fin || '',
+                                horas: curso.horas || '',
+                                horario: curso.horario || ''
+                              })} 
+                              className="text-xs rounded-lg border border-itd-navy/20 px-3 py-1.5 hover:bg-itd-sand"
+                            >
+                              Editar
+                            </button>
+                            <button
+                              onClick={() => alternarPublicacion(curso)}
+                              className={`text-xs rounded-lg px-3 py-1.5 font-medium ${
+                                curso.status === 'activo'
+                                  ? 'border border-itd-navy/20 hover:bg-itd-sand'
+                                  : 'bg-itd-navy text-white hover:bg-itd-navyDark'
+                              }`}
+                            >
+                              {curso.status === 'activo' ? 'Ocultar' : 'Publicar →'}
+                            </button>
+                            <button onClick={() => alternarCierreCurso(curso)} className="text-xs rounded-lg border border-itd-navy/20 px-3 py-1.5 hover:bg-itd-sand">
+                              {curso.cerrado_manualmente ? 'Reabrir' : 'Cerrar inscripciones'}
+                            </button>
+                            <button onClick={() => eliminarCurso(curso)} className="text-xs rounded-lg border border-itd-guinda/30 text-itd-guinda px-3 py-1.5 hover:bg-itd-guinda/5">Eliminar</button>
+                          </div>
                         </div>
-                        <div className="flex flex-wrap gap-2 shrink-0">
-                          <button 
-                            onClick={() => setGestionInscritosCursoId(gestionInscritosCursoId === curso.id ? null : curso.id)} 
-                            className={`text-xs rounded-lg px-3 py-1.5 font-medium ${gestionInscritosCursoId === curso.id ? 'bg-itd-sand border border-itd-navy/20' : 'border border-itd-navy/20 hover:bg-itd-sand'}`}
-                          >
-                            Inscritos
-                          </button>
-                          <button 
-                            onClick={() => setFormCurso({
-                              ...curso,
-                              semana: normalizarSemanaPeriodo(curso.semana || ''),
-                              instructor: curso.instructor || '',
-                              departamento: curso.departamento || '',
-                              objetivo: curso.objetivo || '',
-                              fecha_inicio: curso.fecha_inicio || '',
-                              fecha_fin: curso.fecha_fin || '',
-                              horas: curso.horas || '',
-                              horario: curso.horario || ''
-                            })} 
-                            className="text-xs rounded-lg border border-itd-navy/20 px-3 py-1.5 hover:bg-itd-sand"
-                          >
-                            Editar
-                          </button>
-                          <button
-                            onClick={() => alternarPublicacion(curso)}
-                            className={`text-xs rounded-lg px-3 py-1.5 font-medium ${
-                              curso.status === 'activo'
-                                ? 'border border-itd-navy/20 hover:bg-itd-sand'
-                                : 'bg-itd-navy text-white hover:bg-itd-navyDark'
-                            }`}
-                          >
-                            {curso.status === 'activo' ? 'Ocultar' : 'Publicar →'}
-                          </button>
-                          <button onClick={() => alternarCierreCurso(curso)} className="text-xs rounded-lg border border-itd-navy/20 px-3 py-1.5 hover:bg-itd-sand">
-                            {curso.cerrado_manualmente ? 'Reabrir' : 'Cerrar inscripciones'}
-                          </button>
-                          <button onClick={() => eliminarCurso(curso)} className="text-xs rounded-lg border border-itd-guinda/30 text-itd-guinda px-3 py-1.5 hover:bg-itd-guinda/5">Eliminar</button>
-                        </div>
+
+                        {documentosCursoId === curso.id && preregistroVinculado && (
+                          renderExpedienteCurso(curso, conv, preregistroVinculado, false)
+                        )}
+                        
+                        {gestionInscritosCursoId === curso.id && (
+                          <GestionInscritosCurso cursoId={curso.id} />
+                        )}
                       </div>
-                      
-                      {gestionInscritosCursoId === curso.id && (
-                        <GestionInscritosCurso cursoId={curso.id} />
-                      )}
-                    </div>
-                  ))}
+                    )
+                  })}
 
                   {(cursosPorConvocatoria[conv.id] || []).length === 0 && (
                     <p className="text-sm text-itd-navyDark/50 text-center py-4">Sin cursos todavía.</p>
