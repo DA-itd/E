@@ -4,7 +4,20 @@ import { supabase } from '../lib/supabaseClient'
 import { descargarCriteriosInstructor } from '../lib/criteriosInstructor'
 import { descargarOficioRegistro } from '../lib/oficio'
 import { formatearRangoFechas } from '../lib/formatoFechas'
-import { buscarCursoAsociado, resolverFechasPreregistro } from '../lib/preregistroCursoMatch'
+import {
+  buscarCursoAsociado,
+  resolverFechasPreregistro,
+  DEPARTAMENTOS_PREREGISTRO,
+  MODALIDADES_PREREGISTRO,
+  HORARIOS_PREREGISTRO,
+  PREFIJOS_LUGAR_PREREGISTRO,
+  CARGOS_JEFATURA_SUGERIDOS,
+} from '../lib/preregistroCursoMatch'
+import { imprimirExpedienteCompletoPDF } from '../lib/expedientePreregistro'
+import AutocompleteInput from './AutocompleteInput'
+
+const LIMITE_MB = 3
+const LIMITE_BYTES = LIMITE_MB * 1024 * 1024
 
 function etiquetaPeriodo(p) {
   if (p === 'PERIODO_1') return 'Periodo 1'
@@ -18,6 +31,16 @@ function esErrorColumnaInexistente(err) {
   return err.code === '42703' || err.code === 'PGRST204' || msg.includes('column') || msg.includes('schema cache')
 }
 
+function aMayusculas(texto) {
+  return String(texto || '').toUpperCase()
+}
+
+function validarLugar(lugar, modalidad) {
+  if (modalidad === 'Virtual') return true
+  const l = String(lugar || '').trim().toUpperCase()
+  return PREFIJOS_LUGAR_PREREGISTRO.some((prefijo) => l.startsWith(prefijo))
+}
+
 export default function AdminPreregistro({ onAprobar }) {
   const [lista, setLista] = useState(null)
   const [cursosAsociados, setCursosAsociados] = useState({})
@@ -29,7 +52,22 @@ export default function AdminPreregistro({ onAprobar }) {
   const [evaluaciones, setEvaluaciones] = useState({})
   const [convActiva, setConvActiva] = useState(null)
   const [aprobandoId, setAprobandoId] = useState(null)
+  const [imprimiendoId, setImprimiendoId] = useState(null)
+  const [docentesNombres, setDocentesNombres] = useState([])
   const folioCambioAnioRef = useRef(false)
+
+  // Estado para modal de edición del Superadministrador
+  const [editandoItem, setEditandoItem] = useState(null) // { item, cursoAsociado, folioOriginal, cursoIdOriginal }
+  const [formEdit, setFormEdit] = useState(null)
+  const [alcanceEdit, setAlcanceEdit] = useState('MISMO')
+  const [archivosEdit, setArchivosEdit] = useState({ cvu: null, fichaTecnica: null })
+  const [infoArchivosEdit, setInfoArchivosEdit] = useState({
+    cvu: { error: null, peso: null },
+    fichaTecnica: { error: null, peso: null },
+  })
+  const [guardandoEdit, setGuardandoEdit] = useState(false)
+  const [errorEdit, setErrorEdit] = useState('')
+  const [avisoExito, setAvisoExito] = useState('')
 
   useEffect(() => {
     const hoy = new Date()
@@ -37,6 +75,7 @@ export default function AdminPreregistro({ onAprobar }) {
     setMostrarAnioFolio(enZonaAmbigua)
     setAnioFolio(enZonaAmbigua ? hoy.getFullYear() + 1 : hoy.getFullYear())
     cargar()
+    cargarDocentesNombres()
   }, [])
 
   useEffect(() => {
@@ -44,6 +83,14 @@ export default function AdminPreregistro({ onAprobar }) {
       sugerirFolios(anioFolio, lista.filter((i) => i.estado !== 'aprobado'), cursosAsociados)
     }
   }, [lista, anioFolio, cursosAsociados])
+
+  async function cargarDocentesNombres() {
+    const { data } = await supabase
+      .from('docentes')
+      .select('nombre_completo')
+      .order('nombre_completo', { ascending: true })
+    if (data) setDocentesNombres(data.map((d) => d.nombre_completo))
+  }
 
   async function cargar() {
     // 1. Cargar la convocatoria activa para fechas y folios
@@ -107,7 +154,6 @@ export default function AdminPreregistro({ onAprobar }) {
     pendientesActuales.forEach((item) => {
       const folioExistente = item.folio_asignado || mapaCursos[item.id]?.folio
       if (folioExistente) {
-        // Conserva el folio previamente asignado sin gastar folio nuevo
         nuevos[item.id] = folioExistente
       } else if (match) {
         nuevos[item.id] = `TNM-054-${String(n).padStart(2, '0')}-${anio}`
@@ -160,6 +206,226 @@ export default function AdminPreregistro({ onAprobar }) {
     cargar()
   }
 
+  function abrirEdicionAdmin(item) {
+    const cursoAsociado = cursosAsociados[item.id] || null
+    const { fechaInicio, fechaFin } = resolverFechasPreregistro(item, cursoAsociado, convActiva)
+    const esTodoItd = item.dirigido_a === 'INSTITUTO TECNOLÓGICO DE DURANGO'
+    const deptoDefault = item.docentes?.departamento || DEPARTAMENTOS_PREREGISTRO[0]
+
+    setFormEdit({
+      curso: item.curso || '',
+      objetivo: item.objetivo || '',
+      periodo: item.periodo || '',
+      fecha_inicio: fechaInicio ? String(fechaInicio).slice(0, 10) : '',
+      fecha_fin: fechaFin ? String(fechaFin).slice(0, 10) : '',
+      horario: item.horario || '',
+      duracion_horas: item.duracion_horas ? String(item.duracion_horas) : '',
+      modalidad: item.modalidad || '',
+      lugar: item.lugar || '',
+      dirigido_a: esTodoItd ? deptoDefault : (item.dirigido_a || ''),
+      nombre_jefe: item.nombre_jefe || '',
+      jefatura_cargo: item.jefatura_cargo || '',
+      oficio_no: String(item.oficio_no || '').split('/')[0].replace(/[^0-9]/g, ''),
+    })
+    setAlcanceEdit(esTodoItd ? 'TODO_ITD' : 'MISMO')
+    setArchivosEdit({ cvu: null, fichaTecnica: null })
+    setInfoArchivosEdit({
+      cvu: { error: null, peso: null },
+      fichaTecnica: { error: null, peso: null },
+    })
+    setErrorEdit('')
+    setEditandoItem({
+      item,
+      cursoAsociado,
+      folioOriginal: item.folio_asignado || cursoAsociado?.folio || null,
+      cursoIdOriginal: item.curso_id || cursoAsociado?.id || null,
+    })
+  }
+
+  function cerrarEdicionAdmin() {
+    setEditandoItem(null)
+    setFormEdit(null)
+    setErrorEdit('')
+  }
+
+  function manejarArchivoEdit(e, tipo, etiqueta) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      e.target.value = ''
+      setArchivosEdit((p) => ({ ...p, [tipo]: null }))
+      setInfoArchivosEdit((p) => ({ ...p, [tipo]: { error: `El archivo de ${etiqueta} debe ser PDF.`, peso: null } }))
+      return
+    }
+    if (file.size > LIMITE_BYTES) {
+      e.target.value = ''
+      setArchivosEdit((p) => ({ ...p, [tipo]: null }))
+      setInfoArchivosEdit((p) => ({ ...p, [tipo]: { error: `El archivo de ${etiqueta} supera el límite de ${LIMITE_MB} MB.`, peso: null } }))
+      return
+    }
+    const peso = file.size >= 1024 * 1024 ? `${(file.size / (1024 * 1024)).toFixed(2)} MB` : `${(file.size / 1024).toFixed(0)} KB`
+    setArchivosEdit((p) => ({ ...p, [tipo]: file }))
+    setInfoArchivosEdit((p) => ({ ...p, [tipo]: { error: null, peso } }))
+  }
+
+  async function guardarEdicionAdmin(e) {
+    e.preventDefault()
+    if (!editandoItem || !formEdit) return
+    setErrorEdit('')
+    setAvisoExito('')
+
+    if (!formEdit.curso.trim() || !formEdit.objetivo.trim() || !formEdit.periodo || !formEdit.fecha_inicio || !formEdit.fecha_fin || !formEdit.horario || !formEdit.duracion_horas || !formEdit.modalidad || !formEdit.dirigido_a || !formEdit.nombre_jefe.trim() || !formEdit.jefatura_cargo.trim() || !formEdit.oficio_no.trim()) {
+      setErrorEdit('Por favor completa todos los campos obligatorios del oficio.')
+      return
+    }
+    if (formEdit.modalidad !== 'Virtual' && !formEdit.lugar.trim()) {
+      setErrorEdit('Captura el lugar del curso o cambia la modalidad a Virtual.')
+      return
+    }
+    if (!validarLugar(formEdit.lugar, formEdit.modalidad)) {
+      setErrorEdit('El "Lugar" debe iniciar con AULA, TALLER, SALA, LABORATORIO, EDIFICIO DE o AUDIOVISUAL.')
+      return
+    }
+    if (formEdit.fecha_fin < formEdit.fecha_inicio) {
+      setErrorEdit('La fecha de fin no puede ser anterior a la fecha de inicio.')
+      return
+    }
+
+    setGuardandoEdit(true)
+    try {
+      const dirigidoAFinal = alcanceEdit === 'TODO_ITD' ? 'INSTITUTO TECNOLÓGICO DE DURANGO' : formEdit.dirigido_a
+      const { item, folioOriginal, cursoIdOriginal } = editandoItem
+
+      const payloadBase = {
+        curso: formEdit.curso,
+        objetivo: formEdit.objetivo,
+        periodo: formEdit.periodo,
+        horario: formEdit.horario,
+        duracion_horas: Number(formEdit.duracion_horas),
+        modalidad: formEdit.modalidad,
+        lugar: formEdit.modalidad === 'Virtual' ? '' : formEdit.lugar,
+        dirigido_a: dirigidoAFinal,
+        nombre_jefe: formEdit.nombre_jefe,
+        jefatura_cargo: formEdit.jefatura_cargo,
+        oficio_no: formEdit.oficio_no,
+      }
+      const payloadExt = {
+        ...payloadBase,
+        fecha_inicio: formEdit.fecha_inicio || null,
+        fecha_fin: formEdit.fecha_fin || null,
+        ...(folioOriginal ? { folio_asignado: folioOriginal } : {}),
+        ...(cursoIdOriginal ? { curso_id: cursoIdOriginal } : {}),
+      }
+
+      let resp = await supabase
+        .from('preregistro_cursos')
+        .update(payloadExt)
+        .eq('id', item.id)
+        .select()
+
+      if (resp.error && esErrorColumnaInexistente(resp.error)) {
+        resp = await supabase
+          .from('preregistro_cursos')
+          .update(payloadBase)
+          .eq('id', item.id)
+          .select()
+      }
+
+      if (resp.error) {
+        setErrorEdit('No se pudo guardar el oficio: ' + resp.error.message)
+        return
+      }
+
+      // Si el curso ya estaba aprobado y tiene un curso vinculado en `cursos`, actualizarlo también conservando su folio
+      if (item.estado === 'aprobado' && cursoIdOriginal) {
+        const { error: errCursoSync } = await supabase
+          .from('cursos')
+          .update({
+            semana: formEdit.periodo || '',
+            nombre: formEdit.curso,
+            objetivo: formEdit.objetivo || '',
+            departamento: dirigidoAFinal || item.docentes?.departamento || '',
+            fecha_inicio: formEdit.fecha_inicio || null,
+            fecha_fin: formEdit.fecha_fin || null,
+            horas: Number(formEdit.duracion_horas),
+            horario: formEdit.horario || '',
+          })
+          .eq('id', cursoIdOriginal)
+
+        if (errCursoSync) {
+          console.warn('Aviso al sincronizar tabla cursos:', errCursoSync)
+        }
+      }
+
+      // Reemplazar PDFs solo si se seleccionaron nuevos
+      const bucket = 'documentos_preregistro'
+      const subidas = []
+      if (archivosEdit.cvu) {
+        subidas.push(supabase.storage.from(bucket).upload(`${item.id}/1_cvu_instructor.pdf`, archivosEdit.cvu, { cacheControl: '3600', upsert: true }))
+      }
+      if (archivosEdit.fichaTecnica) {
+        subidas.push(supabase.storage.from(bucket).upload(`${item.id}/2_ficha_tecnica.pdf`, archivosEdit.fichaTecnica, { cacheControl: '3600', upsert: true }))
+      }
+      if (subidas.length > 0) {
+        const results = await Promise.all(subidas)
+        for (const r of results) {
+          if (r.error) throw r.error
+        }
+      }
+
+      // Sincronizar nombre del curso en evaluación si existe
+      try {
+        await supabase
+          .from('evaluaciones_instructores')
+          .update({ curso_nombre: formEdit.curso })
+          .eq('preregistro_id', item.id)
+      } catch {}
+
+      cerrarEdicionAdmin()
+      setAvisoExito(
+        folioOriginal
+          ? `✅ Oficio "${formEdit.curso}" actualizado correctamente conservando su folio ${folioOriginal}.`
+          : `✅ Oficio "${formEdit.curso}" actualizado correctamente.`
+      )
+      await cargar()
+    } catch (err) {
+      setErrorEdit('Error al actualizar: ' + (err.message || err))
+    } finally {
+      setGuardandoEdit(false)
+    }
+  }
+
+  async function manejarImprimirTodos(itemParaImprimir, evaluacion, folio = null) {
+    setImprimiendoId(itemParaImprimir.id)
+    try {
+      const res = await imprimirExpedienteCompletoPDF({
+        item: itemParaImprimir,
+        evaluacion,
+        convocatoria: convActiva,
+        folio,
+        modo: 'abrir',
+      })
+      if (res.omitidos.length > 0) {
+        alert(`Se generó el PDF unificado con ${res.totalIncluidos} documento(s): ${res.nombresIncluidos.join(', ')}.\n\nNo incluidos: ${res.omitidos.join(', ')}.`)
+      }
+    } catch (e) {
+      alert('No se pudo imprimir el expediente completo: ' + e.message)
+    } finally {
+      setImprimiendoId(null)
+    }
+  }
+
+  function descargarCriteriosDeItem(item, ev) {
+    if (!ev) return
+    descargarCriteriosInstructor({
+      ...ev,
+      curso_nombre: ev.curso_nombre || item.curso,
+      instructor_nombre: ev.instructor_nombre || item.docentes?.nombre_completo,
+      jefe_departamento: ev.jefe_departamento || item.nombre_jefe,
+      cargo_evaluador: ev.cargo_evaluador || item.jefatura_cargo,
+    })
+  }
+
   async function aprobar(item) {
     const tipo = tipoSeleccionado[item.id] || item.tipo || cursosAsociados[item.id]?.tipo
     if (!tipo) {
@@ -180,7 +446,6 @@ export default function AdminPreregistro({ onAprobar }) {
     setAprobandoId(item.id)
 
     try {
-      // Buscar si ya existe un curso asociado (para re-aprobación conservando el mismo folio)
       let cursoDestino = cursosAsociados[item.id] || null
       let cursoDestinoId = item.curso_id || cursoDestino?.id || null
 
@@ -199,10 +464,6 @@ export default function AdminPreregistro({ onAprobar }) {
       const fechaInicioPeriodo = item.periodo === 'PERIODO_2' ? convActiva.periodo2_inicio : convActiva.periodo1_inicio
       const fechaFinPeriodo = item.periodo === 'PERIODO_2' ? convActiva.periodo2_fin : convActiva.periodo1_fin
 
-      // Prioridad de fechas:
-      // 1) Fechas personalizadas guardadas en el preregistro editado
-      // 2) Fechas personalizadas que ya tenía el curso en Convocatorias (si conserva el mismo periodo)
-      // 3) Fechas del periodo seleccionado en la convocatoria activa
       const fechaInicio =
         item.fecha_inicio ||
         (cursoDestino && cursoDestino.semana === item.periodo ? cursoDestino.fecha_inicio : null) ||
@@ -215,7 +476,6 @@ export default function AdminPreregistro({ onAprobar }) {
         null
 
       if (cursoDestinoId) {
-        // Re-aprobación: actualizar el curso existente conservando su ID, folio, status y cupo
         const { error: errorUpdateCurso } = await supabase
           .from('cursos')
           .update({
@@ -238,7 +498,6 @@ export default function AdminPreregistro({ onAprobar }) {
           return
         }
       } else {
-        // Curso nuevo: insertar registro en `cursos`
         const { data: cursoCreado, error: errorCurso } = await supabase
           .from('cursos')
           .insert({
@@ -295,7 +554,6 @@ export default function AdminPreregistro({ onAprobar }) {
     }
   }
 
-  // Genera URL pública para abrir PDFs subidos a Storage
   function obtenerUrlArchivo(registroId, nombreArchivo) {
     const { data } = supabase.storage
       .from('documentos_preregistro')
@@ -306,12 +564,79 @@ export default function AdminPreregistro({ onAprobar }) {
   const pendientes = lista ? lista.filter((i) => i.estado !== 'aprobado') : []
   const aprobados = lista ? lista.filter((i) => i.estado === 'aprobado') : []
 
+  function renderBarraDocumentos(item, itemParaOficio, folioActual) {
+    const ev = evaluaciones[item.id]
+    return (
+      <div className="mt-4 p-3 bg-itd-sand/20 rounded-lg border border-itd-navy/5 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-semibold text-itd-navyDark/70">Expediente del Curso (4 Documentos):</p>
+          <button
+            type="button"
+            disabled={imprimiendoId === item.id}
+            onClick={() => manejarImprimirTodos(itemParaOficio, ev, folioActual)}
+            className="text-xs font-bold text-white bg-[#1B396A] hover:bg-[#152e55] px-3 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+            title="Une en un solo PDF los 4 documentos listos para imprimir"
+          >
+            <span>🖨️</span>
+            <span>{imprimiendoId === item.id ? 'Preparando PDF…' : 'Imprimir todos (4 docs)'}</span>
+          </button>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {item.oficio_no && convActiva && (
+            <button
+              type="button"
+              onClick={() => descargarOficioRegistro(itemParaOficio, convActiva)}
+              className="text-xs text-purple-700 bg-purple-50 border border-purple-200 px-3 py-1.5 rounded-lg hover:bg-purple-100 transition cursor-pointer"
+            >
+              📄 1. Oficio de Registro
+            </button>
+          )}
+
+          {ev ? (
+            <button
+              type="button"
+              onClick={() => descargarCriteriosDeItem(item, ev)}
+              className="text-xs text-green-700 bg-green-50 border border-green-200 px-3 py-1.5 rounded-lg hover:bg-green-100 transition cursor-pointer"
+            >
+              📄 2. Criterios Evaluados
+            </button>
+          ) : (
+            <span className="text-xs text-red-500 font-medium px-2 py-1.5 bg-red-50 rounded-lg border border-red-100">
+              ⚠️ El jefe aún no evalúa los criterios
+            </span>
+          )}
+
+          <a href={obtenerUrlArchivo(item.id, '1_cvu_instructor.pdf')} target="_blank" rel="noreferrer" className="text-xs text-blue-600 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg hover:bg-blue-100 transition">
+            📄 3. Ver CVU (PDF)
+          </a>
+          <a href={obtenerUrlArchivo(item.id, '2_ficha_tecnica.pdf')} target="_blank" rel="noreferrer" className="text-xs text-blue-600 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg hover:bg-blue-100 transition">
+            📄 4. Ver Ficha Técnica (PDF)
+          </a>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="bg-white rounded-2xl border border-itd-navy/10 shadow-sm p-6 sm:p-8">
       <h2 className="font-display text-xl font-semibold text-itd-navy mb-1">Revisión de Propuestas (Preregistros)</h2>
       <p className="text-sm text-itd-navyDark/60 mb-6">
-        Aquí revisas que los Jefes hayan llenado correctamente la información. Puedes abrir los 4 documentos finales para validar. Si todo está bien, asigna Tipo y aprueba el curso. Si un oficio fue editado tras aprobarse, conservará automáticamente su folio asignado.
+        Revisa los 4 documentos de cada curso, edita cualquier oficio si requiere ajuste de fechas o datos (conservando su folio asignado), imprime el expediente completo o aprueba el curso.
       </p>
+
+      {avisoExito && (
+        <div className="mb-5 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm font-medium flex items-center justify-between gap-3">
+          <span>{avisoExito}</span>
+          <button
+            type="button"
+            onClick={() => setAvisoExito('')}
+            className="text-emerald-700 hover:text-emerald-950 font-bold text-xs px-2 py-0.5 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       <h3 className="text-sm font-semibold text-itd-navyDark/70 mb-3">
         Pendientes de revisar {lista && `(${pendientes.length})`}
@@ -364,43 +689,23 @@ export default function AdminPreregistro({ onAprobar }) {
                       Jefe Propuso: <strong>{item.docentes?.nombre_completo}</strong>
                     </p>
                   </div>
-                  {esReaprobacion && (
-                    <span className="text-[11px] font-bold bg-blue-100 text-blue-800 border border-blue-200 px-2.5 py-1 rounded-full">
-                      🔄 Editado · Conserva folio {folioConservado}
-                    </span>
-                  )}
-                </div>
-
-                {/* ===== DOCUMENTOS PARA REVISIÓN DEL ADMIN ===== */}
-                <div className="mt-4 p-3 bg-itd-sand/20 rounded-lg border border-itd-navy/5">
-                  <p className="text-xs font-semibold text-itd-navyDark/70 mb-2">Documentos del Instructor:</p>
-                  
-                  <div className="flex flex-wrap gap-2">
-                    <a href={obtenerUrlArchivo(item.id, '1_cvu_instructor.pdf')} target="_blank" rel="noreferrer" className="text-xs text-blue-600 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg hover:bg-blue-100 transition">
-                      📄 Ver CVU (PDF Subido)
-                    </a>
-                    <a href={obtenerUrlArchivo(item.id, '2_ficha_tecnica.pdf')} target="_blank" rel="noreferrer" className="text-xs text-blue-600 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg hover:bg-blue-100 transition">
-                      📄 Ver Ficha Técnica (PDF Subido)
-                    </a>
-
-                    {item.oficio_no && convActiva && (
-                      <button onClick={() => descargarOficioRegistro(itemParaOficio, convActiva)} className="text-xs text-purple-700 bg-purple-50 border border-purple-200 px-3 py-1.5 rounded-lg hover:bg-purple-100 transition cursor-pointer">
-                        📄 Descargar Oficio Generado
-                      </button>
-                    )}
-
-                    {evaluaciones[item.id] ? (
-                      <button onClick={() => descargarCriteriosInstructor(evaluaciones[item.id])} className="text-xs text-green-700 bg-green-50 border border-green-200 px-3 py-1.5 rounded-lg hover:bg-green-100 transition cursor-pointer">
-                        📄 Descargar Criterios Evaluados
-                      </button>
-                    ) : (
-                      <span className="text-xs text-red-500 font-medium px-2 py-1.5 bg-red-50 rounded-lg border border-red-100">
-                        ⚠️ El jefe aún no evalúa los criterios
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => abrirEdicionAdmin(item)}
+                      className="text-xs font-semibold text-itd-navy bg-slate-100 hover:bg-blue-50 hover:text-blue-800 border border-slate-300 hover:border-blue-300 px-3 py-1 rounded-lg transition-colors cursor-pointer"
+                    >
+                      ✏️ Editar oficio
+                    </button>
+                    {esReaprobacion && (
+                      <span className="text-[11px] font-bold bg-blue-100 text-blue-800 border border-blue-200 px-2.5 py-1 rounded-full">
+                        🔄 Editado · Conserva folio {folioConservado}
                       </span>
                     )}
                   </div>
                 </div>
-                {/* ==================================================== */}
+
+                {renderBarraDocumentos(item, itemParaOficio, folioConservado)}
 
                 <div className="flex flex-wrap items-center gap-2 mt-4 pt-3 border-t border-itd-navy/10">
                   <select value={tipoSeleccionado[item.id] || ''} onChange={(e) => setTipoSeleccionado({ ...tipoSeleccionado, [item.id]: e.target.value })} className="rounded-lg border border-itd-navy/20 px-2 py-1.5 text-xs">
@@ -445,36 +750,397 @@ export default function AdminPreregistro({ onAprobar }) {
 
       {aprobados.length > 0 && (
         <div className="mt-8 border-t border-itd-navy/10 pt-4">
-          <button onClick={() => setVerAprobados((v) => !v)} className="text-xs text-itd-navyDark/50 hover:underline cursor-pointer">
-            {verAprobados ? 'Ocultar' : 'Ver'} ya aprobados ({aprobados.length})
+          <button onClick={() => setVerAprobados((v) => !v)} className="text-xs font-semibold text-itd-navy hover:underline cursor-pointer">
+            {verAprobados ? '▾ Ocultar' : '▸ Ver'} ya aprobados ({aprobados.length})
           </button>
           {verAprobados && (
-            <div className="mt-3 space-y-1.5">
+            <div className="mt-3 space-y-3">
               {aprobados.map((item) => {
-                const folioItem = item.folio_asignado || cursosAsociados[item.id]?.folio
+                const cursoAsociado = cursosAsociados[item.id] || null
+                const folioItem = item.folio_asignado || cursoAsociado?.folio || null
+                const { fechaInicio, fechaFin } = resolverFechasPreregistro(item, cursoAsociado, convActiva)
+                const rangoFechas = fechaInicio && fechaFin ? formatearRangoFechas(fechaInicio, fechaFin) : null
+                const itemParaOficio = {
+                  ...item,
+                  fecha_inicio: fechaInicio,
+                  fecha_fin: fechaFin,
+                }
                 return (
-                  <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 text-xs text-itd-navyDark/60 py-1.5 border-b border-slate-100">
-                    <span>
-                      <strong className="text-itd-navyDark">{item.curso}</strong> · {item.docentes?.nombre_completo} · {item.tipo}
-                      {folioItem && (
-                        <span className="ml-2 font-mono text-[11px] bg-slate-100 px-1.5 py-0.5 rounded text-itd-navy">
-                          {folioItem}
-                        </span>
-                      )}
-                    </span>
-                    <div className="flex items-center gap-3">
-                      <button onClick={() => devolverARevision(item)} className="text-blue-700 hover:underline cursor-pointer">
-                        Devolver a revisión
-                      </button>
-                      <button onClick={() => borrar(item)} className="text-red-600 hover:underline cursor-pointer">
-                        Borrar
-                      </button>
+                  <div key={item.id} className="rounded-xl border border-slate-200 bg-slate-50/40 p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-semibold text-itd-navyDark">
+                          {item.curso}
+                          {folioItem && (
+                            <span className="ml-2 font-mono text-[11px] bg-blue-50 border border-blue-200 px-2 py-0.5 rounded text-blue-800">
+                              {folioItem}
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-xs text-itd-navyDark/60 mt-1 flex flex-wrap items-center gap-2">
+                          <span>{item.docentes?.nombre_completo}</span>
+                          <span>· {item.tipo}</span>
+                          <span>· {etiquetaPeriodo(item.periodo)}</span>
+                          {rangoFechas && <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-medium">📅 {rangoFechas}</span>}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => abrirEdicionAdmin(item)}
+                          className="font-semibold text-itd-navy bg-white hover:bg-blue-50 hover:text-blue-800 border border-slate-300 hover:border-blue-300 px-3 py-1 rounded-lg transition-colors cursor-pointer"
+                        >
+                          ✏️ Editar oficio
+                        </button>
+                        <button onClick={() => devolverARevision(item)} className="text-blue-700 hover:underline px-2 py-1 cursor-pointer">
+                          Devolver a revisión
+                        </button>
+                        <button onClick={() => borrar(item)} className="text-red-600 hover:underline px-2 py-1 cursor-pointer">
+                          Borrar
+                        </button>
+                      </div>
                     </div>
+
+                    {renderBarraDocumentos(item, itemParaOficio, folioItem)}
                   </div>
                 )
               })}
             </div>
           )}
+        </div>
+      )}
+
+      {/* MODAL: EDICIÓN DE OFICIO POR EL SUPERADMINISTRADOR */}
+      {editandoItem && formEdit && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[92vh] overflow-y-auto p-5 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="font-display text-lg font-bold text-itd-navy flex flex-wrap items-center gap-2">
+                  <span>✏️ Editar Oficio de Registro (Superadministrador)</span>
+                  {editandoItem.folioOriginal && (
+                    <span className="text-xs font-mono bg-blue-600 text-white px-2.5 py-0.5 rounded-md">
+                      Folio: {editandoItem.folioOriginal}
+                    </span>
+                  )}
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  {editandoItem.item.estado === 'aprobado'
+                    ? 'Al guardar, se actualizará tanto el oficio de preregistro como el curso publicado/registrado conservando exactamente el mismo folio.'
+                    : 'Actualiza los datos del oficio; permanecerá listo para aprobar conservando su folio si ya tenía uno.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={cerrarEdicionAdmin}
+                className="text-slate-400 hover:text-slate-700 text-lg font-bold px-2 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {errorEdit && (
+              <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
+                {errorEdit}
+              </div>
+            )}
+
+            {/* Barra de impresión en vivo del curso en edición */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-slate-700">
+                  🖨️ Imprimir documentos de este curso en edición (con los datos actuales)
+                </p>
+                <button
+                  type="button"
+                  disabled={imprimiendoId === editandoItem.item.id}
+                  onClick={() => {
+                    const dirigidoAFinal = alcanceEdit === 'TODO_ITD' ? 'INSTITUTO TECNOLÓGICO DE DURANGO' : formEdit.dirigido_a
+                    const itemEnEdicion = {
+                      ...editandoItem.item,
+                      ...formEdit,
+                      dirigido_a: dirigidoAFinal,
+                      updated_at: new Date().toISOString(),
+                    }
+                    manejarImprimirTodos(
+                      itemEnEdicion,
+                      evaluaciones[editandoItem.item.id] || null,
+                      editandoItem.folioOriginal
+                    )
+                  }}
+                  className="text-xs font-bold bg-[#1B396A] hover:bg-[#152e55] text-white px-3.5 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {imprimiendoId === editandoItem.item.id ? 'Preparando PDF…' : '🖨️ Imprimir todos (4 docs)'}
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const dirigidoAFinal = alcanceEdit === 'TODO_ITD' ? 'INSTITUTO TECNOLÓGICO DE DURANGO' : formEdit.dirigido_a
+                    descargarOficioRegistro(
+                      {
+                        ...editandoItem.item,
+                        ...formEdit,
+                        dirigido_a: dirigidoAFinal,
+                        updated_at: new Date().toISOString(),
+                      },
+                      convActiva
+                    )
+                  }}
+                  className="text-[11px] font-semibold bg-white border border-purple-200 text-purple-700 hover:bg-purple-50 px-2.5 py-1 rounded-lg cursor-pointer"
+                >
+                  📄 1. Oficio de Registro
+                </button>
+                {evaluaciones[editandoItem.item.id] && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ev = evaluaciones[editandoItem.item.id]
+                      descargarCriteriosInstructor({
+                        ...ev,
+                        curso_nombre: formEdit.curso || ev.curso_nombre,
+                        instructor_nombre: ev.instructor_nombre || editandoItem.item.docentes?.nombre_completo,
+                        jefe_departamento: formEdit.nombre_jefe || ev.jefe_departamento,
+                        cargo_evaluador: formEdit.jefatura_cargo || ev.cargo_evaluador,
+                      })
+                    }}
+                    className="text-[11px] font-semibold bg-white border border-emerald-200 text-emerald-700 hover:bg-emerald-50 px-2.5 py-1 rounded-lg cursor-pointer"
+                  >
+                    📄 2. Criterios Evaluados
+                  </button>
+                )}
+                <a
+                  href={obtenerUrlArchivo(editandoItem.item.id, '1_cvu_instructor.pdf')}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-[11px] font-semibold bg-white border border-blue-200 text-blue-700 hover:bg-blue-50 px-2.5 py-1 rounded-lg"
+                >
+                  📄 3. Ver CVU
+                </a>
+                <a
+                  href={obtenerUrlArchivo(editandoItem.item.id, '2_ficha_tecnica.pdf')}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-[11px] font-semibold bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50 px-2.5 py-1 rounded-lg"
+                >
+                  📄 4. Ver Ficha Técnica
+                </a>
+              </div>
+            </div>
+
+            <form onSubmit={guardarEdicionAdmin} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-600 mb-1">Nombre del curso *</label>
+                <input
+                  required
+                  value={formEdit.curso}
+                  onChange={(e) => setFormEdit({ ...formEdit, curso: aMayusculas(e.target.value) })}
+                  className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm uppercase"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-600 mb-1">Objetivo del curso *</label>
+                <textarea
+                  required
+                  rows={3}
+                  value={formEdit.objetivo}
+                  onChange={(e) => setFormEdit({ ...formEdit, objetivo: e.target.value })}
+                  className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Periodo *</label>
+                <select
+                  required
+                  value={formEdit.periodo}
+                  onChange={(e) => {
+                    const p = e.target.value
+                    const autoIni = p === 'PERIODO_2' ? convActiva?.periodo2_inicio : p === 'PERIODO_1' ? convActiva?.periodo1_inicio : ''
+                    const autoFin = p === 'PERIODO_2' ? convActiva?.periodo2_fin : p === 'PERIODO_1' ? convActiva?.periodo1_fin : ''
+                    setFormEdit({
+                      ...formEdit,
+                      periodo: p,
+                      fecha_inicio: autoIni || formEdit.fecha_inicio,
+                      fecha_fin: autoFin || formEdit.fecha_fin,
+                    })
+                  }}
+                  className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
+                >
+                  <option value="">Periodo…</option>
+                  <option value="PERIODO_1">Periodo 1</option>
+                  <option value="PERIODO_2">Periodo 2</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Horario *</label>
+                <select
+                  required
+                  value={formEdit.horario}
+                  onChange={(e) => setFormEdit({ ...formEdit, horario: e.target.value })}
+                  className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
+                >
+                  <option value="">Horario…</option>
+                  {HORARIOS_PREREGISTRO.map((h) => <option key={h} value={h}>{h}</option>)}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Fecha de inicio del curso *</label>
+                <input
+                  type="date"
+                  required
+                  value={formEdit.fecha_inicio || ''}
+                  onChange={(e) => setFormEdit({ ...formEdit, fecha_inicio: e.target.value })}
+                  className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Fecha de fin del curso *</label>
+                <input
+                  type="date"
+                  required
+                  value={formEdit.fecha_fin || ''}
+                  onChange={(e) => setFormEdit({ ...formEdit, fecha_fin: e.target.value })}
+                  className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Duración (horas) *</label>
+                <input
+                  type="number"
+                  required
+                  value={formEdit.duracion_horas}
+                  onChange={(e) => setFormEdit({ ...formEdit, duracion_horas: e.target.value })}
+                  className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Modalidad *</label>
+                <select
+                  required
+                  value={formEdit.modalidad}
+                  onChange={(e) => setFormEdit({ ...formEdit, modalidad: e.target.value, lugar: e.target.value === 'Virtual' ? '' : formEdit.lugar })}
+                  className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
+                >
+                  <option value="">Modalidad…</option>
+                  {MODALIDADES_PREREGISTRO.map((m) => <option key={m} value={m}>{m}</option>)}
+                </select>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-600 mb-1">Lugar</label>
+                <input
+                  required={formEdit.modalidad !== 'Virtual'}
+                  disabled={formEdit.modalidad === 'Virtual'}
+                  placeholder="Ej. AULA 3, TALLER DE ELECTRÓNICA..."
+                  value={formEdit.lugar}
+                  onChange={(e) => setFormEdit({ ...formEdit, lugar: aMayusculas(e.target.value) })}
+                  className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm uppercase disabled:opacity-40"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-600 mb-1">Departamento *</label>
+                <select
+                  required
+                  value={formEdit.dirigido_a}
+                  onChange={(e) => {
+                    const depto = e.target.value
+                    setFormEdit((prev) => ({
+                      ...prev,
+                      dirigido_a: depto,
+                      jefatura_cargo: !prev.jefatura_cargo || CARGOS_JEFATURA_SUGERIDOS.includes(prev.jefatura_cargo) ? (depto ? `JEFE DEL ${depto}` : '') : prev.jefatura_cargo,
+                    }))
+                  }}
+                  className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
+                >
+                  <option value="">Departamento…</option>
+                  {DEPARTAMENTOS_PREREGISTRO.map((d) => <option key={d} value={d}>{d}</option>)}
+                </select>
+              </div>
+
+              <div className="sm:col-span-2 flex gap-4 text-xs">
+                <label className="flex items-center gap-2"><input type="radio" checked={alcanceEdit === 'MISMO'} onChange={() => setAlcanceEdit('MISMO')} /> Personal del mismo departamento</label>
+                <label className="flex items-center gap-2"><input type="radio" checked={alcanceEdit === 'TODO_ITD'} onChange={() => setAlcanceEdit('TODO_ITD')} /> Todo el personal del ITD</label>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-600 mb-1">Nombre del jefe(a) de departamento *</label>
+                <AutocompleteInput
+                  value={formEdit.nombre_jefe}
+                  onChange={(v) => setFormEdit({ ...formEdit, nombre_jefe: aMayusculas(v) })}
+                  sugerencias={docentesNombres}
+                  placeholder="Nombre del jefe(a)"
+                  className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm uppercase"
+                  required
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-600 mb-1">Cargo del jefe(a) *</label>
+                <AutocompleteInput
+                  value={formEdit.jefatura_cargo}
+                  onChange={(v) => setFormEdit({ ...formEdit, jefatura_cargo: aMayusculas(v) })}
+                  sugerencias={CARGOS_JEFATURA_SUGERIDOS}
+                  placeholder="Cargo del jefe(a)"
+                  className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
+                  required
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-600 mb-1">No. de oficio *</label>
+                <div className="flex items-stretch rounded-lg border border-itd-navy/20 overflow-hidden">
+                  <input
+                    required
+                    value={formEdit.oficio_no}
+                    onChange={(e) => setFormEdit({ ...formEdit, oficio_no: e.target.value.replace(/[^0-9]/g, '') })}
+                    className="flex-1 px-3 py-2 text-sm outline-none"
+                  />
+                  <span className="flex items-center px-3 text-sm text-itd-navyDark/50 bg-itd-sand/40 border-l border-itd-navy/10">/{new Date().getFullYear()}</span>
+                </div>
+              </div>
+
+              <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 rounded-xl p-3 border border-slate-200">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Reemplazar CVU (Opcional PDF)</label>
+                  <input type="file" accept="application/pdf" onChange={(e) => manejarArchivoEdit(e, 'cvu', 'CVU')} className="text-xs w-full" />
+                  {infoArchivosEdit.cvu.error && <p className="text-xs text-rose-600 mt-1">{infoArchivosEdit.cvu.error}</p>}
+                  {infoArchivosEdit.cvu.peso && <p className="text-xs text-emerald-700 mt-1">✅ Listo ({infoArchivosEdit.cvu.peso})</p>}
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Reemplazar Ficha Técnica (Opcional PDF)</label>
+                  <input type="file" accept="application/pdf" onChange={(e) => manejarArchivoEdit(e, 'fichaTecnica', 'Ficha Técnica')} className="text-xs w-full" />
+                  {infoArchivosEdit.fichaTecnica.error && <p className="text-xs text-rose-600 mt-1">{infoArchivosEdit.fichaTecnica.error}</p>}
+                  {infoArchivosEdit.fichaTecnica.peso && <p className="text-xs text-emerald-700 mt-1">✅ Listo ({infoArchivosEdit.fichaTecnica.peso})</p>}
+                </div>
+              </div>
+
+              <div className="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={cerrarEdicionAdmin}
+                  className="rounded-lg border border-slate-300 bg-white text-slate-700 px-4 py-2 text-sm font-semibold hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoEdit}
+                  className="rounded-lg bg-itd-navy text-white px-5 py-2 text-sm font-semibold hover:bg-itd-navyDark disabled:opacity-50 cursor-pointer"
+                >
+                  {guardandoEdit ? 'Guardando…' : '💾 Guardar cambios del oficio'}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>

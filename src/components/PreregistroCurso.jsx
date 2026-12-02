@@ -4,6 +4,7 @@ import { formatearRangoFechas } from '../lib/formatoFechas';
 import { descargarOficioRegistro } from '../lib/oficio';
 import { descargarCriteriosInstructor } from '../lib/criteriosInstructor';
 import { buscarCursoAsociado, resolverFechasPreregistro } from '../lib/preregistroCursoMatch';
+import { imprimirExpedienteCompletoPDF } from '../lib/expedientePreregistro';
 import AutocompleteInput from './AutocompleteInput';
 import EvaluacionInstructor from './EvaluacionInstructor';
 
@@ -88,6 +89,7 @@ export default function PreregistroCurso({ docente, onSalir }) {
   const [form, setForm] = useState(formVacio());
   const [archivos, setArchivos] = useState(archivosVacios());
   const [guardando, setGuardando] = useState(false);
+  const [imprimiendoId, setImprimiendoId] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [mensajeExito, setMensajeExito] = useState('');
   const [convocatoria, setConvocatoria] = useState(null);
@@ -316,6 +318,8 @@ export default function PreregistroCurso({ docente, onSalir }) {
       estadoOriginal: item.estado,
       folioOriginal: item.folio_asignado || cursoAsociado?.folio || null,
       cursoIdOriginal: item.curso_id || cursoAsociado?.id || null,
+      createdAtOriginal: item.created_at || null,
+      docentesOriginal: item.docentes || { nombre_completo: docente?.nombre_completo },
     });
     setErrorMsg('');
     setMensajeExito('');
@@ -325,6 +329,26 @@ export default function PreregistroCurso({ docente, onSalir }) {
     setTimeout(() => {
       formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 60);
+  }
+
+  async function manejarImprimirTodos(itemParaImprimir, evaluacion, folio = null) {
+    setImprimiendoId(itemParaImprimir.id);
+    try {
+      const res = await imprimirExpedienteCompletoPDF({
+        item: itemParaImprimir,
+        evaluacion,
+        convocatoria,
+        folio,
+        modo: 'abrir',
+      });
+      if (res.omitidos.length > 0) {
+        alert(`Se generó el PDF unificado con ${res.totalIncluidos} documento(s): ${res.nombresIncluidos.join(', ')}.\n\nNo incluidos: ${res.omitidos.join(', ')}.`);
+      }
+    } catch (e) {
+      alert('No se pudo imprimir el expediente completo: ' + e.message);
+    } finally {
+      setImprimiendoId(null);
+    }
   }
 
   function esErrorColumnaInexistente(err) {
@@ -922,6 +946,92 @@ export default function PreregistroCurso({ docente, onSalir }) {
             </div>
           </div>
 
+          {editandoItem && (
+            <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50/90 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-slate-700">
+                  🖨️ Imprimir documentos de este curso en edición (con los datos actuales del formulario)
+                </p>
+                <button
+                  type="button"
+                  disabled={imprimiendoId === editandoItem.id}
+                  onClick={() => {
+                    const dirigidoAFinal = alcanceDirigido === 'TODO_ITD' ? 'INSTITUTO TECNOLÓGICO DE DURANGO' : form.dirigido_a;
+                    const itemEnEdicion = {
+                      id: editandoItem.id,
+                      ...form,
+                      dirigido_a: dirigidoAFinal,
+                      created_at: editandoItem.createdAtOriginal,
+                      updated_at: new Date().toISOString(),
+                      docentes: editandoItem.docentesOriginal,
+                    };
+                    manejarImprimirTodos(
+                      itemEnEdicion,
+                      evaluacionesExistentes[editandoItem.id] || null,
+                      editandoItem.folioOriginal
+                    );
+                  }}
+                  className="text-xs font-bold bg-[#1B396A] hover:bg-[#152e55] text-white px-3.5 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {imprimiendoId === editandoItem.id ? 'Preparando PDF…' : '🖨️ Imprimir todos (4 docs)'}
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const dirigidoAFinal = alcanceDirigido === 'TODO_ITD' ? 'INSTITUTO TECNOLÓGICO DE DURANGO' : form.dirigido_a;
+                    descargarOficioRegistro(
+                      {
+                        id: editandoItem.id,
+                        ...form,
+                        dirigido_a: dirigidoAFinal,
+                        created_at: editandoItem.createdAtOriginal,
+                        updated_at: new Date().toISOString(),
+                      },
+                      convocatoria
+                    );
+                  }}
+                  className="text-[11px] font-semibold bg-white border border-blue-200 text-blue-700 hover:bg-blue-50 px-2.5 py-1 rounded-lg cursor-pointer"
+                >
+                  📄 1. Oficio de Registro
+                </button>
+                {evaluacionesExistentes[editandoItem.id] && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ev = evaluacionesExistentes[editandoItem.id];
+                      descargarCriteriosInstructor({
+                        ...ev,
+                        curso_nombre: form.curso || ev.curso_nombre,
+                        instructor_nombre: ev.instructor_nombre || editandoItem.docentesOriginal?.nombre_completo,
+                        jefe_departamento: form.nombre_jefe || ev.jefe_departamento,
+                        cargo_evaluador: form.jefatura_cargo || ev.cargo_evaluador,
+                      });
+                    }}
+                    className="text-[11px] font-semibold bg-white border border-purple-200 text-purple-700 hover:bg-purple-50 px-2.5 py-1 rounded-lg cursor-pointer"
+                  >
+                    📄 2. Criterios de Evaluación
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => abrirDocumento(editandoItem.id, 'cvu')}
+                  className="text-[11px] font-semibold bg-white border border-emerald-200 text-emerald-700 hover:bg-emerald-50 px-2.5 py-1 rounded-lg cursor-pointer"
+                >
+                  📄 3. CVU
+                </button>
+                <button
+                  type="button"
+                  onClick={() => abrirDocumento(editandoItem.id, 'fichaTecnica')}
+                  className="text-[11px] font-semibold bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50 px-2.5 py-1 rounded-lg cursor-pointer"
+                >
+                  📄 4. Ficha Técnica
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="sm:col-span-2 flex flex-col sm:flex-row gap-2 mt-2">
             {editandoItem && (
               <button
@@ -1035,14 +1145,21 @@ export default function PreregistroCurso({ docente, onSalir }) {
                   {/* EXPEDIENTE DEL CURSO: 4 DOCUMENTOS ENUMERADOS VISUALMENTE     */}
                   {/* ============================================================= */}
                   <div className="mt-4 pt-3 border-t border-slate-100 space-y-2">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                         <span>📁</span>
                         <span>Expediente de la Propuesta (4 Documentos)</span>
                       </p>
-                      <span className="text-[10px] text-slate-400 font-medium">
-                        Generados por sistema y cargados por docente
-                      </span>
+                      <button
+                        type="button"
+                        disabled={imprimiendoId === item.id}
+                        onClick={() => manejarImprimirTodos(itemParaOficio, evaluacion, folioMostrar)}
+                        className="text-xs font-bold text-white bg-[#1B396A] hover:bg-[#152e55] px-3 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                        title="Une en un solo PDF los 4 documentos del expediente listos para imprimir"
+                      >
+                        <span>🖨️</span>
+                        <span>{imprimiendoId === item.id ? 'Preparando PDF…' : 'Imprimir todos (4 docs)'}</span>
+                      </button>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">

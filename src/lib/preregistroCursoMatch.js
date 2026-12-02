@@ -2,6 +2,27 @@
 // Vincula un registro de `preregistro_cursos` con su curso creado en `cursos`
 // para conservar el folio asignado y sincronizar fechas personalizadas.
 
+export const DEPARTAMENTOS_PREREGISTRO = [
+  'DEPARTAMENTO DE CIENCIAS BÁSICAS',
+  'DEPARTAMENTO DE CIENCIAS ECONÓMICO ADMINISTRATIVAS',
+  'DEPARTAMENTO DE INGENIERÍAS ELÉCTRICA - ELECTRÓNICA',
+  'DEPARTAMENTO DE INGENIERÍA INDUSTRIAL',
+  'DEPARTAMENTO DE METAL-MECÁNICA',
+  'DEPARTAMENTO DE INGENIERÍAS QUÍMICA-BIOQUÍMICA',
+  'DEPARTAMENTO DE SISTEMAS Y COMPUTACION',
+  'DEPARTAMENTO DE CIENCIAS DE LA TIERRA',
+  'DIVISION DE ESTUDIOS DE POSGRADO E INVESTIGACION',
+  'DEPARTAMENTO DE DESARROLLO ACADÉMICO',
+];
+
+export const MODALIDADES_PREREGISTRO = ['Presencial', 'Virtual', 'Mixta'];
+export const HORARIOS_PREREGISTRO = ['09:00 A 15:00 HRS', '15:00 A 20:00 HRS'];
+export const PREFIJOS_LUGAR_PREREGISTRO = ['AULA', 'TALLER', 'SALA', 'LABORATORIO', 'EDIFICIO DE', 'AUDIOVISUAL'];
+export const CARGOS_JEFATURA_SUGERIDOS = DEPARTAMENTOS_PREREGISTRO.flatMap((d) => [
+  `JEFE DEL ${d}`,
+  `JEFA DEL ${d}`,
+]);
+
 export function normalizarTextoComparacion(texto) {
   return String(texto || '')
     .normalize('NFD')
