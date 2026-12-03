@@ -90,6 +90,8 @@ export default function AdminPreregistro({ onAprobar }) {
   const [errorEdit, setErrorEdit] = useState('')
   const [avisoExito, setAvisoExito] = useState('')
   const [errorRecordatorio, setErrorRecordatorio] = useState(null)
+  const [verMapaFolios, setVerMapaFolios] = useState(false)
+  const [liberandoCursoId, setLiberandoCursoId] = useState(null)
 
   useEffect(() => {
     const hoy = new Date()
@@ -137,7 +139,7 @@ export default function AdminPreregistro({ onAprobar }) {
         .from('cursos')
         .select('*')
         .order('created_at', { ascending: false })
-        .limit(500),
+        .limit(2000),
       supabase.from('evaluaciones_instructores').select('*'),
     ])
 
@@ -283,6 +285,7 @@ export default function AdminPreregistro({ onAprobar }) {
     const { data: base } = await supabase.rpc('siguiente_folio_curso', { anio })
     const match = base?.match(/TNM-054-(\d{2})-(\d{4})/)
     let n = match ? parseInt(match[1], 10) : 1
+    const foliosOcupadosSet = new Set((todosLosCursos || []).map((c) => String(c.folio || '').trim()).filter(Boolean))
 
     const nuevos = {}
     pendientesActuales.forEach((item) => {
@@ -301,7 +304,7 @@ export default function AdminPreregistro({ onAprobar }) {
         const folioExistente = item.folio_asignado || mapaCursos[item.id]?.folio
         if (folioExistente) {
           resultado[item.id] = folioExistente
-        } else if (prev[item.id] && !folioCambioAnioRef.current) {
+        } else if (prev[item.id] && !folioCambioAnioRef.current && !foliosOcupadosSet.has(String(prev[item.id]).trim())) {
           resultado[item.id] = prev[item.id]
         }
       })
@@ -316,9 +319,87 @@ export default function AdminPreregistro({ onAprobar }) {
   }
 
   async function borrar(item) {
-    if (!confirm(`¿Borrar la propuesta "${item.curso}"?`)) return
-    await supabase.from('preregistro_cursos').delete().eq('id', item.id)
-    cargar()
+    const cursoVinc =
+      cursosAsociados[item.id] ||
+      (item.curso_id ? todosLosCursos.find((c) => c.id === item.curso_id) : null) ||
+      (item.folio_asignado ? todosLosCursos.find((c) => c.folio === item.folio_asignado) : null)
+
+    const folioVinc = cursoVinc?.folio || item.folio_asignado || ''
+    const mensaje = cursoVinc
+      ? `La propuesta "${item.curso}" tiene un curso registrado en Convocatorias (Folio ${folioVinc}).\n\n¿Deseas eliminar también ese curso de Convocatorias para liberar su folio ${folioVinc}?\n\n(Esta acción borrará sus inscripciones si tuviera y dejará libre el folio).`
+      : `¿Borrar la propuesta "${item.curso}"?`
+
+    if (!confirm(mensaje)) return
+
+    if (cursoVinc?.id) {
+      const { error: errInsc } = await supabase.from('inscripciones').delete().eq('curso_id', cursoVinc.id)
+      if (errInsc) {
+        alert('No se pudieron limpiar las inscripciones del curso vinculado: ' + errInsc.message)
+        return
+      }
+      const { error: errCursoDel } = await supabase.from('cursos').delete().eq('id', cursoVinc.id)
+      if (errCursoDel) {
+        alert('No se pudo eliminar el curso en Convocatorias para liberar el folio: ' + errCursoDel.message)
+        return
+      }
+    }
+
+    const { error: errPreregDel } = await supabase.from('preregistro_cursos').delete().eq('id', item.id)
+    if (errPreregDel) {
+      alert('No se pudo borrar el preregistro: ' + errPreregDel.message)
+      return
+    }
+
+    if (folioVinc) {
+      setAvisoExito(`🗑️ Se eliminó "${item.curso}" y quedó liberado el folio ${folioVinc}.`)
+    }
+    await cargar()
+  }
+
+  async function liberarCursoDeFolio(cursoOcupante) {
+    if (!cursoOcupante?.id) return
+    if (
+      !confirm(
+        `El folio ${cursoOcupante.folio} sigue ocupado por el curso:\n"${cursoOcupante.nombre}" (${cursoOcupante.status || 'borrador'}).\n\n¿Eliminar este curso de Convocatorias (y sus inscripciones si tuviera) para liberar el folio ${cursoOcupante.folio}?`
+      )
+    ) {
+      return
+    }
+
+    setLiberandoCursoId(cursoOcupante.id)
+    try {
+      const { error: errInsc } = await supabase.from('inscripciones').delete().eq('curso_id', cursoOcupante.id)
+      if (errInsc) {
+        alert('No se pudieron limpiar las inscripciones: ' + errInsc.message)
+        return
+      }
+
+      // Desvincular preregistros que apuntaran a este curso/folio antes de borrarlo
+      const vinculados = (lista || []).filter(
+        (p) => p.curso_id === cursoOcupante.id || (cursoOcupante.folio && p.folio_asignado === cursoOcupante.folio)
+      )
+      if (vinculados.length > 0) {
+        const ids = vinculados.map((p) => p.id)
+        let respPrereg = await supabase
+          .from('preregistro_cursos')
+          .update({ estado: 'pendiente', folio_asignado: null, curso_id: null })
+          .in('id', ids)
+        if (respPrereg.error && esErrorColumnaInexistente(respPrereg.error)) {
+          await supabase.from('preregistro_cursos').update({ estado: 'pendiente' }).in('id', ids)
+        }
+      }
+
+      const { error: errDel } = await supabase.from('cursos').delete().eq('id', cursoOcupante.id)
+      if (errDel) {
+        alert('No se pudo eliminar el curso para liberar el folio: ' + errDel.message)
+        return
+      }
+
+      setAvisoExito(`🔓 Se eliminó "${cursoOcupante.nombre}" y quedó liberado el folio ${cursoOcupante.folio}.`)
+      await cargar()
+    } finally {
+      setLiberandoCursoId(null)
+    }
   }
 
   async function devolverARevision(item) {
@@ -871,15 +952,87 @@ export default function AdminPreregistro({ onAprobar }) {
         )}
       </div>
 
-      {mostrarAnioFolio && pendientes.length > 0 && (
-        <div className="flex items-center gap-2 mb-4 text-xs text-itd-navyDark/60">
-          <span>Año del folio para cursos nuevos:</span>
-          <select value={anioFolio} onChange={(e) => cambiarAnioFolio(Number(e.target.value))} className="rounded-lg border border-itd-navy/20 px-2 py-1 text-xs">
-            <option value={new Date().getFullYear()}>{new Date().getFullYear()}</option>
-            <option value={new Date().getFullYear() + 1}>{new Date().getFullYear() + 1}</option>
-          </select>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-itd-navyDark/60">
+          {mostrarAnioFolio && pendientes.length > 0 && (
+            <>
+              <span>Año del folio para cursos nuevos:</span>
+              <select value={anioFolio} onChange={(e) => cambiarAnioFolio(Number(e.target.value))} className="rounded-lg border border-itd-navy/20 px-2 py-1 text-xs">
+                <option value={new Date().getFullYear()}>{new Date().getFullYear()}</option>
+                <option value={new Date().getFullYear() + 1}>{new Date().getFullYear() + 1}</option>
+              </select>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => setVerMapaFolios((v) => !v)}
+            className="text-xs font-medium text-itd-navy bg-slate-100 hover:bg-slate-200 border border-slate-300 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+            title="Consultar qué folios están libres y qué curso ocupa cada folio"
+          >
+            {verMapaFolios ? `▾ Ocultar mapa de folios ${anioFolio}` : `📋 Ver folios ${anioFolio} (ocupados y libres)`}
+          </button>
+          <button
+            type="button"
+            onClick={() => cargar()}
+            className="text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+            title="Recargar cursos y folios desde la base de datos"
+          >
+            🔄 Actualizar folios
+          </button>
         </div>
-      )}
+      </div>
+
+      {verMapaFolios && (() => {
+        const { ocupadosPorNum, maxN } = calcularFoliosLibres(todosLosCursos, anioFolio)
+        const totalSlots = Math.max(maxN, 1)
+        const slots = Array.from({ length: totalSlots }, (_, idx) => idx + 1)
+        return (
+          <div className="mb-5 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-itd-navyDark">
+                Estado de folios {anioFolio} (TNM-054-01-{anioFolio} a TNM-054-{String(totalSlots).padStart(2, '0')}-{anioFolio})
+              </p>
+              <span className="text-[11px] text-slate-500">
+                Si un folio que eliminaste sigue ocupado aquí, puedes eliminarlo para liberarlo al instante.
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 max-h-64 overflow-y-auto pr-1">
+              {slots.map((num) => {
+                const folioStr = `TNM-054-${String(num).padStart(2, '0')}-${anioFolio}`
+                const cursoOc = ocupadosPorNum[num] || null
+                if (!cursoOc) {
+                  return (
+                    <div key={folioStr} className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-xs">
+                      <span className="font-mono font-bold text-emerald-800">{folioStr}</span>
+                      <span className="text-[11px] font-semibold text-emerald-700">✓ Disponible / libre</span>
+                    </div>
+                  )
+                }
+                return (
+                  <div key={folioStr} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs">
+                    <div className="min-w-0">
+                      <span className="font-mono font-bold text-itd-navy mr-1.5">{folioStr}</span>
+                      <span className="text-[11px] text-slate-600 truncate inline-block max-w-[200px] align-bottom" title={cursoOc.nombre}>
+                        {cursoOc.nombre}
+                      </span>
+                      <span className="ml-1.5 text-[10px] text-slate-400">({cursoOc.status || 'borrador'})</span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={liberandoCursoId === cursoOc.id}
+                      onClick={() => liberarCursoDeFolio(cursoOc)}
+                      className="text-[11px] font-semibold text-rose-700 hover:text-rose-900 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2 py-0.5 rounded shrink-0 cursor-pointer disabled:opacity-50"
+                      title="Eliminar este curso de Convocatorias y liberar su folio"
+                    >
+                      {liberandoCursoId === cursoOc.id ? '…' : 'Liberar'}
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )
+      })()}
 
       {!lista ? (
         <p className="text-center text-itd-navyDark/50 py-6">Cargando…</p>
@@ -1518,4 +1671,4 @@ export default function AdminPreregistro({ onAprobar }) {
       )}
     </div>
   )
-}
+}s
