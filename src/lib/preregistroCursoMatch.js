@@ -172,3 +172,30 @@ export function inferirPeriodoPorFechas(fechaInicio, fechaFin, convocatoria, per
   return actualNorm || periodoActual;
 }
 
+export function calcularFoliosLibres(cursosLista = [], anio) {
+  const anioStr = String(anio || new Date().getFullYear());
+  const usados = new Set();
+  let maxN = 0;
+
+  for (const c of cursosLista) {
+    const match = String(c?.folio || '').trim().match(/^TNM-054-(\d+)-(\d{4})$/i);
+    if (!match || match[2] !== anioStr) continue;
+    const num = parseInt(match[1], 10);
+    if (!Number.isNaN(num) && num > 0) {
+      usados.add(num);
+      if (num > maxN) maxN = num;
+    }
+  }
+
+  const huecos = [];
+  for (let k = 1; k < maxN; k += 1) {
+    if (!usados.has(k)) {
+      huecos.push(`TNM-054-${String(k).padStart(2, '0')}-${anioStr}`);
+    }
+  }
+
+  const siguienteNuevo = `TNM-054-${String(maxN + 1).padStart(2, '0')}-${anioStr}`;
+  return { huecos, siguienteNuevo, usados };
+}
+
+

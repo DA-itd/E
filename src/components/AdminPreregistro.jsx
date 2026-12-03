@@ -6,6 +6,7 @@ import { descargarOficioRegistro } from '../lib/oficio'
 import { formatearRangoFechas } from '../lib/formatoFechas'
 import {
   buscarCursoAsociado,
+  calcularFoliosLibres,
   resolverFechasPreregistro,
   inferirPeriodoPorFechas,
   DEPARTAMENTOS_PREREGISTRO,
@@ -45,6 +46,7 @@ function validarLugar(lugar, modalidad) {
 export default function AdminPreregistro({ onAprobar }) {
   const [lista, setLista] = useState(null)
   const [cursosAsociados, setCursosAsociados] = useState({})
+  const [todosLosCursos, setTodosLosCursos] = useState([])
   const [tipoSeleccionado, setTipoSeleccionado] = useState({})
   const [folioSeleccionado, setFolioSeleccionado] = useState({})
   const [anioFolio, setAnioFolio] = useState(new Date().getFullYear())
@@ -121,6 +123,7 @@ export default function AdminPreregistro({ onAprobar }) {
 
     const preregistros = data || []
     const cursosLista = cursosData || []
+    setTodosLosCursos(cursosLista)
 
     const mapaCursos = {}
     preregistros.forEach((item) => {
@@ -190,13 +193,20 @@ export default function AdminPreregistro({ onAprobar }) {
   }
 
   async function devolverARevision(item) {
-    if (!confirm(`¿Devolver "${item.curso}" a Pendientes de revisar para permitir edición/re-aprobación?`)) return
     const cursoAsoc = cursosAsociados[item.id]
-    const payloadExt = {
-      estado: 'pendiente',
-      ...(cursoAsoc?.folio ? { folio_asignado: cursoAsoc.folio } : {}),
-      ...(cursoAsoc?.id ? { curso_id: cursoAsoc.id } : {}),
-    }
+    const fueEliminado = !cursoAsoc
+    const mensaje = fueEliminado
+      ? `El curso "${item.curso}" ya no existe en Convocatorias.\n\n¿Devolverlo a Pendientes y liberar su folio (${item.folio_asignado || 'sin folio'}) para poder aprobarlo nuevamente con un folio nuevo?`
+      : `¿Devolver "${item.curso}" a Pendientes de revisar para permitir edición/re-aprobación?`
+    if (!confirm(mensaje)) return
+
+    const payloadExt = fueEliminado
+      ? { estado: 'pendiente', folio_asignado: null, curso_id: null }
+      : {
+          estado: 'pendiente',
+          ...(cursoAsoc?.folio ? { folio_asignado: cursoAsoc.folio } : {}),
+          ...(cursoAsoc?.id ? { curso_id: cursoAsoc.id } : {}),
+        }
     let resp = await supabase.from('preregistro_cursos').update(payloadExt).eq('id', item.id)
     if (resp.error && esErrorColumnaInexistente(resp.error)) {
       resp = await supabase.from('preregistro_cursos').update({ estado: 'pendiente' }).eq('id', item.id)
@@ -744,6 +754,31 @@ export default function AdminPreregistro({ onAprobar }) {
                     Borrar
                   </button>
                 </div>
+
+                {!esReaprobacion && (() => {
+                  const { huecos } = calcularFoliosLibres(todosLosCursos, anioFolio)
+                  if (huecos.length === 0) return null
+                  return (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                      <span>Folios liberados disponibles:</span>
+                      {huecos.map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setFolioSeleccionado({ ...folioSeleccionado, [item.id]: f })}
+                          className={`font-mono px-2 py-0.5 rounded border cursor-pointer transition-colors ${
+                            folioSeleccionado[item.id] === f
+                              ? 'bg-blue-600 text-white border-blue-600 font-bold'
+                              : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-blue-50 hover:border-blue-300'
+                          }`}
+                          title="Usar este folio liberado al aprobar"
+                        >
+                          {f}
+                        </button>
+                      ))}
+                    </div>
+                  )
+                })()}
               </div>
             )
           })}
@@ -786,6 +821,7 @@ export default function AdminPreregistro({ onAprobar }) {
                 .map((item) => {
                 const cursoAsociado = cursosAsociados[item.id] || null
                 const folioItem = item.folio_asignado || cursoAsociado?.folio || null
+                const fueEliminadoDeCursos = !cursoAsociado
                 const { fechaInicio, fechaFin } = resolverFechasPreregistro(item, cursoAsociado, convActiva)
                 const rangoFechas = fechaInicio && fechaFin ? formatearRangoFechas(fechaInicio, fechaFin) : null
                 const itemParaOficio = {
@@ -794,7 +830,7 @@ export default function AdminPreregistro({ onAprobar }) {
                   fecha_fin: fechaFin,
                 }
                 return (
-                  <div key={item.id} className="rounded-xl border border-slate-200 bg-slate-50/40 p-4">
+                  <div key={item.id} className={`rounded-xl border p-4 ${fueEliminadoDeCursos ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200 bg-slate-50/40'}`}>
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <p className="text-sm font-semibold text-itd-navyDark">
@@ -802,6 +838,11 @@ export default function AdminPreregistro({ onAprobar }) {
                           {folioItem && (
                             <span className="ml-2 font-mono text-[11px] bg-blue-50 border border-blue-200 px-2 py-0.5 rounded text-blue-800">
                               {folioItem}
+                            </span>
+                          )}
+                          {fueEliminadoDeCursos && (
+                            <span className="ml-2 text-[11px] font-semibold bg-amber-100 border border-amber-300 text-amber-900 px-2 py-0.5 rounded-full">
+                              ⚠️ Eliminado de Convocatorias
                             </span>
                           )}
                         </p>
@@ -820,8 +861,11 @@ export default function AdminPreregistro({ onAprobar }) {
                         >
                           ✏️ Editar oficio
                         </button>
-                        <button onClick={() => devolverARevision(item)} className="text-blue-700 hover:underline px-2 py-1 cursor-pointer">
-                          Devolver a revisión
+                        <button
+                          onClick={() => devolverARevision(item)}
+                          className={fueEliminadoDeCursos ? 'font-semibold text-amber-900 bg-amber-100 border border-amber-300 hover:bg-amber-200 px-2.5 py-1 rounded-lg cursor-pointer' : 'text-blue-700 hover:underline px-2 py-1 cursor-pointer'}
+                        >
+                          {fueEliminadoDeCursos ? '🔓 Liberar folio y devolver a revisión' : 'Devolver a revisión'}
                         </button>
                         <button onClick={() => borrar(item)} className="text-red-600 hover:underline px-2 py-1 cursor-pointer">
                           Borrar

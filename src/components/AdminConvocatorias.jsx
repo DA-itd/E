@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import {
+  buscarCursoAsociado,
   buscarPreregistroPorCurso,
+  calcularFoliosLibres,
   inferirPeriodoPorFechas,
   normalizarSemanaPeriodo,
   resolverFechasPreregistro,
@@ -10,6 +12,30 @@ import { descargarOficioRegistro } from '../lib/oficio'
 import { descargarCriteriosInstructor } from '../lib/criteriosInstructor'
 import { imprimirExpedienteCompletoPDF } from '../lib/expedientePreregistro'
 import GestionInscritosCurso from './GestionInscritosCurso'
+
+const STORAGE_UNDO_KEY = 'itd_ultimo_curso_eliminado'
+
+function esErrorColumnaInexistente(err) {
+  if (!err) return false
+  const msg = `${err.message || ''} ${err.details || ''} ${err.hint || ''}`.toLowerCase()
+  return err.code === '42703' || err.code === 'PGRST204' || msg.includes('column') || msg.includes('schema cache')
+}
+
+function leerUndoGuardado() {
+  try {
+    const raw = sessionStorage.getItem(STORAGE_UNDO_KEY)
+    return raw ? JSON.parse(raw) : null
+  } catch {
+    return null
+  }
+}
+
+function guardarUndoStorage(data) {
+  try {
+    if (data) sessionStorage.setItem(STORAGE_UNDO_KEY, JSON.stringify(data))
+    else sessionStorage.removeItem(STORAGE_UNDO_KEY)
+  } catch {}
+}
 
 const TIPOS_CURSO = ['Docente', 'Profesional']
 
@@ -52,10 +78,14 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
   const [gestionInscritosCursoId, setGestionInscritosCursoId] = useState(null)
   const [documentosCursoId, setDocumentosCursoId] = useState(null)
   const [preregistrosLista, setPreregistrosLista] = useState([])
+  const [todosLosCursos, setTodosLosCursos] = useState([])
   const [evaluacionesPorPreregistro, setEvaluacionesPorPreregistro] = useState({})
   const [imprimiendoCursoId, setImprimiendoCursoId] = useState(null)
+  const [ultimoCursoEliminado, setUltimoCursoEliminado] = useState(() => leerUndoGuardado())
+  const [recuperandoCurso, setRecuperandoCurso] = useState(false)
   const [guardando, setGuardando] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
+  const [avisoMsg, setAvisoMsg] = useState('')
   const [anioFolio, setAnioFolio] = useState(new Date().getFullYear())
   const [mostrarAnioFolio, setMostrarAnioFolio] = useState(false)
 
@@ -79,14 +109,19 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
   }, [])
 
   async function cargarDocumentosVinculados() {
-    const [{ data: preregData }, { data: evalData }] = await Promise.all([
+    const [{ data: preregData }, { data: evalData }, { data: cursosData }] = await Promise.all([
       supabase
         .from('preregistro_cursos')
         .select('*, docentes(nombre_completo, email, departamento)')
         .order('created_at', { ascending: false }),
       supabase.from('evaluaciones_instructores').select('*'),
+      supabase
+        .from('cursos')
+        .select('id, folio, nombre, instructor, convocatoria_id')
+        .limit(1000),
     ])
     setPreregistrosLista(preregData || [])
+    setTodosLosCursos(cursosData || [])
     const mapaEval = {}
     ;(evalData || []).forEach((ev) => {
       mapaEval[ev.preregistro_id] = ev
@@ -379,10 +414,53 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
     cargarConvocatorias()
   }
 
+  async function liberarPreregistroVinculado(preregistroIds = []) {
+    if (!preregistroIds.length) return
+    const payloadExt = {
+      estado: 'pendiente',
+      folio_asignado: null,
+      curso_id: null,
+    }
+    let resp = await supabase
+      .from('preregistro_cursos')
+      .update(payloadExt)
+      .in('id', preregistroIds)
+
+    if (resp.error && esErrorColumnaInexistente(resp.error)) {
+      resp = await supabase
+        .from('preregistro_cursos')
+        .update({ estado: 'pendiente' })
+        .in('id', preregistroIds)
+    }
+  }
+
   async function eliminarCurso(curso) {
-    if (!confirm(`¿Eliminar el curso "${curso.nombre}"? Esto eliminará también TODAS las inscripciones asociadas a este curso de forma irreversible.`)) return
+    const preregistroVinculado = buscarPreregistroPorCurso(curso, preregistrosLista)
+    if (
+      !confirm(
+        `¿Eliminar el curso "${curso.nombre}"${curso.folio ? ` (Folio ${curso.folio})` : ''}?\n\n` +
+        `Esto eliminará las inscripciones asociadas, liberará su folio asignado y regresará su preregistro (si tiene) a "Pendientes" para poder aprobarlo nuevamente.`
+      )
+    ) return
     setErrorMsg('')
-    
+    setAvisoMsg('')
+
+    // Capturar ids de preregistros vinculados antes de borrar el curso (curso_id tiene ON DELETE SET NULL)
+    const idsVinculados = Array.from(
+      new Set(
+        [
+          ...preregistrosLista
+            .filter(
+              (p) =>
+                p.curso_id === curso.id ||
+                (curso.folio && p.folio_asignado === curso.folio) ||
+                (preregistroVinculado && p.id === preregistroVinculado.id)
+            )
+            .map((p) => p.id),
+        ].filter(Boolean)
+      )
+    )
+
     // First, delete all enrollments (inscripciones) linked to this course to satisfy foreign key constraints.
     const { error: errorInscripciones } = await supabase.from('inscripciones').delete().eq('curso_id', curso.id)
     if (errorInscripciones) {
@@ -396,7 +474,190 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
       setErrorMsg('No se pudo eliminar el curso: ' + error.message)
       return
     }
-    cargarCursos(curso.convocatoria_id)
+
+    // Liberar folio asignado y devolver preregistro a pendiente
+    await liberarPreregistroVinculado(idsVinculados)
+
+    const snapshotUndo = {
+      curso: {
+        convocatoria_id: curso.convocatoria_id,
+        folio: curso.folio || '',
+        semana: curso.semana || '',
+        nombre: curso.nombre || '',
+        instructor: curso.instructor || '',
+        departamento: curso.departamento || '',
+        objetivo: curso.objetivo || '',
+        fecha_inicio: curso.fecha_inicio || null,
+        fecha_fin: curso.fecha_fin || null,
+        horas: curso.horas || 30,
+        horario: curso.horario || '',
+        tipo: curso.tipo || 'Docente',
+        cupo_max: curso.cupo_max || 30,
+        status: 'borrador',
+        cerrado_manualmente: Boolean(curso.cerrado_manualmente),
+      },
+      preregistroId: preregistroVinculado?.id || idsVinculados[0] || null,
+      folioLiberado: curso.folio || '',
+      eliminadoEn: new Date().toISOString(),
+    }
+    setUltimoCursoEliminado(snapshotUndo)
+    guardarUndoStorage(snapshotUndo)
+
+    if (documentosCursoId === curso.id) setDocumentosCursoId(null)
+    if (gestionInscritosCursoId === curso.id) setGestionInscritosCursoId(null)
+    if (formCurso?.id === curso.id) setFormCurso(null)
+
+    await Promise.all([cargarCursos(curso.convocatoria_id), cargarDocumentosVinculados()])
+  }
+
+  async function obtenerFolioNuevoParaAnio(anio) {
+    const rpc = await folioSugeridoPara(anio)
+    if (rpc) return rpc
+    return calcularFoliosLibres(todosLosCursos, anio).siguienteNuevo
+  }
+
+  async function deshacerUltimoBorrado(usarFolioNuevo = true) {
+    if (!ultimoCursoEliminado?.curso) return
+    setRecuperandoCurso(true)
+    setErrorMsg('')
+    setAvisoMsg('')
+
+    try {
+      const { curso, preregistroId, folioLiberado } = ultimoCursoEliminado
+      const anioMatch = String(folioLiberado || '').match(/(\d{4})$/)
+      const anioDestino = anioMatch ? Number(anioMatch[1]) : new Date().getFullYear()
+
+      let folioFinal = folioLiberado
+      if (usarFolioNuevo || !folioFinal) {
+        folioFinal = await obtenerFolioNuevoParaAnio(anioDestino)
+      } else {
+        const { data: yaExiste } = await supabase
+          .from('cursos')
+          .select('id')
+          .eq('folio', folioFinal)
+          .maybeSingle()
+        if (yaExiste) {
+          folioFinal = await obtenerFolioNuevoParaAnio(anioDestino)
+        }
+      }
+
+      const { data: cursoRestaurado, error: errInsert } = await supabase
+        .from('cursos')
+        .insert({
+          ...curso,
+          folio: folioFinal,
+        })
+        .select()
+        .single()
+
+      if (errInsert) {
+        setErrorMsg('No se pudo regresar el curso: ' + errInsert.message)
+        return
+      }
+
+      if (preregistroId && cursoRestaurado?.id) {
+        const updateExt = {
+          estado: 'aprobado',
+          tipo: curso.tipo || 'Docente',
+          folio_asignado: folioFinal,
+          curso_id: cursoRestaurado.id,
+        }
+        let respPrereg = await supabase
+          .from('preregistro_cursos')
+          .update(updateExt)
+          .eq('id', preregistroId)
+        if (respPrereg.error && esErrorColumnaInexistente(respPrereg.error)) {
+          await supabase
+            .from('preregistro_cursos')
+            .update({ estado: 'aprobado', tipo: curso.tipo || 'Docente' })
+            .eq('id', preregistroId)
+        }
+      }
+
+      setUltimoCursoEliminado(null)
+      guardarUndoStorage(null)
+      setExpandidaId(curso.convocatoria_id)
+      setAvisoMsg(`✅ Se regresó el curso "${curso.nombre}" con el folio ${folioFinal} (en estado borrador para que revises antes de publicar).`)
+      await Promise.all([cargarCursos(curso.convocatoria_id), cargarDocumentosVinculados()])
+    } finally {
+      setRecuperandoCurso(false)
+    }
+  }
+
+  async function liberarPreregistroHuerfano(p) {
+    setRecuperandoCurso(true)
+    setErrorMsg('')
+    setAvisoMsg('')
+    try {
+      await liberarPreregistroVinculado([p.id])
+      setAvisoMsg(`🔓 Se liberó el folio ${p.folio_asignado || ''} de "${p.curso}" y regresó a Pendientes en Preregistro para aprobarlo con un folio nuevo.`)
+      await cargarDocumentosVinculados()
+    } finally {
+      setRecuperandoCurso(false)
+    }
+  }
+
+  async function restaurarPreregistroHuerfano(p) {
+    const convDestino =
+      convocatorias.find((c) => c.id === expandidaId) ||
+      convocatorias.find((c) => c.activo) ||
+      convocatorias[0]
+
+    if (!convDestino) {
+      setErrorMsg('No hay una convocatoria disponible para restaurar el curso.')
+      return
+    }
+
+    setRecuperandoCurso(true)
+    setErrorMsg('')
+    setAvisoMsg('')
+    try {
+      const anioDestino = convDestino.anio || new Date().getFullYear()
+      const folioNuevo = await obtenerFolioNuevoParaAnio(anioDestino)
+      const { fechaInicio, fechaFin } = resolverFechasPreregistro(p, null, convDestino)
+
+      const { data: cursoCreado, error: errCurso } = await supabase
+        .from('cursos')
+        .insert({
+          convocatoria_id: convDestino.id,
+          folio: folioNuevo,
+          semana: p.periodo || '',
+          nombre: p.curso,
+          objetivo: p.objetivo || '',
+          instructor: p.docentes?.nombre_completo || '',
+          departamento: p.dirigido_a || p.docentes?.departamento || '',
+          fecha_inicio: fechaInicio,
+          fecha_fin: fechaFin,
+          horas: p.duracion_horas || 30,
+          horario: p.horario || '',
+          tipo: p.tipo || 'Docente',
+          cupo_max: 30,
+          status: 'borrador',
+        })
+        .select()
+        .single()
+
+      if (errCurso) {
+        setErrorMsg('No se pudo restaurar el curso: ' + errCurso.message)
+        return
+      }
+
+      const updateExt = {
+        estado: 'aprobado',
+        folio_asignado: folioNuevo,
+        curso_id: cursoCreado.id,
+      }
+      let respPrereg = await supabase.from('preregistro_cursos').update(updateExt).eq('id', p.id)
+      if (respPrereg.error && esErrorColumnaInexistente(respPrereg.error)) {
+        await supabase.from('preregistro_cursos').update({ estado: 'aprobado' }).eq('id', p.id)
+      }
+
+      setExpandidaId(convDestino.id)
+      setAvisoMsg(`✅ Curso "${p.curso}" restaurado en "${convDestino.nombre}" con el nuevo folio ${folioNuevo}.`)
+      await Promise.all([cargarCursos(convDestino.id), cargarDocumentosVinculados()])
+    } finally {
+      setRecuperandoCurso(false)
+    }
   }
 
   async function alternarPublicacion(curso) {
@@ -447,6 +708,122 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
         </label>
 
         {errorMsg && <p className="text-sm text-itd-guinda mb-4">{errorMsg}</p>}
+
+        {avisoMsg && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 mb-4 text-xs sm:text-sm text-emerald-900 font-medium flex items-center justify-between gap-3">
+            <span>{avisoMsg}</span>
+            <button type="button" onClick={() => setAvisoMsg('')} className="text-emerald-700 font-bold px-2 cursor-pointer">✕</button>
+          </div>
+        )}
+
+        {ultimoCursoEliminado && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 mb-5 space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="text-xs sm:text-sm text-amber-950">
+                <p className="font-semibold">
+                  🗑️ Se eliminó "{ultimoCursoEliminado.curso?.nombre}"
+                  {ultimoCursoEliminado.folioLiberado && (
+                    <span className="ml-2 font-mono text-xs bg-white border border-amber-300 px-2 py-0.5 rounded">
+                      Folio liberado: {ultimoCursoEliminado.folioLiberado}
+                    </span>
+                  )}
+                </p>
+                <p className="text-xs text-amber-900/80 mt-1">
+                  {ultimoCursoEliminado.preregistroId
+                    ? 'Su folio quedó liberado y su preregistro regresó a "Pendientes" en Preregistro por si deseas aprobarlo de nuevo con un folio nuevo. Si fue un error, puedes regresarlo aquí:'
+                    : 'Si lo eliminaste por error, puedes regresarlo aquí:'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setUltimoCursoEliminado(null)
+                  guardarUndoStorage(null)
+                }}
+                className="text-amber-700 hover:text-amber-950 text-xs font-bold px-2 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={recuperandoCurso}
+                onClick={() => deshacerUltimoBorrado(true)}
+                className="text-xs font-semibold rounded-lg bg-itd-navy text-white px-3.5 py-1.5 hover:bg-itd-navyDark disabled:opacity-50 cursor-pointer"
+              >
+                {recuperandoCurso ? 'Regresando…' : '↩️ Deshacer borrado (regresar con folio nuevo)'}
+              </button>
+              {ultimoCursoEliminado.folioLiberado &&
+                !todosLosCursos.some((c) => c.folio === ultimoCursoEliminado.folioLiberado) && (
+                <button
+                  type="button"
+                  disabled={recuperandoCurso}
+                  onClick={() => deshacerUltimoBorrado(false)}
+                  className="text-xs font-semibold rounded-lg bg-white border border-amber-400 text-amber-950 px-3.5 py-1.5 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                >
+                  ↩️ Regresar con el mismo folio ({ultimoCursoEliminado.folioLiberado})
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {(() => {
+          const cursosEliminadosRecuperables = preregistrosLista.filter(
+            (p) => p.estado === 'aprobado' && !buscarCursoAsociado(p, todosLosCursos)
+          )
+          if (cursosEliminadosRecuperables.length === 0) return null
+          return (
+            <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 mb-5 space-y-2.5">
+              <div>
+                <p className="text-xs sm:text-sm font-semibold text-blue-950">
+                  ↩️ Cursos aprobados eliminados de Convocatorias ({cursosEliminadosRecuperables.length})
+                </p>
+                <p className="text-xs text-blue-900/80 mt-0.5">
+                  Estos cursos fueron eliminados de una convocatoria pero su preregistro sigue marcado como aprobado (reteniendo folio). Libera su folio para re-aprobarlo en Preregistro o regrésalo aquí con un folio nuevo:
+                </p>
+              </div>
+              <div className="space-y-2">
+                {cursosEliminadosRecuperables.map((p) => (
+                  <div key={p.id} className="rounded-lg bg-white border border-blue-200/80 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs sm:text-sm font-semibold text-itd-navyDark">
+                        {p.curso}
+                        {p.folio_asignado && (
+                          <span className="ml-2 font-mono text-[11px] bg-amber-50 border border-amber-300 text-amber-900 px-2 py-0.5 rounded">
+                            Folio retenido: {p.folio_asignado}
+                          </span>
+                        )}
+                      </p>
+                      <p className="text-xs text-itd-navyDark/60">
+                        Instructor: {p.docentes?.nombre_completo || 'Sin nombre'}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={recuperandoCurso}
+                        onClick={() => liberarPreregistroHuerfano(p)}
+                        className="text-xs font-semibold rounded-lg border border-amber-300 bg-amber-50 text-amber-900 px-3 py-1.5 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                      >
+                        🔓 Liberar folio y enviar a Preregistro
+                      </button>
+                      <button
+                        type="button"
+                        disabled={recuperandoCurso}
+                        onClick={() => restaurarPreregistroHuerfano(p)}
+                        className="text-xs font-semibold rounded-lg bg-itd-navy text-white px-3 py-1.5 hover:bg-itd-navyDark disabled:opacity-50 cursor-pointer"
+                      >
+                        ↩️ Regresar a convocatoria (folio nuevo)
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )
+        })()}
 
         {prefill && (
           <div className="rounded-xl border border-itd-gold/40 bg-itd-gold/10 p-4 mb-6 text-sm">
