@@ -17,12 +17,15 @@ import {
 } from '../lib/preregistroCursoMatch'
 import { imprimirExpedienteCompletoPDF } from '../lib/expedientePreregistro'
 import {
+  construirGmailRecordatorioLink,
+  construirMailtoRecordatorioLink,
   construirWhatsAppRecordatorioLink,
   enviarRecordatorioPreregistro,
   estaAutoRecordatorioActivo,
   horasTranscurridasDesde,
   obtenerDocumentosFaltantes,
   obtenerUltimoRecordatorio,
+  registrarRecordatorioEnviado,
   setAutoRecordatorioActivo,
   verificarYEnviarRecordatorios24h,
 } from '../lib/recordatorioPreregistro'
@@ -86,6 +89,7 @@ export default function AdminPreregistro({ onAprobar }) {
   const [guardandoEdit, setGuardandoEdit] = useState(false)
   const [errorEdit, setErrorEdit] = useState('')
   const [avisoExito, setAvisoExito] = useState('')
+  const [errorRecordatorio, setErrorRecordatorio] = useState(null)
 
   useEffect(() => {
     const hoy = new Date()
@@ -200,8 +204,21 @@ export default function AdminPreregistro({ onAprobar }) {
     } catch {}
   }
 
+  async function manejarEnvioExterno(item) {
+    if (!item) return
+    try {
+      await registrarRecordatorioEnviado(item)
+      setAvisoExito(
+        `✅ Se abrió el recordatorio para ${item.docentes?.nombre_completo || item.docentes?.email || item.curso} y quedó registrado.`
+      )
+      setErrorRecordatorio(null)
+      await cargar()
+    } catch {}
+  }
+
   async function manejarEnviarRecordatorio(item, faltantes, completos) {
     setEnviandoRecordatorioId(item.id)
+    setErrorRecordatorio(null)
     try {
       const res = await enviarRecordatorioPreregistro({ item, faltantes, completos })
       setAvisoExito(
@@ -209,7 +226,14 @@ export default function AdminPreregistro({ onAprobar }) {
       )
       await cargar()
     } catch (e) {
-      alert('No se pudo enviar el recordatorio por correo: ' + (e.message || e))
+      setErrorRecordatorio({
+        mensaje: e?.message || String(e),
+        item,
+        faltantes,
+        linkGmail: construirGmailRecordatorioLink(item, faltantes, completos),
+        linkMailto: construirMailtoRecordatorioLink(item, faltantes, completos),
+        linkWhatsApp: construirWhatsAppRecordatorioLink(item, faltantes),
+      })
     } finally {
       setEnviandoRecordatorioId(null)
     }
@@ -217,6 +241,7 @@ export default function AdminPreregistro({ onAprobar }) {
 
   async function manejarEnviarLote24h() {
     setEnviandoLote24h(true)
+    setErrorRecordatorio(null)
     try {
       const { enviados, errores } = await verificarYEnviarRecordatorios24h({ forzar: true })
       if (enviados.length > 0) {
@@ -225,7 +250,27 @@ export default function AdminPreregistro({ onAprobar }) {
         )
         await cargar()
       } else if (errores.length > 0) {
-        alert('Hubo un error al enviar recordatorios: ' + errores.map((e) => e.error).join('; '))
+        const primerError = errores[0]
+        const itemFallido = (lista || []).find((i) => i.id === primerError.id) || null
+        let faltantesItem = []
+        let completosItem = []
+        if (itemFallido) {
+          const resDocs = obtenerDocumentosFaltantes(
+            itemFallido,
+            evaluaciones[itemFallido.id] || null,
+            archivosStorageMap[itemFallido.id] ?? null
+          )
+          faltantesItem = resDocs.faltantes
+          completosItem = resDocs.completos
+        }
+        setErrorRecordatorio({
+          mensaje: errores.map((e) => `${e.curso}: ${e.error}`).join(' | '),
+          item: itemFallido,
+          faltantes: faltantesItem,
+          linkGmail: itemFallido ? construirGmailRecordatorioLink(itemFallido, faltantesItem, completosItem) : '',
+          linkMailto: itemFallido ? construirMailtoRecordatorioLink(itemFallido, faltantesItem, completosItem) : '',
+          linkWhatsApp: itemFallido ? construirWhatsAppRecordatorioLink(itemFallido, faltantesItem) : '',
+        })
       } else {
         setAvisoExito('ℹ️ No hay preregistros pendientes con más de 24 horas sin documentación o sin recordatorio reciente.')
       }
@@ -734,6 +779,66 @@ export default function AdminPreregistro({ onAprobar }) {
         </div>
       )}
 
+      {errorRecordatorio && (
+        <div className="mb-5 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-950 text-xs sm:text-sm space-y-2.5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1">
+              <p className="font-semibold text-rose-900">
+                ⚠️ No se pudo enviar el correo automático desde Supabase
+              </p>
+              <p className="text-xs text-rose-800">
+                Detalle: <span className="font-mono">{errorRecordatorio.mensaje}</span>
+              </p>
+              <p className="text-xs text-rose-700">
+                Puedes enviarlo de inmediato con 1 clic usando Gmail Web, tu app de correo o WhatsApp (el mensaje ya lleva el curso y el documento faltante redactados):
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setErrorRecordatorio(null)}
+              className="text-rose-700 hover:text-rose-950 font-bold text-xs px-2 py-0.5 cursor-pointer shrink-0"
+            >
+              ✕
+            </button>
+          </div>
+          {errorRecordatorio.item && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {errorRecordatorio.linkGmail && (
+                <a
+                  href={errorRecordatorio.linkGmail}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => manejarEnvioExterno(errorRecordatorio.item)}
+                  className="text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg shadow-2xs transition-colors"
+                >
+                  📧 Abrir en Gmail Web
+                </a>
+              )}
+              {errorRecordatorio.linkMailto && (
+                <a
+                  href={errorRecordatorio.linkMailto}
+                  onClick={() => manejarEnvioExterno(errorRecordatorio.item)}
+                  className="text-xs font-semibold bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 px-3 py-1.5 rounded-lg transition-colors"
+                >
+                  ✉️ App de Correo
+                </a>
+              )}
+              {errorRecordatorio.linkWhatsApp && (
+                <a
+                  href={errorRecordatorio.linkWhatsApp}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => manejarEnvioExterno(errorRecordatorio.item)}
+                  className="text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg shadow-2xs transition-colors"
+                >
+                  💬 Enviar por WhatsApp
+                </a>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <h3 className="text-sm font-semibold text-itd-navyDark/70">
           Pendientes de revisar {lista && `(${pendientes.length})`}
@@ -800,6 +905,7 @@ export default function AdminPreregistro({ onAprobar }) {
             )
             const horasDesdeAlta = Math.floor(horasTranscurridasDesde(item.created_at))
             const { fechaISO: ultimoRecordatorioISO, total: totalRecordatorios } = obtenerUltimoRecordatorio(item)
+            const linkGmailRec = faltantes.length > 0 ? construirGmailRecordatorioLink(item, faltantes, completos) : ''
             const linkWhatsAppRec = faltantes.length > 0 ? construirWhatsAppRecordatorioLink(item, faltantes) : ''
 
             return (
@@ -866,18 +972,31 @@ export default function AdminPreregistro({ onAprobar }) {
                         disabled={enviandoRecordatorioId === item.id || !item.docentes?.email}
                         onClick={() => manejarEnviarRecordatorio(item, faltantes, completos)}
                         className="text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
-                        title={item.docentes?.email ? `Enviar correo a ${item.docentes.email} indicando qué documento falta` : 'El usuario no tiene correo registrado'}
+                        title={item.docentes?.email ? `Enviar correo automático a ${item.docentes.email}` : 'El usuario no tiene correo registrado'}
                       >
                         {enviandoRecordatorioId === item.id
                           ? 'Enviando…'
                           : ultimoRecordatorioISO
-                            ? '✉️ Reenviar recordatorio'
+                            ? '✉️ Reenviar automático'
                             : '✉️ Enviar recordatorio'}
                       </button>
+                      {item.docentes?.email && (
+                        <a
+                          href={linkGmailRec}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => manejarEnvioExterno(item)}
+                          className="text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg shadow-2xs transition-colors"
+                          title={`Redactar recordatorio en Gmail Web para ${item.docentes.email}`}
+                        >
+                          📧 Gmail
+                        </a>
+                      )}
                       <a
                         href={linkWhatsAppRec}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={() => manejarEnvioExterno(item)}
                         className="text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg shadow-2xs transition-colors"
                         title="Enviar recordatorio por WhatsApp indicando el documento faltante"
                       >

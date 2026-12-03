@@ -207,6 +207,54 @@ export function construirCorreoRecordatorio({ item, faltantes, completos, urlPor
   return { asunto, html, texto };
 }
 
+export function construirCuerpoTextoRecordatorio({ item, faltantes, completos = [], urlPortal }) {
+  const nombre = item?.docentes?.nombre_completo || item?.nombre_jefe || 'Docente / Jefe(a) de Departamento';
+  const curso = item?.curso || 'Curso propuesto';
+  const portal = urlPortal || (typeof window !== 'undefined' ? window.location.origin : 'https://itdurango.edu.mx');
+  const oficioLinea = item?.oficio_no
+    ? `Oficio No. ${String(item.oficio_no).split('/')[0].trim()}\n`
+    : '';
+
+  const listaFaltantes = (faltantes || [])
+    .map((f) => `• ❌ ${f.etiqueta}\n  ${f.detalle}`)
+    .join('\n');
+
+  const bloqueCompletos =
+    completos && completos.length > 0
+      ? `\nDocumentos ya recibidos:\n${completos.map((c) => `• ✅ ${c}`).join('\n')}\n`
+      : '';
+
+  return (
+    `Hola ${nombre},\n\n` +
+    `Detectamos que tu propuesta de curso en Preregistro aún tiene documentación pendiente para poder ser revisada y autorizada:\n\n` +
+    `Curso: ${curso}\n` +
+    oficioLinea +
+    `\nDocumento(s) faltante(s) por completar:\n${listaFaltantes}\n` +
+    bloqueCompletos +
+    `\nPara completar tu expediente, ingresa a la plataforma (${portal}) en la sección "Preregistro de Curso" y finaliza lo pendiente.\n\n` +
+    `Atentamente,\n` +
+    `Coordinación de Actualización Docente\n` +
+    `Instituto Tecnológico de Durango`
+  );
+}
+
+export function construirGmailRecordatorioLink(item, faltantes, completos = [], urlPortal) {
+  const correo = String(item?.docentes?.email || '').trim();
+  const curso = item?.curso || 'Curso propuesto';
+  const asunto = `Recordatorio: Documentación pendiente de tu preregistro "${curso}" - ITD`;
+  const cuerpo = construirCuerpoTextoRecordatorio({ item, faltantes, completos, urlPortal });
+  const toParam = correo ? `&to=${encodeURIComponent(correo)}` : '';
+  return `https://mail.google.com/mail/?view=cm&fs=1${toParam}&su=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+}
+
+export function construirMailtoRecordatorioLink(item, faltantes, completos = [], urlPortal) {
+  const correo = String(item?.docentes?.email || '').trim();
+  const curso = item?.curso || 'Curso propuesto';
+  const asunto = `Recordatorio: Documentación pendiente de tu preregistro "${curso}" - ITD`;
+  const cuerpo = construirCuerpoTextoRecordatorio({ item, faltantes, completos, urlPortal });
+  return `mailto:${encodeURIComponent(correo)}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+}
+
 export function construirWhatsAppRecordatorioLink(item, faltantes, urlPortal) {
   const nombre = item?.docentes?.nombre_completo || item?.nombre_jefe || 'Docente';
   const primerNombre = String(nombre).trim().split(' ')[0] || 'Docente';
@@ -228,55 +276,7 @@ export function construirWhatsAppRecordatorioLink(item, faltantes, urlPortal) {
   return `https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`;
 }
 
-export async function enviarRecordatorioPreregistro({ item, faltantes, completos = [] }) {
-  const correo = String(item?.docentes?.email || '').trim();
-  if (!correo) {
-    throw new Error('El usuario no tiene correo registrado en el sistema.');
-  }
-  if (!faltantes || faltantes.length === 0) {
-    throw new Error('Este preregistro ya tiene sus 4 documentos completos.');
-  }
-
-  const nombre = item?.docentes?.nombre_completo || item?.nombre_jefe || 'Docente';
-  const urlPortal = typeof window !== 'undefined' ? window.location.origin : 'https://itdurango.edu.mx';
-  const { asunto, html, texto } = construirCorreoRecordatorio({ item, faltantes, completos, urlPortal });
-
-  // 1. Intentar usando el tipo dedicado 'recordatorio_preregistro'
-  let { data, error } = await supabase.functions.invoke('send-email', {
-    body: {
-      tipo: 'recordatorio_preregistro',
-      email: correo,
-      nombre,
-      curso: item.curso,
-      faltantes,
-      completos,
-      asunto,
-      html,
-      mensaje: texto,
-    },
-  });
-
-  // 2. Fallback automático si la Edge Function desplegada aún no tiene la rama 'recordatorio_preregistro'
-  // (en ese caso send-email entra al caso por defecto y devuelve error pidiendo "cursos").
-  if (error || data?.success === false) {
-    const respFallback = await supabase.functions.invoke('send-email', {
-      body: {
-        tipo: 'informe_ejecutivo',
-        emails: [correo],
-        asunto,
-        html,
-        mensaje: texto,
-      },
-    });
-    if (respFallback.error) {
-      throw new Error(respFallback.error.message || 'No se pudo enviar el correo de recordatorio.');
-    }
-    if (respFallback.data?.success === false) {
-      throw new Error(respFallback.data.message || 'Error al enviar el correo de recordatorio.');
-    }
-  }
-
-  // Registrar fecha de envío en localStorage y en Supabase (si existen columnas)
+export async function registrarRecordatorioEnviado(item) {
   const ahoraISO = new Date().toISOString();
   const prev = obtenerUltimoRecordatorio(item);
   const nuevoTotal = prev.total + 1;
@@ -295,7 +295,104 @@ export async function enviarRecordatorioPreregistro({ item, faltantes, completos
     }
   } catch {}
 
-  return { fechaISO: ahoraISO, total: nuevoTotal, correo };
+  return { fechaISO: ahoraISO, total: nuevoTotal };
+}
+
+async function extraerDetalleErrorEdge(error, data) {
+  if (data?.message) return String(data.message);
+  if (data?.error) return String(data.error);
+  if (!error) return '';
+
+  let status = null;
+  let bodyText = '';
+  const ctx = error.context;
+
+  if (ctx) {
+    status = ctx.status || null;
+    try {
+      const resp = typeof ctx.clone === 'function' ? ctx.clone() : ctx;
+      if (typeof resp.text === 'function') {
+        bodyText = await resp.text();
+      } else if (typeof ctx === 'string') {
+        bodyText = ctx;
+      }
+    } catch {}
+  }
+
+  let parsedMsg = '';
+  if (bodyText) {
+    try {
+      const parsed = JSON.parse(bodyText);
+      parsedMsg = parsed?.message || parsed?.error || parsed?.msg || '';
+    } catch {
+      parsedMsg = bodyText.trim();
+    }
+  }
+
+  const baseMsg = parsedMsg || error.message || 'Error al invocar la función de correo.';
+  const lower = baseMsg.toLowerCase();
+
+  if (status === 404 || lower.includes('requested function was not found')) {
+    return 'La Edge Function "send-email" no está desplegada en Supabase (HTTP 404).';
+  }
+  if (lower.includes('faltan datos (email, nombre o cursos)')) {
+    return 'La Edge Function "send-email" desplegada en Supabase es una versión anterior y necesita actualizarse (npx supabase functions deploy send-email).';
+  }
+  return status && !baseMsg.includes(String(status)) ? `${baseMsg} (HTTP ${status})` : baseMsg;
+}
+
+export async function enviarRecordatorioPreregistro({ item, faltantes, completos = [] }) {
+  const correo = String(item?.docentes?.email || '').trim();
+  if (!correo) {
+    throw new Error('El usuario no tiene correo registrado en el sistema.');
+  }
+  if (!faltantes || faltantes.length === 0) {
+    throw new Error('Este preregistro ya tiene sus 4 documentos completos.');
+  }
+
+  const nombre = item?.docentes?.nombre_completo || item?.nombre_jefe || 'Docente';
+  const urlPortal = typeof window !== 'undefined' ? window.location.origin : 'https://itdurango.edu.mx';
+  const { asunto, html, texto } = construirCorreoRecordatorio({ item, faltantes, completos, urlPortal });
+
+  // 1. Intentar usando el tipo dedicado 'recordatorio_preregistro'
+  const respPrimario = await supabase.functions.invoke('send-email', {
+    body: {
+      tipo: 'recordatorio_preregistro',
+      email: correo,
+      nombre,
+      curso: item.curso,
+      faltantes,
+      completos,
+      asunto,
+      html,
+      mensaje: texto,
+    },
+  });
+
+  if (respPrimario.error || respPrimario.data?.success === false) {
+    const detallePrimario = await extraerDetalleErrorEdge(respPrimario.error, respPrimario.data);
+
+    // 2. Fallback automático si la Edge Function desplegada aún no tiene la rama 'recordatorio_preregistro'
+    // pero sí tiene la rama 'informe_ejecutivo'.
+    const respFallback = await supabase.functions.invoke('send-email', {
+      body: {
+        tipo: 'informe_ejecutivo',
+        emails: [correo],
+        asunto,
+        html,
+        mensaje: texto,
+      },
+    });
+
+    if (respFallback.error || respFallback.data?.success === false) {
+      const detalleFallback = await extraerDetalleErrorEdge(respFallback.error, respFallback.data);
+      throw new Error(detalleFallback || detallePrimario || 'No se pudo enviar el correo de recordatorio.');
+    }
+  }
+
+  // Registrar fecha de envío en localStorage y en Supabase (si existen columnas)
+  const registro = await registrarRecordatorioEnviado(item);
+  return { ...registro, correo };
 }
 
 let scan24hEnCurso = null;
