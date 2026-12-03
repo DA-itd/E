@@ -218,6 +218,48 @@ Deno.serve(async (req) => {
     }
 
     // -------------------------------------------------------------------------
+    // CASO 1B: RECORDATORIO DE DOCUMENTACIÓN PENDIENTE EN PREREGISTRO
+    // -------------------------------------------------------------------------
+    if (tipo === 'recordatorio_preregistro') {
+      const { email, nombre, curso, asunto, html, mensaje } = body
+      if (!email) {
+        throw new Error('Falta el correo destinatario para el recordatorio.')
+      }
+      const asuntoCorreo =
+        asunto || `Recordatorio: Documentación pendiente de tu preregistro "${curso || 'Curso'}" - ITD`
+      const htmlCorreo =
+        html ||
+        `<div style="font-family:Arial,sans-serif;padding:20px;"><p>Hola <strong>${nombre || 'Docente'}</strong>,</p><pre style="white-space:pre-wrap;font-family:inherit;">${mensaje || ''}</pre></div>`
+
+      const resp = await fetch('https://api.sendgrid.com/v3/mail/send', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${SENDGRID_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          personalizations: [{ to: [{ email: String(email).trim() }] }],
+          from: { email: FROM_EMAIL, name: FROM_NAME },
+          subject: asuntoCorreo,
+          content: [{ type: 'text/html', value: htmlCorreo }],
+        }),
+      })
+
+      if (!resp.ok) {
+        let mensajeErr = `Error al enviar recordatorio con SendGrid (${resp.status})`
+        try {
+          const errData = await resp.json()
+          if (errData?.errors?.length) mensajeErr = errData.errors.map((e: any) => e.message).join('; ')
+        } catch {}
+        throw new Error(mensajeErr)
+      }
+
+      return new Response(JSON.stringify({ success: true }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
+
+    // -------------------------------------------------------------------------
     // CASO 2: CONFIRMACIÓN O CANCELACIÓN DE INSCRIPCIÓN A CURSOS
     // -------------------------------------------------------------------------
     const { email, nombre, cursos } = body

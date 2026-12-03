@@ -16,6 +16,16 @@ import {
   CARGOS_JEFATURA_SUGERIDOS,
 } from '../lib/preregistroCursoMatch'
 import { imprimirExpedienteCompletoPDF } from '../lib/expedientePreregistro'
+import {
+  construirWhatsAppRecordatorioLink,
+  enviarRecordatorioPreregistro,
+  estaAutoRecordatorioActivo,
+  horasTranscurridasDesde,
+  obtenerDocumentosFaltantes,
+  obtenerUltimoRecordatorio,
+  setAutoRecordatorioActivo,
+  verificarYEnviarRecordatorios24h,
+} from '../lib/recordatorioPreregistro'
 import AutocompleteInput from './AutocompleteInput'
 
 const LIMITE_MB = 3
@@ -57,6 +67,10 @@ export default function AdminPreregistro({ onAprobar }) {
   const [convActiva, setConvActiva] = useState(null)
   const [aprobandoId, setAprobandoId] = useState(null)
   const [imprimiendoId, setImprimiendoId] = useState(null)
+  const [archivosStorageMap, setArchivosStorageMap] = useState({})
+  const [enviandoRecordatorioId, setEnviandoRecordatorioId] = useState(null)
+  const [enviandoLote24h, setEnviandoLote24h] = useState(false)
+  const [autoRecordatorio24h, setAutoRecordatorio24h] = useState(() => estaAutoRecordatorioActivo())
   const [docentesNombres, setDocentesNombres] = useState([])
   const folioCambioAnioRef = useRef(false)
 
@@ -78,7 +92,9 @@ export default function AdminPreregistro({ onAprobar }) {
     const enZonaAmbigua = hoy.getMonth() + 1 >= 10
     setMostrarAnioFolio(enZonaAmbigua)
     setAnioFolio(enZonaAmbigua ? hoy.getFullYear() + 1 : hoy.getFullYear())
-    cargar()
+    cargar().then(() => {
+      ejecutarRevisionAutomatica24h()
+    })
     cargarDocentesNombres()
   }, [])
 
@@ -111,7 +127,7 @@ export default function AdminPreregistro({ onAprobar }) {
     const [{ data }, { data: cursosData }, { data: evalData }] = await Promise.all([
       supabase
         .from('preregistro_cursos')
-        .select('*, docentes(nombre_completo, email, departamento)')
+        .select('*, docentes(nombre_completo, email, telefono, departamento)')
         .order('created_at', { ascending: false }),
       supabase
         .from('cursos')
@@ -148,6 +164,74 @@ export default function AdminPreregistro({ onAprobar }) {
     ;(evalData || []).forEach((ev) => { mapaEval[ev.preregistro_id] = ev })
     setEvaluaciones(mapaEval)
     setLista(preregistros)
+
+    // Verificar archivos PDF en Storage para los preregistros pendientes
+    const pendientesLista = preregistros.filter((i) => i.estado !== 'aprobado')
+    if (pendientesLista.length > 0) {
+      const entries = await Promise.all(
+        pendientesLista.map(async (item) => {
+          try {
+            const { data: files, error } = await supabase.storage
+              .from('documentos_preregistro')
+              .list(item.id)
+            if (!error && Array.isArray(files)) {
+              return [item.id, files.map((f) => f.name)]
+            }
+          } catch {}
+          return [item.id, null]
+        })
+      )
+      setArchivosStorageMap(Object.fromEntries(entries))
+    } else {
+      setArchivosStorageMap({})
+    }
+  }
+
+  async function ejecutarRevisionAutomatica24h() {
+    try {
+      const { enviados } = await verificarYEnviarRecordatorios24h({ forzar: false })
+      if (enviados.length > 0) {
+        const nombres = enviados.map((e) => `${e.nombre || e.correo} (${e.curso})`).join(', ')
+        setAvisoExito(
+          `🔔 Se enviaron automáticamente ${enviados.length} recordatorio(s) (+24 hrs) por documentación incompleta a: ${nombres}.`
+        )
+        await cargar()
+      }
+    } catch {}
+  }
+
+  async function manejarEnviarRecordatorio(item, faltantes, completos) {
+    setEnviandoRecordatorioId(item.id)
+    try {
+      const res = await enviarRecordatorioPreregistro({ item, faltantes, completos })
+      setAvisoExito(
+        `✉️ Recordatorio enviado a ${res.correo} indicando ${faltantes.length} documento(s) faltante(s): ${faltantes.map((f) => f.etiqueta).join(', ')}.`
+      )
+      await cargar()
+    } catch (e) {
+      alert('No se pudo enviar el recordatorio por correo: ' + (e.message || e))
+    } finally {
+      setEnviandoRecordatorioId(null)
+    }
+  }
+
+  async function manejarEnviarLote24h() {
+    setEnviandoLote24h(true)
+    try {
+      const { enviados, errores } = await verificarYEnviarRecordatorios24h({ forzar: true })
+      if (enviados.length > 0) {
+        setAvisoExito(
+          `✉️ Se enviaron ${enviados.length} recordatorio(s) de documentación pendiente (+24 hrs): ${enviados.map((e) => e.correo).join(', ')}.`
+        )
+        await cargar()
+      } else if (errores.length > 0) {
+        alert('Hubo un error al enviar recordatorios: ' + errores.map((e) => e.error).join('; '))
+      } else {
+        setAvisoExito('ℹ️ No hay preregistros pendientes con más de 24 horas sin documentación o sin recordatorio reciente.')
+      }
+    } finally {
+      setEnviandoLote24h(false)
+    }
   }
 
   async function sugerirFolios(anio, pendientesActuales, mapaCursos = {}) {
@@ -650,9 +734,37 @@ export default function AdminPreregistro({ onAprobar }) {
         </div>
       )}
 
-      <h3 className="text-sm font-semibold text-itd-navyDark/70 mb-3">
-        Pendientes de revisar {lista && `(${pendientes.length})`}
-      </h3>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <h3 className="text-sm font-semibold text-itd-navyDark/70">
+          Pendientes de revisar {lista && `(${pendientes.length})`}
+        </h3>
+
+        {pendientes.length > 0 && (
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoRecordatorio24h}
+                onChange={(e) => {
+                  const val = e.target.checked
+                  setAutoRecordatorio24h(val)
+                  setAutoRecordatorioActivo(val)
+                }}
+              />
+              <span>Recordatorio automático (+24 hrs si falta documentación)</span>
+            </label>
+            <button
+              type="button"
+              disabled={enviandoLote24h}
+              onClick={manejarEnviarLote24h}
+              className="text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-300 px-3 py-1 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+              title="Revisar ahorita los expedientes incompletos con más de 24 horas y enviarles correo"
+            >
+              {enviandoLote24h ? 'Enviando…' : '🔔 Enviar recordatorios (+24h) ahora'}
+            </button>
+          </div>
+        )}
+      </div>
 
       {mostrarAnioFolio && pendientes.length > 0 && (
         <div className="flex items-center gap-2 mb-4 text-xs text-itd-navyDark/60">
@@ -681,6 +793,14 @@ export default function AdminPreregistro({ onAprobar }) {
               fecha_inicio: fechaInicio,
               fecha_fin: fechaFin,
             }
+            const { faltantes, completos } = obtenerDocumentosFaltantes(
+              item,
+              evaluaciones[item.id] || null,
+              archivosStorageMap[item.id] ?? null
+            )
+            const horasDesdeAlta = Math.floor(horasTranscurridasDesde(item.created_at))
+            const { fechaISO: ultimoRecordatorioISO, total: totalRecordatorios } = obtenerUltimoRecordatorio(item)
+            const linkWhatsAppRec = faltantes.length > 0 ? construirWhatsAppRecordatorioLink(item, faltantes) : ''
 
             return (
               <div key={item.id} className={`rounded-xl border p-4 ${esReaprobacion ? 'border-blue-300 bg-blue-50/20' : 'border-itd-navy/10'}`}>
@@ -699,6 +819,7 @@ export default function AdminPreregistro({ onAprobar }) {
                     </p>
                     <p className="text-xs text-itd-navyDark/50 mt-1">
                       Jefe Propuso: <strong>{item.docentes?.nombre_completo}</strong>
+                      {item.docentes?.email && <span className="ml-2 text-slate-400">({item.docentes.email})</span>}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -718,6 +839,53 @@ export default function AdminPreregistro({ onAprobar }) {
                 </div>
 
                 {renderBarraDocumentos(item, itemParaOficio, folioConservado)}
+
+                {faltantes.length > 0 && (
+                  <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50/70 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="text-xs space-y-1">
+                      <p className="font-semibold text-amber-950 flex flex-wrap items-center gap-2">
+                        <span>⏳ Documentación incompleta (hace {horasDesdeAlta} hrs)</span>
+                        {horasDesdeAlta >= 24 && (
+                          <span className="text-[10px] font-bold uppercase bg-rose-100 text-rose-800 border border-rose-200 px-2 py-0.5 rounded-full">
+                            +24 hrs sin completar
+                          </span>
+                        )}
+                      </p>
+                      <p className="text-rose-800 font-medium">
+                        Falta: {faltantes.map((f) => f.etiqueta).join(' · ')}
+                      </p>
+                      {ultimoRecordatorioISO && (
+                        <p className="text-[11px] text-amber-800/80">
+                          ✉️ Último recordatorio enviado: {new Date(ultimoRecordatorioISO).toLocaleString('es-MX')} ({totalRecordatorios})
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={enviandoRecordatorioId === item.id || !item.docentes?.email}
+                        onClick={() => manejarEnviarRecordatorio(item, faltantes, completos)}
+                        className="text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+                        title={item.docentes?.email ? `Enviar correo a ${item.docentes.email} indicando qué documento falta` : 'El usuario no tiene correo registrado'}
+                      >
+                        {enviandoRecordatorioId === item.id
+                          ? 'Enviando…'
+                          : ultimoRecordatorioISO
+                            ? '✉️ Reenviar recordatorio'
+                            : '✉️ Enviar recordatorio'}
+                      </button>
+                      <a
+                        href={linkWhatsAppRec}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg shadow-2xs transition-colors"
+                        title="Enviar recordatorio por WhatsApp indicando el documento faltante"
+                      >
+                        💬 WhatsApp
+                      </a>
+                    </div>
+                  </div>
+                )}
 
                 <div className="flex flex-wrap items-center gap-2 mt-4 pt-3 border-t border-itd-navy/10">
                   <select value={tipoSeleccionado[item.id] || ''} onChange={(e) => setTipoSeleccionado({ ...tipoSeleccionado, [item.id]: e.target.value })} className="rounded-lg border border-itd-navy/20 px-2 py-1.5 text-xs">
