@@ -222,7 +222,7 @@ export default function AdminPreregistro({ onAprobar }) {
     try {
       const res = await enviarRecordatorioPreregistro({ item, faltantes, completos })
       setAvisoExito(
-        `✉️ Recordatorio enviado a ${res.correo} indicando ${faltantes.length} documento(s) faltante(s): ${faltantes.map((f) => f.etiqueta).join(', ')}.`
+        `✉️ Recordatorio automático enviado vía SendGrid a ${res.correo} (${item.docentes?.nombre_completo || item.nombre_jefe || 'Docente'}) · Curso: "${res.curso || item.curso}" · Falta(n): ${faltantes.map((f) => f.etiqueta).join(', ')}. (Nota: como se envía desde el servidor de Supabase/SendGrid directo a la bandeja del destinatario, no aparecerá en tu carpeta "Enviados" de Gmail).`
       )
       await cargar()
     } catch (e) {

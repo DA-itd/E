@@ -354,7 +354,8 @@ export async function enviarRecordatorioPreregistro({ item, faltantes, completos
   const urlPortal = typeof window !== 'undefined' ? window.location.origin : 'https://itdurango.edu.mx';
   const { asunto, html, texto } = construirCorreoRecordatorio({ item, faltantes, completos, urlPortal });
 
-  // 1. Intentar usando el tipo dedicado 'recordatorio_preregistro'
+  // Enviar exclusivamente usando el tipo dedicado 'recordatorio_preregistro'
+  // para garantizar que el destinatario ("to") y la plantilla HTML sean exactos.
   const respPrimario = await supabase.functions.invoke('send-email', {
     body: {
       tipo: 'recordatorio_preregistro',
@@ -371,28 +372,17 @@ export async function enviarRecordatorioPreregistro({ item, faltantes, completos
 
   if (respPrimario.error || respPrimario.data?.success === false) {
     const detallePrimario = await extraerDetalleErrorEdge(respPrimario.error, respPrimario.data);
-
-    // 2. Fallback automático si la Edge Function desplegada aún no tiene la rama 'recordatorio_preregistro'
-    // pero sí tiene la rama 'informe_ejecutivo'.
-    const respFallback = await supabase.functions.invoke('send-email', {
-      body: {
-        tipo: 'informe_ejecutivo',
-        emails: [correo],
-        asunto,
-        html,
-        mensaje: texto,
-      },
-    });
-
-    if (respFallback.error || respFallback.data?.success === false) {
-      const detalleFallback = await extraerDetalleErrorEdge(respFallback.error, respFallback.data);
-      throw new Error(detalleFallback || detallePrimario || 'No se pudo enviar el correo de recordatorio.');
-    }
+    throw new Error(detallePrimario || 'No se pudo enviar el correo de recordatorio.');
   }
 
   // Registrar fecha de envío en localStorage y en Supabase (si existen columnas)
   const registro = await registrarRecordatorioEnviado(item);
-  return { ...registro, correo };
+  return {
+    ...registro,
+    correo: respPrimario.data?.enviado_a || correo,
+    asunto,
+    curso: item.curso,
+  };
 }
 
 let scan24hEnCurso = null;
