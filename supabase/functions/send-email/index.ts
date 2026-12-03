@@ -254,18 +254,9 @@ Deno.serve(async (req) => {
         throw new Error(mensajeErr)
       }
 
-      return new Response(
-        JSON.stringify({
-          success: true,
-          tipo: 'recordatorio_preregistro',
-          enviado_a: String(email).trim(),
-          curso: curso || '',
-          asunto: asuntoCorreo,
-        }),
-        {
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        }
-      )
+      return new Response(JSON.stringify({ success: true }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
     }
 
     // -------------------------------------------------------------------------

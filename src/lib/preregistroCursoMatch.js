@@ -175,7 +175,6 @@ export function inferirPeriodoPorFechas(fechaInicio, fechaFin, convocatoria, per
 export function calcularFoliosLibres(cursosLista = [], anio) {
   const anioStr = String(anio || new Date().getFullYear());
   const usados = new Set();
-  const ocupadosPorNum = {};
   let maxN = 0;
 
   for (const c of cursosLista) {
@@ -184,7 +183,6 @@ export function calcularFoliosLibres(cursosLista = [], anio) {
     const num = parseInt(match[1], 10);
     if (!Number.isNaN(num) && num > 0) {
       usados.add(num);
-      ocupadosPorNum[num] = c;
       if (num > maxN) maxN = num;
     }
   }
@@ -197,5 +195,7 @@ export function calcularFoliosLibres(cursosLista = [], anio) {
   }
 
   const siguienteNuevo = `TNM-054-${String(maxN + 1).padStart(2, '0')}-${anioStr}`;
-  return { huecos, siguienteNuevo, usados, ocupadosPorNum, maxN };
+  return { huecos, siguienteNuevo, usados };
 }
+
+

@@ -118,7 +118,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
       supabase
         .from('cursos')
         .select('id, folio, nombre, instructor, convocatoria_id')
-        .limit(2000),
+        .limit(1000),
     ])
     setPreregistrosLista(preregData || [])
     setTodosLosCursos(cursosData || [])
@@ -1029,52 +1029,25 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
 
                   {formCurso && formCurso.convocatoria_id === conv.id && (
                     <form onSubmit={guardarCurso} className="rounded-xl border border-itd-navy/20 bg-white p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="space-y-1">
-                        <div className="flex gap-2">
-                          <input
-                            required
-                            placeholder="Folio"
-                            value={formCurso.folio || ''}
-                            onChange={(e) => setFormCurso({ ...formCurso, folio: e.target.value })}
-                            className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm flex-1"
-                          />
-                          {mostrarAnioFolio && (
-                            <select
-                              value={anioFolio}
-                              onChange={(e) => regenerarFolio(Number(e.target.value))}
-                              title="Año del folio (oct-dic: confirma si es de este año o el que entra)"
-                              className="rounded-lg border border-itd-navy/20 px-2 py-2 text-sm"
-                            >
-                              <option value={new Date().getFullYear()}>{new Date().getFullYear()}</option>
-                              <option value={new Date().getFullYear() + 1}>{new Date().getFullYear() + 1}</option>
-                            </select>
-                          )}
-                        </div>
-                        {!formCurso.id && (() => {
-                          const matchAnio = String(formCurso.folio || '').match(/(\d{4})$/)
-                          const anioDetectado = matchAnio ? Number(matchAnio[1]) : anioFolio
-                          const { huecos } = calcularFoliosLibres(todosLosCursos, anioDetectado)
-                          if (huecos.length === 0) return null
-                          return (
-                            <div className="flex flex-wrap items-center gap-1 text-[11px] text-slate-600 pt-0.5">
-                              <span>Folios liberados:</span>
-                              {huecos.map((f) => (
-                                <button
-                                  key={f}
-                                  type="button"
-                                  onClick={() => setFormCurso((prev) => ({ ...prev, folio: f }))}
-                                  className={`font-mono px-1.5 py-0.5 rounded border cursor-pointer ${
-                                    formCurso.folio === f
-                                      ? 'bg-blue-600 text-white border-blue-600 font-bold'
-                                      : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-blue-50'
-                                  }`}
-                                >
-                                  {f}
-                                </button>
-                              ))}
-                            </div>
-                          )
-                        })()}
+                      <div className="flex gap-2">
+                        <input
+                          required
+                          placeholder="Folio"
+                          value={formCurso.folio || ''}
+                          onChange={(e) => setFormCurso({ ...formCurso, folio: e.target.value })}
+                          className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm flex-1"
+                        />
+                        {mostrarAnioFolio && (
+                          <select
+                            value={anioFolio}
+                            onChange={(e) => regenerarFolio(Number(e.target.value))}
+                            title="Año del folio (oct-dic: confirma si es de este año o el que entra)"
+                            className="rounded-lg border border-itd-navy/20 px-2 py-2 text-sm"
+                          >
+                            <option value={new Date().getFullYear()}>{new Date().getFullYear()}</option>
+                            <option value={new Date().getFullYear() + 1}>{new Date().getFullYear() + 1}</option>
+                          </select>
+                        )}
                       </div>
                       {(() => {
                         const semanaNorm = normalizarSemanaPeriodo(formCurso.semana || '')
