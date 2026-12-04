@@ -5,6 +5,7 @@ import { descargarOficioRegistro } from '../lib/oficio';
 import { descargarCriteriosInstructor } from '../lib/criteriosInstructor';
 import {
   buscarCursoAsociado,
+  esConvocatoriaExtemporanea,
   esPeriodoExtemporaneo,
   inferirPeriodoPorFechas,
   normalizarSemanaPeriodo,
@@ -58,6 +59,7 @@ function formVacio() {
     curso: '',
     objetivo: '',
     periodo: '',
+    convocatoria_id: '',
     fecha_inicio: '',
     fecha_fin: '',
     horario: '',
@@ -102,6 +104,7 @@ export default function PreregistroCurso({ docente, onSalir }) {
   const [errorMsg, setErrorMsg] = useState('');
   const [mensajeExito, setMensajeExito] = useState('');
   const [convocatoria, setConvocatoria] = useState(null);
+  const [convocatoriasExtemporaneas, setConvocatoriasExtemporaneas] = useState([]);
   const [alcanceDirigido, setAlcanceDirigido] = useState('MISMO');
   const [formKey, setFormKey] = useState(Date.now());
   const [docentesNombres, setDocentesNombres] = useState([]);
@@ -268,10 +271,35 @@ export default function PreregistroCurso({ docente, onSalir }) {
   async function cargarConvocatoria() {
     const { data } = await supabase
       .from('convocatorias')
-      .select('id, nombre, activo, fecha_inicio, periodo1_inicio, periodo1_fin, periodo2_inicio, periodo2_fin')
+      .select('id, nombre, activo, fecha_inicio, fecha_fin, periodo1_inicio, periodo1_fin, periodo2_inicio, periodo2_fin')
       .eq('activo', true)
       .order('fecha_inicio', { ascending: false });
-    setConvocatoria(seleccionarConvocatoriaPrincipal(data || []));
+    const lista = data || [];
+    const principal = seleccionarConvocatoriaPrincipal(lista);
+    setConvocatoria(principal);
+    setConvocatoriasExtemporaneas(
+      lista.filter(
+        (c) =>
+          esConvocatoriaExtemporanea(c) ||
+          (c.id !== principal?.id && !c.periodo1_inicio && !c.periodo2_inicio)
+      )
+    );
+  }
+
+  function abrirNuevoExtemporaneo(convExt = null) {
+    resetearFormulario();
+    setMensajeExito('');
+    const elegida = convExt || convocatoriasExtemporaneas[0] || null;
+    setForm({
+      ...formVacio(),
+      periodo: 'Extemporáneo',
+      convocatoria_id: elegida?.id || '',
+    });
+    setFormKey(Date.now());
+    setFormAbierto(true);
+    setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
   }
 
   function validarLugar(lugar, modalidad) {
@@ -302,6 +330,7 @@ export default function PreregistroCurso({ docente, onSalir }) {
       curso: item.curso || '',
       objetivo: item.objetivo || '',
       periodo: normalizarSemanaPeriodo(item.periodo || ''),
+      convocatoria_id: item.convocatoria_id || cursoAsociado?.convocatoria_id || '',
       fecha_inicio: fechaInicio ? String(fechaInicio).slice(0, 10) : '',
       fecha_fin: fechaFin ? String(fechaFin).slice(0, 10) : '',
       horario: item.horario || '',
@@ -490,6 +519,16 @@ export default function PreregistroCurso({ docente, onSalir }) {
         return;
       }
 
+      // Sincronizar convocatoria_id si existe la columna (sin bloquear si no existe)
+      if (form.convocatoria_id && esPeriodoExtemporaneo(form.periodo)) {
+        try {
+          await supabase
+            .from('preregistro_cursos')
+            .update({ convocatoria_id: form.convocatoria_id })
+            .eq('id', editandoItem.id);
+        } catch {}
+      }
+
       // Sincronizar el nombre del curso en la evaluación existente si cambió
       try {
         await supabase
@@ -544,6 +583,15 @@ export default function PreregistroCurso({ docente, onSalir }) {
     }
 
     const registroId = respNuevo.data.id;
+
+    if (form.convocatoria_id && esPeriodoExtemporaneo(form.periodo)) {
+      try {
+        await supabase
+          .from('preregistro_cursos')
+          .update({ convocatoria_id: form.convocatoria_id })
+          .eq('id', registroId);
+      } catch {}
+    }
 
     try {
       const bucket = 'documentos_preregistro';
@@ -638,33 +686,92 @@ export default function PreregistroCurso({ docente, onSalir }) {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            if (formAbierto) {
-              resetearFormulario();
-              setFormAbierto(false);
-            } else {
-              resetearFormulario();
-              setMensajeExito('');
-              setFormAbierto(true);
-            }
-          }}
-          disabled={!convocatoria}
-          className={`shrink-0 rounded-xl px-5 py-3 text-sm font-bold shadow-md transition-all flex items-center justify-center gap-2.5 cursor-pointer transform hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-40 disabled:cursor-not-allowed ${
-            formAbierto
-              ? 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-300'
-              : 'bg-gradient-to-r from-[#1B396A] via-[#21437d] to-[#781834] text-white hover:from-[#152e55] hover:to-[#5e1329] hover:shadow-lg border border-white/20'
-          }`}
-        >
-          <span className="text-base">{formAbierto ? '✕' : '✨'}</span>
-          <span>
-            {formAbierto
-              ? (editandoItem ? 'Cancelar edición' : 'Cancelar propuesta')
-              : '➕ Proponer nuevo curso'}
-          </span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {convocatoriasExtemporaneas.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (formAbierto && esPeriodoExtemporaneo(form.periodo)) {
+                  resetearFormulario();
+                  setFormAbierto(false);
+                } else {
+                  abrirNuevoExtemporaneo(convocatoriasExtemporaneas[0]);
+                }
+              }}
+              className={`rounded-xl px-4 py-3 text-sm font-bold shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                formAbierto && esPeriodoExtemporaneo(form.periodo)
+                  ? 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-300'
+                  : 'bg-purple-700 hover:bg-purple-800 text-white border border-purple-900/10'
+              }`}
+              title="Registrar un curso dirigido o extemporáneo en una convocatoria extemporánea abierta"
+            >
+              <span>{formAbierto && esPeriodoExtemporaneo(form.periodo) ? '✕' : '📌'}</span>
+              <span>
+                {formAbierto && esPeriodoExtemporaneo(form.periodo)
+                  ? 'Cancelar extemporáneo'
+                  : 'Proponer Extemporáneo'}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              if (formAbierto) {
+                resetearFormulario();
+                setFormAbierto(false);
+              } else {
+                resetearFormulario();
+                setMensajeExito('');
+                setFormAbierto(true);
+              }
+            }}
+            disabled={!convocatoria && convocatoriasExtemporaneas.length === 0}
+            className={`shrink-0 rounded-xl px-5 py-3 text-sm font-bold shadow-md transition-all flex items-center justify-center gap-2.5 cursor-pointer transform hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-40 disabled:cursor-not-allowed ${
+              formAbierto
+                ? 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-300'
+                : 'bg-gradient-to-r from-[#1B396A] via-[#21437d] to-[#781834] text-white hover:from-[#152e55] hover:to-[#5e1329] hover:shadow-lg border border-white/20'
+            }`}
+          >
+            <span className="text-base">{formAbierto ? '✕' : '✨'}</span>
+            <span>
+              {formAbierto
+                ? (editandoItem ? 'Cancelar edición' : 'Cancelar propuesta')
+                : '➕ Proponer nuevo curso'}
+            </span>
+          </button>
+        </div>
       </div>
+
+      {convocatoriasExtemporaneas.length > 0 && (
+        <div className="mb-5 rounded-xl border border-purple-200 bg-purple-50/70 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="text-xs text-purple-950">
+            <p className="font-bold flex items-center gap-1.5">
+              <span>📌 Convocatoria(s) Extemporánea(s) abierta(s) para preregistro ({convocatoriasExtemporaneas.length}):</span>
+            </p>
+            <p className="text-purple-900/80 mt-0.5">
+              Si vas a registrar un curso dirigido o impartido fuera del periodo regular, haz clic en la convocatoria correspondiente:
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2 shrink-0">
+            {convocatoriasExtemporaneas.map((convExt) => (
+              <button
+                key={convExt.id}
+                type="button"
+                onClick={() => abrirNuevoExtemporaneo(convExt)}
+                className="text-xs font-semibold bg-white hover:bg-purple-100 text-purple-900 border border-purple-300 px-3 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer"
+              >
+                📌 {convExt.nombre}
+                {convExt.fecha_inicio && convExt.fecha_fin && (
+                  <span className="ml-1.5 font-normal text-purple-700">
+                    ({formatearRangoFechas(convExt.fecha_inicio, convExt.fecha_fin)})
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {mensajeExito && (
         <div className="mb-5 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm font-medium flex items-center justify-between gap-3">
@@ -743,13 +850,13 @@ export default function PreregistroCurso({ docente, onSalir }) {
         </div>
       )}
 
-      {!convocatoria && (
+      {!convocatoria && convocatoriasExtemporaneas.length === 0 && (
         <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-3">
           Por ahora no hay una convocatoria activa con fechas de periodo publicadas.
         </p>
       )}
 
-      {formAbierto && convocatoria && (
+      {formAbierto && (convocatoria || convocatoriasExtemporaneas.length > 0) && (
         <form ref={formRef} key={formKey} onSubmit={guardar} className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-itd-navy/10 pt-6">
           {editandoItem ? (
             <div className="sm:col-span-2 rounded-xl border border-blue-300 bg-blue-50 p-3.5 text-xs text-blue-900 space-y-1">
@@ -790,32 +897,54 @@ export default function PreregistroCurso({ docente, onSalir }) {
                 const teniaFechasDePeriodo =
                   (form.fecha_inicio === (convocatoria?.periodo1_inicio || '') && form.fecha_fin === (convocatoria?.periodo1_fin || '')) ||
                   (form.fecha_inicio === (convocatoria?.periodo2_inicio || '') && form.fecha_fin === (convocatoria?.periodo2_fin || ''));
-                setForm({
-                  ...form,
-                  periodo: p,
-                  fecha_inicio: esExt ? (teniaFechasDePeriodo ? '' : form.fecha_inicio) : (autoIni || form.fecha_inicio),
-                  fecha_fin: esExt ? (teniaFechasDePeriodo ? '' : form.fecha_fin) : (autoFin || form.fecha_fin),
-                });
-              }}
-              className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
-            >
-              <option value="">Periodo…</option>
-              <option value="PERIODO_1">Periodo 1{fechasPeriodo1 ? ` (${fechasPeriodo1})` : ''}</option>
-              <option value="PERIODO_2">Periodo 2{fechasPeriodo2 ? ` (${fechasPeriodo2})` : ''}</option>
-              <option value="Extemporáneo">Extemporáneo (curso dirigido / fuera de periodo)</option>
-            </select>
-          </div>
-
-          <select required value={form.horario} onChange={(e) => setForm({ ...form, horario: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm">
-            <option value="">Horario…</option>
-            {HORARIOS.map((h) => <option key={h} value={h}>{h}</option>)}
-          </select>
-
-          {esPeriodoExtemporaneo(form.periodo) && (
-            <div className="sm:col-span-2 rounded-xl border border-purple-200 bg-purple-50/80 px-3.5 py-2.5 text-xs text-purple-950">
-              📌 <strong>Curso Extemporáneo (dirigido):</strong> captura las fechas reales en que se impartió o impartirá (por ejemplo, noviembre o diciembre). Se registrará en el periodo inmediato siguiente sin publicarse junto con los cursos abiertos regulares hasta que Administración habilite su registro.
+                  setForm({
+                    ...form,
+                    periodo: p,
+                    convocatoria_id: esExt ? (form.convocatoria_id || convocatoriasExtemporaneas[0]?.id || '') : '',
+                    fecha_inicio: esExt ? (teniaFechasDePeriodo ? '' : form.fecha_inicio) : (autoIni || form.fecha_inicio),
+                    fecha_fin: esExt ? (teniaFechasDePeriodo ? '' : form.fecha_fin) : (autoFin || form.fecha_fin),
+                  });
+                }}
+                className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
+              >
+                <option value="">Periodo…</option>
+                <option value="PERIODO_1">Periodo 1{fechasPeriodo1 ? ` (${fechasPeriodo1})` : ''}</option>
+                <option value="PERIODO_2">Periodo 2{fechasPeriodo2 ? ` (${fechasPeriodo2})` : ''}</option>
+                <option value="Extemporáneo">Extemporáneo (curso dirigido / fuera de periodo)</option>
+              </select>
             </div>
-          )}
+
+            <select required value={form.horario} onChange={(e) => setForm({ ...form, horario: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm">
+              <option value="">Horario…</option>
+              {HORARIOS.map((h) => <option key={h} value={h}>{h}</option>)}
+            </select>
+
+            {esPeriodoExtemporaneo(form.periodo) && (
+              <div className="sm:col-span-2 rounded-xl border border-purple-200 bg-purple-50/80 px-3.5 py-3 text-xs text-purple-950 space-y-2">
+                <p>
+                  📌 <strong>Curso Extemporáneo (dirigido):</strong> captura las fechas reales en que se impartió o impartirá (por ejemplo, noviembre o diciembre). Se registrará en el periodo inmediato siguiente sin publicarse junto con los cursos abiertos regulares hasta que Administración habilite su registro.
+                </p>
+                {convocatoriasExtemporaneas.length > 0 && (
+                  <label className="block font-semibold text-purple-950">
+                    Convocatoria extemporánea a la que pertenece:
+                    <select
+                      value={form.convocatoria_id || convocatoriasExtemporaneas[0]?.id || ''}
+                      onChange={(e) => setForm({ ...form, convocatoria_id: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-purple-300 bg-white px-3 py-2 text-sm font-normal text-itd-navyDark"
+                    >
+                      {convocatoriasExtemporaneas.map((convExt) => (
+                        <option key={convExt.id} value={convExt.id}>
+                          {convExt.nombre}
+                          {convExt.fecha_inicio && convExt.fecha_fin
+                            ? ` (${formatearRangoFechas(convExt.fecha_inicio, convExt.fecha_fin)})`
+                            : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+            )}
 
           <label className="text-xs font-medium text-itd-navyDark/70">
             Fecha de inicio del curso *

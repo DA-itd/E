@@ -135,7 +135,6 @@ export default function AdminPreregistro({ onAprobar }) {
       .order('fecha_inicio', { ascending: false })
     const listaConvs = convsActivas || []
     const conv = seleccionarConvocatoriaPrincipal(listaConvs)
-    const convExtemporanea = listaConvs.find((c) => esConvocatoriaExtemporanea(c)) || null
     setConvocatoriasActivas(listaConvs)
     setConvActiva(conv)
 
@@ -176,14 +175,23 @@ export default function AdminPreregistro({ onAprobar }) {
       return next
     })
 
+    const convsExtemporaneas = listaConvs.filter((c) => esConvocatoriaExtemporanea(c))
     setConvDestinoSeleccionada((prev) => {
       const next = { ...prev }
       preregistros.forEach((item) => {
         if (next[item.id]) return
         if (mapaCursos[item.id]?.convocatoria_id) {
           next[item.id] = mapaCursos[item.id].convocatoria_id
-        } else if (esPeriodoExtemporaneo(item.periodo) && convExtemporanea?.id) {
-          next[item.id] = convExtemporanea.id
+        } else if (item.convocatoria_id && listaConvs.some((c) => c.id === item.convocatoria_id)) {
+          next[item.id] = item.convocatoria_id
+        } else if (esPeriodoExtemporaneo(item.periodo) && convsExtemporaneas.length > 0) {
+          const ini = String(item.fecha_inicio || '').slice(0, 10)
+          const matchPorFecha = ini
+            ? convsExtemporaneas.find(
+                (c) => (!c.fecha_inicio || ini >= c.fecha_inicio) && (!c.fecha_fin || ini <= c.fecha_fin)
+              )
+            : null
+          next[item.id] = (matchPorFecha || convsExtemporaneas[0])?.id
         } else if (conv?.id) {
           next[item.id] = conv.id
         }
