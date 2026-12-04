@@ -102,11 +102,48 @@ export function buscarPreregistroPorCurso(curso, preregistrosLista = []) {
   return aprobado || candidatos[0];
 }
 
+export function esPeriodoExtemporaneo(valor) {
+  const norm = normalizarTextoComparacion(valor);
+  return norm.startsWith('EXTEMPOR');
+}
+
+export function esConvocatoriaExtemporanea(conv) {
+  if (!conv) return false;
+  return normalizarTextoComparacion(conv.nombre).includes('EXTEMPOR');
+}
+
+export function seleccionarConvocatoriaPrincipal(convocatorias = []) {
+  if (!Array.isArray(convocatorias) || convocatorias.length === 0) return null;
+  const activas = convocatorias.filter((c) => c.activo !== false);
+  const pool = activas.length > 0 ? activas : convocatorias;
+  return (
+    pool.find((c) => !esConvocatoriaExtemporanea(c) && (c.periodo1_inicio || c.periodo2_inicio)) ||
+    pool.find((c) => !esConvocatoriaExtemporanea(c)) ||
+    pool[0] ||
+    null
+  );
+}
+
+export function etiquetaPeriodoCorto(valor) {
+  const norm = normalizarSemanaPeriodo(valor);
+  if (norm === 'PERIODO_1') return 'Periodo 1';
+  if (norm === 'PERIODO_2') return 'Periodo 2';
+  if (esPeriodoExtemporaneo(norm)) return 'Extemporáneo';
+  return valor || 'Sin periodo';
+}
+
 export function resolverFechasPreregistro(item, cursoAsociado, convocatoria) {
-  const fechaInicioPeriodo =
-    item?.periodo === 'PERIODO_2' ? convocatoria?.periodo2_inicio : convocatoria?.periodo1_inicio;
-  const fechaFinPeriodo =
-    item?.periodo === 'PERIODO_2' ? convocatoria?.periodo2_fin : convocatoria?.periodo1_fin;
+  const esExt = esPeriodoExtemporaneo(item?.periodo);
+  const fechaInicioPeriodo = esExt
+    ? null
+    : item?.periodo === 'PERIODO_2'
+      ? convocatoria?.periodo2_inicio
+      : convocatoria?.periodo1_inicio;
+  const fechaFinPeriodo = esExt
+    ? null
+    : item?.periodo === 'PERIODO_2'
+      ? convocatoria?.periodo2_fin
+      : convocatoria?.periodo1_fin;
 
   const fechaInicio =
     item?.fecha_inicio ||
@@ -127,6 +164,7 @@ export function normalizarSemanaPeriodo(valor) {
   const upper = v.toUpperCase();
   if (upper === 'PERIODO_1' || upper === 'PERIODO 1') return 'PERIODO_1';
   if (upper === 'PERIODO_2' || upper === 'PERIODO 2') return 'PERIODO_2';
+  if (esPeriodoExtemporaneo(v)) return 'Extemporáneo';
   return v;
 }
 
@@ -134,7 +172,7 @@ export function inferirPeriodoPorFechas(fechaInicio, fechaFin, convocatoria, per
   const actualNorm = normalizarSemanaPeriodo(periodoActual);
   // Si el curso tiene un valor personalizado distinto a Periodo 1 / Periodo 2 (ej. Extemporáneo), respetarlo
   if (actualNorm && actualNorm !== 'PERIODO_1' && actualNorm !== 'PERIODO_2') {
-    return periodoActual;
+    return actualNorm;
   }
   if (!convocatoria) return actualNorm || periodoActual;
 
@@ -199,5 +237,3 @@ export function calcularFoliosLibres(cursosLista = [], anio) {
   const siguienteNuevo = `TNM-054-${String(maxN + 1).padStart(2, '0')}-${anioStr}`;
   return { huecos, siguienteNuevo, usados, ocupadosPorNum, maxN };
 }
-
-
