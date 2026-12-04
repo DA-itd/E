@@ -7,6 +7,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import { descargarProgramaPDF, descargarProgramaWord } from '../lib/programaInstitucional'
+import { esPeriodoExtemporaneo, normalizarSemanaPeriodo } from '../lib/preregistroCursoMatch'
 
 export default function AdminProgramaInstitucional() {
   const [convocatorias, setConvocatorias] = useState([])
@@ -35,6 +36,7 @@ export default function AdminProgramaInstitucional() {
   const convocatoria = convocatorias.find((c) => c.id === convocatoriaId)
 
   function etiquetaPeriodo(p) {
+    if (esPeriodoExtemporaneo(p)) return 'Extemporáneo'
     if (!convocatoria) return p === 'PERIODO_1' ? 'Periodo 1' : 'Periodo 2'
     const ini = p === 'PERIODO_1' ? convocatoria.periodo1_inicio : convocatoria.periodo2_inicio
     const fin = p === 'PERIODO_1' ? convocatoria.periodo1_fin : convocatoria.periodo2_fin
@@ -51,7 +53,6 @@ export default function AdminProgramaInstitucional() {
       .from('cursos')
       .select('*')
       .eq('convocatoria_id', convocatoriaId)
-      .in('semana', periodos)
       .in('status', ['activo', 'borrador'])
       .order('nombre')
     setCargando(false)
@@ -59,7 +60,11 @@ export default function AdminProgramaInstitucional() {
       setError('No se pudo consultar: ' + err.message)
       return
     }
-    setCursos(data || [])
+    const filtrados = (data || []).filter((c) => {
+      const sem = normalizarSemanaPeriodo(c.semana || '')
+      return periodos.includes(sem)
+    })
+    setCursos(filtrados)
   }
 
   function periodoLabelCompleto() {
@@ -104,7 +109,7 @@ export default function AdminProgramaInstitucional() {
         </div>
         <div>
           <label className="block text-sm font-medium mb-1">Periodo(s)</label>
-          <div className="flex gap-4 pt-2">
+          <div className="flex flex-wrap gap-4 pt-2">
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={periodos.includes('PERIODO_1')} onChange={() => { alternarPeriodo('PERIODO_1'); setCursos(null) }} />
               {etiquetaPeriodo('PERIODO_1')}
@@ -112,6 +117,10 @@ export default function AdminProgramaInstitucional() {
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={periodos.includes('PERIODO_2')} onChange={() => { alternarPeriodo('PERIODO_2'); setCursos(null) }} />
               {etiquetaPeriodo('PERIODO_2')}
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={periodos.includes('Extemporáneo')} onChange={() => { alternarPeriodo('Extemporáneo'); setCursos(null) }} />
+              Extemporáneo (dirigidos)
             </label>
           </div>
         </div>

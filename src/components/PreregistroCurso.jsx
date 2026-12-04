@@ -3,7 +3,14 @@ import { supabase } from '../lib/supabaseClient';
 import { formatearRangoFechas } from '../lib/formatoFechas';
 import { descargarOficioRegistro } from '../lib/oficio';
 import { descargarCriteriosInstructor } from '../lib/criteriosInstructor';
-import { buscarCursoAsociado, inferirPeriodoPorFechas, resolverFechasPreregistro } from '../lib/preregistroCursoMatch';
+import {
+  buscarCursoAsociado,
+  esPeriodoExtemporaneo,
+  inferirPeriodoPorFechas,
+  normalizarSemanaPeriodo,
+  resolverFechasPreregistro,
+  seleccionarConvocatoriaPrincipal,
+} from '../lib/preregistroCursoMatch';
 import { imprimirExpedienteCompletoPDF } from '../lib/expedientePreregistro';
 import AutocompleteInput from './AutocompleteInput';
 import EvaluacionInstructor from './EvaluacionInstructor';
@@ -72,8 +79,10 @@ function archivosVacios() {
 }
 
 function etiquetaPeriodo(p) {
-  if (p === 'PERIODO_1') return 'Periodo 1';
-  if (p === 'PERIODO_2') return 'Periodo 2';
+  const norm = normalizarSemanaPeriodo(p);
+  if (norm === 'PERIODO_1') return 'Periodo 1';
+  if (norm === 'PERIODO_2') return 'Periodo 2';
+  if (esPeriodoExtemporaneo(norm)) return 'Extemporáneo (curso dirigido)';
   return p || 'Sin periodo';
 }
 
@@ -259,13 +268,10 @@ export default function PreregistroCurso({ docente, onSalir }) {
   async function cargarConvocatoria() {
     const { data } = await supabase
       .from('convocatorias')
-      .select('id, periodo1_inicio, periodo1_fin, periodo2_inicio, periodo2_fin')
+      .select('id, nombre, activo, fecha_inicio, periodo1_inicio, periodo1_fin, periodo2_inicio, periodo2_fin')
       .eq('activo', true)
-      .not('periodo1_inicio', 'is', null)
-      .order('fecha_inicio', { ascending: true })
-      .limit(1)
-      .maybeSingle();
-    setConvocatoria(data);
+      .order('fecha_inicio', { ascending: false });
+    setConvocatoria(seleccionarConvocatoriaPrincipal(data || []));
   }
 
   function validarLugar(lugar, modalidad) {
@@ -295,7 +301,7 @@ export default function PreregistroCurso({ docente, onSalir }) {
     setForm({
       curso: item.curso || '',
       objetivo: item.objetivo || '',
-      periodo: item.periodo || '',
+      periodo: normalizarSemanaPeriodo(item.periodo || ''),
       fecha_inicio: fechaInicio ? String(fechaInicio).slice(0, 10) : '',
       fecha_fin: fechaFin ? String(fechaFin).slice(0, 10) : '',
       horario: item.horario || '',
@@ -405,7 +411,7 @@ export default function PreregistroCurso({ docente, onSalir }) {
       const payloadBase = {
         curso: form.curso,
         objetivo: form.objetivo,
-        periodo: form.periodo,
+        periodo: normalizarSemanaPeriodo(form.periodo),
         horario: form.horario,
         duracion_horas: Number(form.duracion_horas),
         modalidad: form.modalidad,
@@ -509,7 +515,7 @@ export default function PreregistroCurso({ docente, onSalir }) {
     const insertBase = {
       curso: form.curso,
       objetivo: form.objetivo,
-      periodo: form.periodo,
+      periodo: normalizarSemanaPeriodo(form.periodo),
       horario: form.horario,
       duracion_horas: Number(form.duracion_horas),
       modalidad: form.modalidad,
@@ -778,13 +784,17 @@ export default function PreregistroCurso({ docente, onSalir }) {
               value={form.periodo}
               onChange={(e) => {
                 const p = e.target.value;
+                const esExt = esPeriodoExtemporaneo(p);
                 const autoIni = p === 'PERIODO_2' ? convocatoria?.periodo2_inicio : p === 'PERIODO_1' ? convocatoria?.periodo1_inicio : '';
                 const autoFin = p === 'PERIODO_2' ? convocatoria?.periodo2_fin : p === 'PERIODO_1' ? convocatoria?.periodo1_fin : '';
+                const teniaFechasDePeriodo =
+                  (form.fecha_inicio === (convocatoria?.periodo1_inicio || '') && form.fecha_fin === (convocatoria?.periodo1_fin || '')) ||
+                  (form.fecha_inicio === (convocatoria?.periodo2_inicio || '') && form.fecha_fin === (convocatoria?.periodo2_fin || ''));
                 setForm({
                   ...form,
                   periodo: p,
-                  fecha_inicio: autoIni || form.fecha_inicio,
-                  fecha_fin: autoFin || form.fecha_fin,
+                  fecha_inicio: esExt ? (teniaFechasDePeriodo ? '' : form.fecha_inicio) : (autoIni || form.fecha_inicio),
+                  fecha_fin: esExt ? (teniaFechasDePeriodo ? '' : form.fecha_fin) : (autoFin || form.fecha_fin),
                 });
               }}
               className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
@@ -792,6 +802,7 @@ export default function PreregistroCurso({ docente, onSalir }) {
               <option value="">Periodo…</option>
               <option value="PERIODO_1">Periodo 1{fechasPeriodo1 ? ` (${fechasPeriodo1})` : ''}</option>
               <option value="PERIODO_2">Periodo 2{fechasPeriodo2 ? ` (${fechasPeriodo2})` : ''}</option>
+              <option value="Extemporáneo">Extemporáneo (curso dirigido / fuera de periodo)</option>
             </select>
           </div>
 
@@ -799,6 +810,12 @@ export default function PreregistroCurso({ docente, onSalir }) {
             <option value="">Horario…</option>
             {HORARIOS.map((h) => <option key={h} value={h}>{h}</option>)}
           </select>
+
+          {esPeriodoExtemporaneo(form.periodo) && (
+            <div className="sm:col-span-2 rounded-xl border border-purple-200 bg-purple-50/80 px-3.5 py-2.5 text-xs text-purple-950">
+              📌 <strong>Curso Extemporáneo (dirigido):</strong> captura las fechas reales en que se impartió o impartirá (por ejemplo, noviembre o diciembre). Se registrará en el periodo inmediato siguiente sin publicarse junto con los cursos abiertos regulares hasta que Administración habilite su registro.
+            </div>
+          )}
 
           <label className="text-xs font-medium text-itd-navyDark/70">
             Fecha de inicio del curso *
@@ -1097,7 +1114,13 @@ export default function PreregistroCurso({ docente, onSalir }) {
                     <div className="flex-1">
                       <p className="font-semibold text-itd-navyDark">{item.curso}</p>
                       <p className="text-xs text-itd-navyDark/60 mt-1 flex flex-wrap items-center gap-2">
-                        <span>{etiquetaPeriodo(item.periodo)}</span>
+                        {esPeriodoExtemporaneo(item.periodo) ? (
+                          <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200 font-semibold">
+                            📌 Extemporáneo (dirigido)
+                          </span>
+                        ) : (
+                          <span>{etiquetaPeriodo(item.periodo)}</span>
+                        )}
                         {rangoFechasTexto && (
                           <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
                             📅 {rangoFechasTexto}

@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../../lib/supabaseClient'
 import { formatearRangoFechas, formatearHora } from '../../lib/formatoFechas'
+import {
+  esConvocatoriaExtemporanea,
+  esPeriodoExtemporaneo,
+  etiquetaPeriodoCorto,
+  normalizarSemanaPeriodo,
+} from '../../lib/preregistroCursoMatch'
 import BotonEscuchar from '../BotonEscuchar'
 
 export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
@@ -71,8 +77,19 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
     const { data: cupoData } = resCupo
     const { data: misData } = resMis
 
+    const convExtemporaneaIds = new Set(
+      (convData || []).filter((c) => esConvocatoriaExtemporanea(c)).map((c) => c.id)
+    )
+    const cursosNormalizados = (cursosData || []).map((c) => {
+      const esExt = esPeriodoExtemporaneo(c.semana) || convExtemporaneaIds.has(c.convocatoria_id)
+      return {
+        ...c,
+        semanaGrupo: esExt ? 'Extemporáneo' : normalizarSemanaPeriodo(c.semana || ''),
+      }
+    })
+
     setConvocatorias(convData || [])
-    setCursos(cursosData || [])
+    setCursos(cursosNormalizados)
     const mapaCupo = {}
     ;(cupoData || []).forEach((c) => (mapaCupo[c.curso_id] = c))
     setCupos(mapaCupo)
@@ -80,8 +97,11 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
     setMisActivas(activas)
     setSeleccion(activas.map((r) => r.curso_id))
 
-    const semanas = [...new Set((cursosData || []).map((c) => c.semana))].sort()
-    setSemanaActiva((prev) => prev || semanas[0] || null)
+    const ordenSemana = (s) => (s === 'PERIODO_1' ? 1 : s === 'PERIODO_2' ? 2 : s === 'Extemporáneo' ? 4 : 3)
+    const semanas = [...new Set(cursosNormalizados.map((c) => c.semanaGrupo))].sort(
+      (a, b) => ordenSemana(a) - ordenSemana(b) || a.localeCompare(b)
+    )
+    setSemanaActiva((prev) => (prev && semanas.includes(prev) ? prev : semanas[0] || null))
 
     setCargando(false)
   }
@@ -89,17 +109,26 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
   const semanasDisponibles = useMemo(() => {
     const infoPorSemana = {}
     for (const c of cursos) {
-      if (!infoPorSemana[c.semana]) {
-        infoPorSemana[c.semana] = { fechaInicio: c.fecha_inicio, fechaFin: c.fecha_fin }
+      const clave = c.semanaGrupo || normalizarSemanaPeriodo(c.semana || '')
+      if (!infoPorSemana[clave]) {
+        infoPorSemana[clave] = { fechaInicio: c.fecha_inicio, fechaFin: c.fecha_fin }
+      } else {
+        if (c.fecha_inicio && (!infoPorSemana[clave].fechaInicio || c.fecha_inicio < infoPorSemana[clave].fechaInicio)) {
+          infoPorSemana[clave].fechaInicio = c.fecha_inicio
+        }
+        if (c.fecha_fin && (!infoPorSemana[clave].fechaFin || c.fecha_fin > infoPorSemana[clave].fechaFin)) {
+          infoPorSemana[clave].fechaFin = c.fecha_fin
+        }
       }
     }
+    const ordenSemana = (s) => (s === 'PERIODO_1' ? 1 : s === 'PERIODO_2' ? 2 : s === 'Extemporáneo' ? 4 : 3)
     return Object.entries(infoPorSemana)
       .map(([semana, info]) => ({ semana, ...info }))
-      .sort((a, b) => (a.fechaInicio > b.fechaInicio ? 1 : -1))
+      .sort((a, b) => ordenSemana(a.semana) - ordenSemana(b.semana) || (a.fechaInicio > b.fechaInicio ? 1 : -1))
   }, [cursos])
 
   const cursosDeLaSemana = useMemo(() => {
-    let lista = cursos.filter((c) => c.semana === semanaActiva)
+    let lista = cursos.filter((c) => (c.semanaGrupo || normalizarSemanaPeriodo(c.semana || '')) === semanaActiva)
     if (busqueda.trim()) {
       const q = busqueda.trim().toLowerCase()
       lista = lista.filter((c) => c.nombre.toLowerCase().includes(q))
@@ -131,7 +160,9 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
                 nombre: curso.nombre,
                 folio_personal: inscripcion.folio_personal,
                 fechas: formatearRangoFechas(curso.fecha_inicio, curso.fecha_fin),
-                horario: `${formatearHora(curso.hora_inicio)} a ${formatearHora(curso.hora_fin)} hrs`,
+                horario: curso.hora_inicio && curso.hora_fin
+                  ? `${formatearHora(curso.hora_inicio)} a ${formatearHora(curso.hora_fin)} hrs`
+                  : (curso.horario || ''),
                 lugar: curso.lugar,
               },
             ],
@@ -148,6 +179,11 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
 
     if (yaEstaba) {
       liberarCurso(curso)
+      return
+    }
+
+    if (curso.cerrado_manualmente) {
+      setAvisoCupo((prev) => ({ ...prev, [curso.id]: 'Las inscripciones para este curso están cerradas.' }))
       return
     }
 
@@ -224,22 +260,29 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
 
       {/* Selector de semana */}
       <div className="flex gap-2 mb-6 flex-wrap">
-        {semanasDisponibles.map(({ semana, fechaInicio, fechaFin }) => (
-          <button
-            key={semana}
-            onClick={() => setSemanaActiva(semana)}
-            className={`rounded-lg px-4 py-2 text-sm font-medium border transition-colors ${
-              semana === semanaActiva
-                ? 'bg-itd-navy text-white border-itd-navy'
-                : 'bg-white text-itd-navyDark/70 border-itd-navy/15 hover:bg-itd-sand'
-            }`}
-          >
-            <div>{semana}</div>
-            <div className={`text-[11px] font-normal ${semana === semanaActiva ? 'text-white/70' : 'text-itd-navyDark/50'}`}>
-              {formatearRangoFechas(fechaInicio, fechaFin)}
-            </div>
-          </button>
-        ))}
+        {semanasDisponibles.map(({ semana, fechaInicio, fechaFin }) => {
+          const esExt = esPeriodoExtemporaneo(semana)
+          return (
+            <button
+              key={semana}
+              onClick={() => setSemanaActiva(semana)}
+              className={`rounded-lg px-4 py-2 text-sm font-medium border transition-colors ${
+                semana === semanaActiva
+                  ? esExt
+                    ? 'bg-purple-800 text-white border-purple-800'
+                    : 'bg-itd-navy text-white border-itd-navy'
+                  : esExt
+                    ? 'bg-purple-50 text-purple-900 border-purple-200 hover:bg-purple-100'
+                    : 'bg-white text-itd-navyDark/70 border-itd-navy/15 hover:bg-itd-sand'
+              }`}
+            >
+              <div>{esExt ? '📌 Registro Extemporáneo' : etiquetaPeriodoCorto(semana)}</div>
+              <div className={`text-[11px] font-normal ${semana === semanaActiva ? 'text-white/75' : 'text-itd-navyDark/50'}`}>
+                {esExt ? 'Cursos dirigidos / fechas especiales' : formatearRangoFechas(fechaInicio, fechaFin)}
+              </div>
+            </button>
+          )
+        })}
       </div>
 
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -247,8 +290,12 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
           const cupo = cupos[curso.id]
           const disponibles = cupo ? cupo.disponibles : curso.cupo_max
           const cupoLleno = disponibles <= 0
+          const cerrado = Boolean(curso.cerrado_manualmente)
           const seleccionado = seleccion.includes(curso.id)
           const yaEstaba = idsYaInscritos.includes(curso.id)
+          const horarioTexto = curso.hora_inicio && curso.hora_fin
+            ? `${formatearHora(curso.hora_inicio)} a ${formatearHora(curso.hora_fin)} hrs`
+            : (curso.horario || 'Horario por confirmar')
 
           return (
             <button
@@ -259,33 +306,42 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
               className={`text-left rounded-xl border p-4 transition-colors ${
                 seleccionado
                   ? 'border-itd-navy bg-itd-navy/5'
-                  : cupoLleno
+                  : cupoLleno || cerrado
                   ? 'border-gray-200 bg-gray-50 opacity-60'
                   : 'border-itd-navy/10 hover:border-itd-navy/30'
               }`}
             >
-              <span
-                className={`inline-block text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full mb-2 ${
-                  curso.tipo === 'Profesional'
-                    ? 'bg-purple-100 text-purple-700'
-                    : 'bg-blue-100 text-blue-700'
-                }`}
-              >
-                {curso.tipo}
-              </span>
+              <div className="flex flex-wrap items-center gap-1.5 mb-2">
+                <span
+                  className={`inline-block text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full ${
+                    curso.tipo === 'Profesional'
+                      ? 'bg-purple-100 text-purple-700'
+                      : 'bg-blue-100 text-blue-700'
+                  }`}
+                >
+                  {curso.tipo}
+                </span>
+                {esPeriodoExtemporaneo(curso.semanaGrupo || curso.semana) && (
+                  <span className="inline-block text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full bg-purple-50 text-purple-800 border border-purple-200">
+                    Extemporáneo
+                  </span>
+                )}
+              </div>
               <p className="font-medium text-sm text-itd-navyDark leading-snug">{curso.nombre}</p>
               <p className="text-xs text-itd-navyDark/60 mt-2">
                 🗓️ {formatearRangoFechas(curso.fecha_inicio, curso.fecha_fin)}
               </p>
               <p className="text-xs text-itd-navyDark/60">
-                🕐 {formatearHora(curso.hora_inicio)} a {formatearHora(curso.hora_fin)} hrs
+                🕐 {horarioTexto}
               </p>
-              <p className="text-xs text-itd-navyDark/60">📍 {curso.lugar}</p>
+              <p className="text-xs text-itd-navyDark/60">📍 {curso.lugar || (curso.modalidad === 'Virtual' ? 'Virtual' : 'Por definir')}</p>
 
               {yaEstaba ? (
                 <p className="text-xs mt-2 font-medium text-green-700">
                   {liberando === curso.id ? 'Liberando…' : 'Ya inscrito · toca para liberar tu lugar'}
                 </p>
+              ) : cerrado ? (
+                <p className="text-xs mt-2 font-medium text-itd-guinda">Inscripciones cerradas</p>
               ) : (
                 <p className={`text-xs mt-2 font-medium ${cupoLleno ? 'text-itd-guinda' : 'text-itd-navy/70'}`}>
                   {cupoLleno ? 'Cupo lleno' : `${disponibles} lugares disponibles`}

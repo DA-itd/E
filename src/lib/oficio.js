@@ -202,10 +202,18 @@ export async function descargarOficioRegistro(item, convocatoria) {
 
     const inicioISO =
       item.fecha_inicio ||
-      (item.periodo === 'PERIODO_2' ? convocatoria?.periodo2_inicio : convocatoria?.periodo1_inicio);
+      (item.periodo === 'PERIODO_2'
+        ? convocatoria?.periodo2_inicio
+        : item.periodo === 'PERIODO_1'
+          ? convocatoria?.periodo1_inicio
+          : null);
     const finISO =
       item.fecha_fin ||
-      (item.periodo === 'PERIODO_2' ? convocatoria?.periodo2_fin : convocatoria?.periodo1_fin);
+      (item.periodo === 'PERIODO_2'
+        ? convocatoria?.periodo2_fin
+        : item.periodo === 'PERIODO_1'
+          ? convocatoria?.periodo1_fin
+          : null);
     const ini = inicioISO ? partesFecha(inicioISO) : null;
     const fin = finISO ? partesFecha(finISO) : null;
     const diaMes1 = ini ? `${ini.dia} de ${MESES[ini.mes - 1]}` : '';

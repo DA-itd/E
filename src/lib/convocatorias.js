@@ -1,27 +1,26 @@
 import { supabase } from './supabaseClient'
+import { seleccionarConvocatoriaPrincipal } from './preregistroCursoMatch'
 
-// Devuelve el id de la convocatoria "vigente" en este momento: la primera
-// (por fecha de inicio) que esté marcada como activa y cuya fecha de fin
-// todavía no haya pasado. Si no hay ninguna, regresa null.
-// Se usa tanto para decidir qué cursos mostrar (PasoCursos) como para saber
-// si un docente ya confirmó sus datos personales en el periodo actual
-// (PasoDatos / App.jsx).
+// Devuelve el id de la convocatoria "vigente" en este momento: prioriza la
+// convocatoria regular activa más reciente (evita que una convocatoria
+// extemporánea desplace a la convocatoria principal del periodo).
 export async function obtenerConvocatoriaActivaId() {
-  const { data } = await supabase
+  const { data: activas } = await supabase
     .from('convocatorias')
-    .select('id')
+    .select('id, nombre, activo, fecha_inicio, periodo1_inicio, periodo2_inicio')
     .eq('activo', true)
     .order('fecha_inicio', { ascending: false })
-    .limit(1)
-    .maybeSingle()
-  if (data?.id) return data.id
+
+  const principal = seleccionarConvocatoriaPrincipal(activas || [])
+  if (principal?.id) return principal.id
 
   // Si no hay ninguna marcada como activa, fallback a la más reciente registrada
-  const { data: ultima } = await supabase
+  const { data: ultimas } = await supabase
     .from('convocatorias')
-    .select('id')
+    .select('id, nombre, activo, fecha_inicio, periodo1_inicio, periodo2_inicio')
     .order('fecha_inicio', { ascending: false })
-    .limit(1)
-    .maybeSingle()
-  return ultima?.id ?? null
+    .limit(10)
+
+  const fallback = seleccionarConvocatoriaPrincipal(ultimas || [])
+  return fallback?.id ?? null
 }

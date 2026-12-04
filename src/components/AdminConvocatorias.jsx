@@ -4,10 +4,15 @@ import {
   buscarCursoAsociado,
   buscarPreregistroPorCurso,
   calcularFoliosLibres,
+  esConvocatoriaExtemporanea,
+  esPeriodoExtemporaneo,
+  etiquetaPeriodoCorto,
   inferirPeriodoPorFechas,
   normalizarSemanaPeriodo,
   resolverFechasPreregistro,
+  seleccionarConvocatoriaPrincipal,
 } from '../lib/preregistroCursoMatch'
+import { formatearRangoFechas } from '../lib/formatoFechas'
 import { descargarOficioRegistro } from '../lib/oficio'
 import { descargarCriteriosInstructor } from '../lib/criteriosInstructor'
 import { imprimirExpedienteCompletoPDF } from '../lib/expedientePreregistro'
@@ -43,6 +48,28 @@ function formVacioConvocatoria() {
   return {
     nombre: '', anio: new Date().getFullYear(), mes: 1, fecha_inicio: '', fecha_fin: '',
     periodo1_inicio: '', periodo1_fin: '', periodo2_inicio: '', periodo2_fin: '',
+  }
+}
+
+function formVacioConvocatoriaExtemporanea() {
+  const hoy = new Date()
+  const anioActual = hoy.getFullYear()
+  const mesActual = hoy.getMonth() + 1
+  const anioDestino = mesActual >= 10 ? anioActual + 1 : anioActual
+  const inicioDefault = `${anioActual}-${String(mesActual).padStart(2, '0')}-01`
+  const finDefault = mesActual >= 10 ? `${anioDestino}-01-31` : `${anioActual}-${String(mesActual).padStart(2, '0')}-28`
+  return {
+    nombre: mesActual >= 10
+      ? `EXTEMPORÁNEA NOV-DIC ${anioActual} (PERIODO ENERO ${anioDestino})`
+      : `EXTEMPORÁNEA ${anioActual}`,
+    anio: anioDestino,
+    mes: 1,
+    fecha_inicio: inicioDefault,
+    fecha_fin: finDefault,
+    periodo1_inicio: '',
+    periodo1_fin: '',
+    periodo2_inicio: '',
+    periodo2_fin: '',
   }
 }
 
@@ -352,11 +379,10 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
       periodo1_fin: formConvocatoria.periodo1_fin || null,
       periodo2_inicio: formConvocatoria.periodo2_inicio || null,
       periodo2_fin: formConvocatoria.periodo2_fin || null,
-      // La fecha general de la convocatoria ya no se captura a mano --
-      // se calcula sola: desde el inicio del Periodo 1 hasta el fin del
-      // Periodo 2.
-      fecha_inicio: formConvocatoria.periodo1_inicio || formConvocatoria.periodo2_inicio || null,
-      fecha_fin: formConvocatoria.periodo2_fin || formConvocatoria.periodo1_fin || null,
+      // Si el usuario capturó fechas generales (como en Convocatoria Extemporánea),
+      // se respetan; si no, se derivan de Periodo 1 y Periodo 2.
+      fecha_inicio: formConvocatoria.fecha_inicio || formConvocatoria.periodo1_inicio || formConvocatoria.periodo2_inicio || null,
+      fecha_fin: formConvocatoria.fecha_fin || formConvatoria.periodo2_fin || formConvocatoria.periodo1_fin || null,
     }
     const esNueva = !datos.id
 
@@ -598,9 +624,13 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
   }
 
   async function restaurarPreregistroHuerfano(p) {
+    const convExtemporaneaActiva = esPeriodoExtemporaneo(p.periodo)
+      ? convocatorias.find((c) => c.activo && esConvocatoriaExtemporanea(c))
+      : null
     const convDestino =
+      convExtemporaneaActiva ||
       convocatorias.find((c) => c.id === expandidaId) ||
-      convocatorias.find((c) => c.activo) ||
+      seleccionarConvocatoriaPrincipal(convocatorias) ||
       convocatorias[0]
 
     if (!convDestino) {
@@ -621,7 +651,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
         .insert({
           convocatoria_id: convDestino.id,
           folio: folioNuevo,
-          semana: p.periodo || '',
+          semana: normalizarSemanaPeriodo(p.periodo || ''),
           nombre: p.curso,
           objetivo: p.objetivo || '',
           instructor: p.docentes?.nombre_completo || '',
@@ -671,6 +701,52 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
     cargarCursos(curso.convocatoria_id)
   }
 
+  async function publicarOcultarRegulares(conv, nuevoStatus) {
+    setErrorMsg('')
+    setAvisoMsg('')
+    const listaCursos = cursosPorConvocatoria[conv.id] || []
+    const regulares = listaCursos.filter((c) => {
+      const sem = normalizarSemanaPeriodo(c.semana || '')
+      return (sem === 'PERIODO_1' || sem === 'PERIODO_2') && !esPeriodoExtemporaneo(sem)
+    })
+    const extemporaneosCount = listaCursos.filter((c) => esPeriodoExtemporaneo(c.semana || '')).length
+    const objetivos = regulares.filter((c) => c.status !== nuevoStatus)
+
+    if (objetivos.length === 0) {
+      setAvisoMsg(
+        nuevoStatus === 'activo'
+          ? 'ℹ️ Todos los cursos de Periodo 1 y Periodo 2 de esta convocatoria ya estaban publicados.'
+          : 'ℹ️ Todos los cursos de Periodo 1 y Periodo 2 ya estaban ocultos.'
+      )
+      return
+    }
+
+    const accionTexto = nuevoStatus === 'activo' ? 'publicar' : 'ocultar'
+    const notaExt = extemporaneosCount > 0
+      ? `\n\nLos ${extemporaneosCount} curso(s) Extemporáneo(s) / dirigido(s) NO se modificarán.`
+      : ''
+    if (!confirm(`¿Deseas ${accionTexto} los ${objetivos.length} curso(s) de Periodo 1 y 2 en "${conv.nombre}"?${notaExt}`)) {
+      return
+    }
+
+    const { error } = await supabase
+      .from('cursos')
+      .update({ status: nuevoStatus })
+      .in('id', objetivos.map((c) => c.id))
+
+    if (error) {
+      setErrorMsg('No se pudo actualizar la publicación en lote: ' + error.message)
+      return
+    }
+
+    setAvisoMsg(
+      nuevoStatus === 'activo'
+        ? `📢 Se publicaron ${objetivos.length} curso(s) de Periodo 1 y 2.${extemporaneosCount > 0 ? ` Se omitieron ${extemporaneosCount} curso(s) extemporáneo(s) para mantenerlos privados.` : ''}`
+        : `🙈 Se ocultaron ${objetivos.length} curso(s) de Periodo 1 y 2.`
+    )
+    cargarCursos(conv.id)
+  }
+
   async function alternarCierreCurso(curso) {
     setErrorMsg('')
     const { error } = await supabase
@@ -689,14 +765,25 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
   return (
     <div className="space-y-6">
       <div className="bg-white rounded-2xl border border-itd-navy/10 shadow-sm p-6 sm:p-8">
-        <div className="flex items-center justify-between mb-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
           <h2 className="font-display text-xl font-semibold text-itd-navy">Convocatorias y Cursos</h2>
-          <button
-            onClick={() => setFormConvocatoria(formVacioConvocatoria())}
-            className="rounded-lg bg-itd-navy text-white px-4 py-2 text-sm font-medium hover:bg-itd-navyDark"
-          >
-            + Nueva convocatoria
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setFormConvocatoria(formVacioConvocatoriaExtemporanea())}
+              className="rounded-lg border border-purple-300 bg-purple-50 text-purple-900 px-3.5 py-2 text-sm font-medium hover:bg-purple-100 cursor-pointer"
+              title="Crear una convocatoria especial para cursos dirigidos o extemporáneos que deben registrarse en el periodo siguiente sin publicarse con los cursos regulares"
+            >
+              📌 + Convocatoria extemporánea
+            </button>
+            <button
+              type="button"
+              onClick={() => setFormConvocatoria(formVacioConvocatoria())}
+              className="rounded-lg bg-itd-navy text-white px-4 py-2 text-sm font-medium hover:bg-itd-navyDark cursor-pointer"
+            >
+              + Nueva convocatoria
+            </button>
+          </div>
         </div>
         <p className="text-sm text-itd-navyDark/60 mb-1">
           Da de alta/baja convocatorias, agrega o edita cursos, y cierra inscripciones manualmente.
@@ -840,6 +927,11 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
 
         {formConvocatoria && (
           <form onSubmit={guardarConvocatoria} className="rounded-xl border border-itd-navy/20 bg-itd-sand/40 p-4 mb-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {esConvocatoriaExtemporanea(formConvocatoria) && (
+              <div className="sm:col-span-2 rounded-lg border border-purple-200 bg-purple-50 px-3 py-2 text-xs text-purple-950">
+                📌 <strong>Convocatoria Extemporánea (cursos dirigidos):</strong> ideal para cursos impartidos fuera del periodo regular (ej. noviembre o diciembre) que se registran con folio del periodo inmediato siguiente (enero). Las fechas de Periodo 1 y 2 son opcionales; cada curso permanecerá oculto hasta que abras su registro individualmente.
+              </div>
+            )}
             <input
               required
               placeholder="Nombre de la convocatoria"
@@ -954,9 +1046,14 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
             <div key={conv.id} className="rounded-xl border border-itd-navy/10 overflow-hidden">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 p-4 bg-white">
                 <button onClick={() => alExpandir(conv.id)} className="text-left flex-1 group">
-                  <p className="font-semibold text-sm text-itd-navy group-hover:underline">
-                    {expandidaId === conv.id ? '▾ Ocultar cursos' : '▸ Ver / editar cursos'}
-                    {!conv.activo && <span className="ml-2 text-xs text-itd-guinda">(inactiva)</span>}
+                  <p className="font-semibold text-sm text-itd-navy group-hover:underline flex flex-wrap items-center gap-2">
+                    <span>{expandidaId === conv.id ? '▾ Ocultar cursos' : '▸ Ver / editar cursos'}</span>
+                    {esConvocatoriaExtemporanea(conv) && (
+                      <span className="text-[11px] font-semibold bg-purple-100 text-purple-800 border border-purple-200 px-2 py-0.5 rounded-full">
+                        📌 Extemporánea
+                      </span>
+                    )}
+                    {!conv.activo && <span className="text-xs text-itd-guinda">(inactiva)</span>}
                   </p>
                   <p className="text-xs text-itd-navyDark/60 mt-0.5">
                     {conv.nombre} · {conv.fecha_inicio} a {conv.fecha_fin}
@@ -995,37 +1092,82 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
 
               {expandidaId === conv.id && (
                 <div className="border-t border-itd-navy/10 bg-itd-sand/30 p-4 space-y-3">
-                  <div className="flex justify-between items-center">
-                    <h3 className="text-sm font-semibold text-itd-navyDark/70">Cursos de esta convocatoria</h3>
-                    <button
-                      onClick={async () => {
-                        const base = formVacioCurso(conv.id)
-                        let datos = prefill ? { ...base, ...prefill, convocatoria_id: conv.id } : base
-                        if (prefill?.semana === 'PERIODO_1') {
-                          datos = { ...datos, fecha_inicio: conv.periodo1_inicio || '', fecha_fin: conv.periodo1_fin || '' }
-                        } else if (prefill?.semana === 'PERIODO_2') {
-                          datos = { ...datos, fecha_inicio: conv.periodo2_inicio || '', fecha_fin: conv.periodo2_fin || '' }
-                        }
+                  {(() => {
+                    const listaConv = cursosPorConvocatoria[conv.id] || []
+                    const hayRegularesBorrador = listaConv.some((c) => {
+                      const s = normalizarSemanaPeriodo(c.semana || '')
+                      return (s === 'PERIODO_1' || s === 'PERIODO_2') && c.status !== 'activo'
+                    })
+                    const hayRegularesActivos = listaConv.some((c) => {
+                      const s = normalizarSemanaPeriodo(c.semana || '')
+                      return (s === 'PERIODO_1' || s === 'PERIODO_2') && c.status === 'activo'
+                    })
+                    const countExtemporaneos = listaConv.filter((c) => esPeriodoExtemporaneo(c.semana || '')).length
+                    return (
+                      <>
+                        <div className="flex flex-wrap justify-between items-center gap-2">
+                          <h3 className="text-sm font-semibold text-itd-navyDark/70">Cursos de esta convocatoria</h3>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {hayRegularesBorrador && (
+                              <button
+                                type="button"
+                                onClick={() => publicarOcultarRegulares(conv, 'activo')}
+                                className="text-xs rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1.5 font-medium cursor-pointer"
+                                title="Publica únicamente los cursos de Periodo 1 y Periodo 2. Los cursos extemporáneos/dirigidos permanecen ocultos."
+                              >
+                                📢 Publicar Periodo 1 y 2
+                              </button>
+                            )}
+                            {hayRegularesActivos && (
+                              <button
+                                type="button"
+                                onClick={() => publicarOcultarRegulares(conv, 'borrador')}
+                                className="text-xs rounded-lg border border-itd-navy/20 bg-white hover:bg-slate-100 text-itd-navyDark px-3 py-1.5 font-medium cursor-pointer"
+                              >
+                                🙈 Ocultar Periodo 1 y 2
+                              </button>
+                            )}
+                            <button
+                              onClick={async () => {
+                                const base = formVacioCurso(conv.id)
+                                let datos = prefill ? { ...base, ...prefill, convocatoria_id: conv.id } : base
+                                if (!datos.semana && esConvocatoriaExtemporanea(conv)) {
+                                  datos = { ...datos, semana: 'Extemporáneo' }
+                                }
+                                if (prefill?.semana === 'PERIODO_1') {
+                                  datos = { ...datos, fecha_inicio: conv.periodo1_inicio || '', fecha_fin: conv.periodo1_fin || '' }
+                                } else if (prefill?.semana === 'PERIODO_2') {
+                                  datos = { ...datos, fecha_inicio: conv.periodo2_inicio || '', fecha_fin: conv.periodo2_fin || '' }
+                                }
 
-                        const hoy = new Date()
-                        const anioActual = hoy.getFullYear()
-                        const enZonaAmbigua = hoy.getMonth() + 1 >= 10 // oct, nov, dic
-                        const anioSugerido = enZonaAmbigua ? anioActual + 1 : anioActual
+                                const hoy = new Date()
+                                const anioActual = hoy.getFullYear()
+                                const enZonaAmbigua = hoy.getMonth() + 1 >= 10 // oct, nov, dic
+                                const anioSugerido = conv.anio || (enZonaAmbigua ? anioActual + 1 : anioActual)
 
-                        setMostrarAnioFolio(enZonaAmbigua)
-                        setAnioFolio(anioSugerido)
-                        // Si ya viene un folio confirmado desde Preregistro, se respeta;
-                        // solo se genera uno nuevo si se crea el curso directo desde aquí.
-                        const folio = datos.folio || (await folioSugeridoPara(anioSugerido))
+                                setMostrarAnioFolio(enZonaAmbigua)
+                                setAnioFolio(anioSugerido)
+                                // Si ya viene un folio confirmado desde Preregistro, se respeta;
+                                // solo se genera uno nuevo si se crea el curso directo desde aquí.
+                                const folio = datos.folio || (await folioSugeridoPara(anioSugerido))
 
-                        setFormCurso({ ...datos, folio: folio || datos.folio })
-                        if (prefill) onPrefillConsumido?.()
-                      }}
-                      className="text-xs rounded-lg bg-itd-navy text-white px-3 py-1.5"
-                    >
-                      + Nuevo curso
-                    </button>
-                  </div>
+                                setFormCurso({ ...datos, folio: folio || datos.folio })
+                                if (prefill) onPrefillConsumido?.()
+                              }}
+                              className="text-xs rounded-lg bg-itd-navy text-white px-3 py-1.5 cursor-pointer"
+                            >
+                              + Nuevo curso
+                            </button>
+                          </div>
+                        </div>
+                        {countExtemporaneos > 0 && (
+                          <div className="rounded-lg border border-purple-200 bg-purple-50/70 px-3 py-2 text-xs text-purple-950">
+                            🔒 Hay <strong>{countExtemporaneos}</strong> curso(s) <strong>Extemporáneo(s) / dirigido(s)</strong> en esta convocatoria. No se publican al usar "Publicar Periodo 1 y 2"; usa <strong>"🗓️ Abrir registro"</strong> en el curso específico cuando necesites que sus docentes se inscriban.
+                          </div>
+                        )}
+                      </>
+                    )
+                  })()}
 
                   {formCurso && formCurso.convocatoria_id === conv.id && (
                     <form onSubmit={guardarCurso} className="rounded-xl border border-itd-navy/20 bg-white p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1204,17 +1346,35 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
 
                   {(cursosPorConvocatoria[conv.id] || []).map((curso) => {
                     const preregistroVinculado = buscarPreregistroPorCurso(curso, preregistrosLista)
+                    const esExtemporaneo = esPeriodoExtemporaneo(curso.semana) || esConvocatoriaExtemporanea(conv)
+                    const rangoCurso = curso.fecha_inicio && curso.fecha_fin
+                      ? formatearRangoFechas(curso.fecha_inicio, curso.fecha_fin)
+                      : null
                     return (
-                      <div key={curso.id} className="rounded-lg border border-itd-navy/10 bg-white p-3 flex flex-col gap-2">
+                      <div key={curso.id} className={`rounded-lg border p-3 flex flex-col gap-2 ${esExtemporaneo ? 'border-purple-200 bg-purple-50/20' : 'border-itd-navy/10 bg-white'}`}>
                         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                           <div>
-                            <p className="text-sm font-medium text-itd-navyDark">
-                              {curso.nombre}
-                              {curso.status !== 'activo' && <span className="ml-2 text-xs text-amber-600">(borrador · no visible)</span>}
-                              {curso.cerrado_manualmente && <span className="ml-2 text-xs text-itd-guinda">(inscripciones cerradas)</span>}
+                            <p className="text-sm font-medium text-itd-navyDark flex flex-wrap items-center gap-2">
+                              <span>{curso.nombre}</span>
+                              {esExtemporaneo && (
+                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200">
+                                  📌 Extemporáneo (dirigido)
+                                </span>
+                              )}
+                              {curso.status !== 'activo' ? (
+                                <span className="text-xs text-amber-600">(borrador · no visible)</span>
+                              ) : esExtemporaneo ? (
+                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                  🟢 Registro extemporáneo abierto
+                                </span>
+                              ) : null}
+                              {curso.cerrado_manualmente && <span className="text-xs text-itd-guinda">(inscripciones cerradas)</span>}
                             </p>
-                            <p className="text-xs text-itd-navyDark/60">
-                              Folio {curso.folio} · {curso.tipo} · {curso.horas} hrs · {curso.horario || 'sin horario'} · cupo <strong className="text-itd-navy">{curso.cupo_max}</strong>
+                            <p className="text-xs text-itd-navyDark/60 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                              <span>Folio {curso.folio}</span>
+                              {!esExtemporaneo && curso.semana && <span>· {etiquetaPeriodoCorto(curso.semana)}</span>}
+                              {rangoCurso && <span className="font-medium text-slate-700">· 📅 {rangoCurso}</span>}
+                              <span>· {curso.tipo} · {curso.horas} hrs · {curso.horario || 'sin horario'} · cupo <strong className="text-itd-navy">{curso.cupo_max}</strong></span>
                             </p>
                           </div>
                           <div className="flex flex-wrap gap-2 shrink-0">
@@ -1255,13 +1415,20 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                             </button>
                             <button
                               onClick={() => alternarPublicacion(curso)}
-                              className={`text-xs rounded-lg px-3 py-1.5 font-medium ${
+                              className={`text-xs rounded-lg px-3 py-1.5 font-medium cursor-pointer ${
                                 curso.status === 'activo'
                                   ? 'border border-itd-navy/20 hover:bg-itd-sand'
-                                  : 'bg-itd-navy text-white hover:bg-itd-navyDark'
+                                  : esExtemporaneo
+                                    ? 'bg-purple-700 text-white hover:bg-purple-800'
+                                    : 'bg-itd-navy text-white hover:bg-itd-navyDark'
                               }`}
+                              title={esExtemporaneo
+                                ? 'Abre o cierra la visibilidad de SOLO este curso extemporáneo para que los docentes correspondientes puedan registrarse'
+                                : undefined}
                             >
-                              {curso.status === 'activo' ? 'Ocultar' : 'Publicar →'}
+                              {curso.status === 'activo'
+                                ? (esExtemporaneo ? '🔒 Ocultar registro' : 'Ocultar')
+                                : (esExtemporaneo ? '🗓️ Abrir registro' : 'Publicar →')}
                             </button>
                             <button onClick={() => alternarCierreCurso(curso)} className="text-xs rounded-lg border border-itd-navy/20 px-3 py-1.5 hover:bg-itd-sand">
                               {curso.cerrado_manualmente ? 'Reabrir' : 'Cerrar inscripciones'}

@@ -3,6 +3,11 @@ import { VERSION, VERSION_COMPLETA } from '../lib/version'
 import { supabase, DOMINIO_PERMITIDO } from '../lib/supabaseClient'
 import { formatearRangoFechas, formatearHora } from '../lib/formatoFechas'
 import {
+  esConvocatoriaExtemporanea,
+  esPeriodoExtemporaneo,
+  seleccionarConvocatoriaPrincipal,
+} from '../lib/preregistroCursoMatch'
+import {
   DEPARTAMENTOS_ITD,
   coincideDepartamento,
 } from './proydoce/AdminProyectosDocencia'
@@ -47,19 +52,26 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
         return
       }
 
-      setConvocatoriaActiva(convs[0])
-      const convIds = convs.map((c) => c.id)
+      setConvocatoriaActiva(seleccionarConvocatoriaPrincipal(convs))
+      const convIdsRegulares = convs
+        .filter((c) => !esConvocatoriaExtemporanea(c))
+        .map((c) => c.id)
+
+      if (convIdsRegulares.length === 0) {
+        setCursosPublicos([])
+        return
+      }
 
       const { data: cursos, error: errCursos } = await supabase
         .from('cursos')
-        .select('id, nombre, folio, instructor, departamento, fecha_inicio, fecha_fin, hora_inicio, hora_fin, horario, tipo, cupo_max, cerrado_manualmente')
-        .in('convocatoria_id', convIds)
+        .select('id, nombre, folio, semana, instructor, departamento, fecha_inicio, fecha_fin, hora_inicio, hora_fin, horario, tipo, cupo_max, cerrado_manualmente')
+        .in('convocatoria_id', convIdsRegulares)
         .eq('status', 'activo')
         .order('fecha_inicio', { ascending: true })
         .order('nombre', { ascending: true })
 
       if (!errCursos && cursos) {
-        setCursosPublicos(cursos.filter((c) => !c.cerrado_manualmente))
+        setCursosPublicos(cursos.filter((c) => !c.cerrado_manualmente && !esPeriodoExtemporaneo(c.semana)))
       } else {
         setCursosPublicos([])
       }

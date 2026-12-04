@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { supabase } from '../../lib/supabaseClient'
 import { formatearRangoFechas, formatearHora } from '../../lib/formatoFechas'
+import { etiquetaPeriodoCorto } from '../../lib/preregistroCursoMatch'
 
 const MENSAJES_ERROR = {
   CUPO_LLENO: 'Este curso ya alcanzó su cupo máximo justo antes de tu confirmación.',
@@ -55,7 +56,9 @@ export default function PasoConfirmar({ docente, cursosSeleccionados, todosCurso
           nombre: c.nombre,
           folio_personal: null, // se completa abajo tras recargar
           fechas: formatearRangoFechas(c.fecha_inicio, c.fecha_fin),
-          horario: `${formatearHora(c.hora_inicio)} a ${formatearHora(c.hora_fin)} hrs`,
+          horario: c.hora_inicio && c.hora_fin
+            ? `${formatearHora(c.hora_inicio)} a ${formatearHora(c.hora_fin)} hrs`
+            : (c.horario || ''),
           lugar: c.lugar,
         }
       })
@@ -96,7 +99,9 @@ export default function PasoConfirmar({ docente, cursosSeleccionados, todosCurso
           <div key={curso.id} className="rounded-xl border border-itd-navy/10 p-4">
             <p className="font-medium text-sm text-itd-navyDark">{curso.nombre}</p>
             <p className="text-xs text-itd-navyDark/60 mt-1">
-              {curso.semana} · {formatearRangoFechas(curso.fecha_inicio, curso.fecha_fin)} · {formatearHora(curso.hora_inicio)} a {formatearHora(curso.hora_fin)} hrs
+              {etiquetaPeriodoCorto(curso.semana)} · {formatearRangoFechas(curso.fecha_inicio, curso.fecha_fin)} · {curso.hora_inicio && curso.hora_fin
+                ? `${formatearHora(curso.hora_inicio)} a ${formatearHora(curso.hora_fin)} hrs`
+                : (curso.horario || 'Horario por confirmar')}
             </p>
             <p className="text-xs text-itd-navyDark/60">{curso.lugar}</p>
             {erroresPorCurso[curso.id] && (

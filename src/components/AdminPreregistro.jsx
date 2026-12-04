@@ -7,7 +7,11 @@ import { formatearRangoFechas } from '../lib/formatoFechas'
 import {
   buscarCursoAsociado,
   calcularFoliosLibres,
+  esConvocatoriaExtemporanea,
+  esPeriodoExtemporaneo,
+  normalizarSemanaPeriodo,
   resolverFechasPreregistro,
+  seleccionarConvocatoriaPrincipal,
   inferirPeriodoPorFechas,
   DEPARTAMENTOS_PREREGISTRO,
   MODALIDADES_PREREGISTRO,
@@ -35,8 +39,10 @@ const LIMITE_MB = 3
 const LIMITE_BYTES = LIMITE_MB * 1024 * 1024
 
 function etiquetaPeriodo(p) {
-  if (p === 'PERIODO_1') return 'Periodo 1'
-  if (p === 'PERIODO_2') return 'Periodo 2'
+  const norm = normalizarSemanaPeriodo(p)
+  if (norm === 'PERIODO_1') return 'Periodo 1'
+  if (norm === 'PERIODO_2') return 'Periodo 2'
+  if (esPeriodoExtemporaneo(norm)) return 'Extemporáneo (dirigido)'
   return p || 'Sin periodo'
 }
 
@@ -68,6 +74,8 @@ export default function AdminPreregistro({ onAprobar }) {
   const [busquedaAprobados, setBusquedaAprobados] = useState('')
   const [evaluaciones, setEvaluaciones] = useState({})
   const [convActiva, setConvActiva] = useState(null)
+  const [convocatoriasActivas, setConvocatoriasActivas] = useState([])
+  const [convDestinoSeleccionada, setConvDestinoSeleccionada] = useState({})
   const [aprobandoId, setAprobandoId] = useState(null)
   const [imprimiendoId, setImprimiendoId] = useState(null)
   const [archivosStorageMap, setArchivosStorageMap] = useState({})
@@ -119,14 +127,16 @@ export default function AdminPreregistro({ onAprobar }) {
   }
 
   async function cargar() {
-    // 1. Cargar la convocatoria activa para fechas y folios
-    const { data: conv } = await supabase
+    // 1. Cargar convocatorias activas y seleccionar la principal (regular)
+    const { data: convsActivas } = await supabase
       .from('convocatorias')
       .select('*')
       .eq('activo', true)
-      .order('fecha_inicio', { ascending: true })
-      .limit(1)
-      .maybeSingle()
+      .order('fecha_inicio', { ascending: false })
+    const listaConvs = convsActivas || []
+    const conv = seleccionarConvocatoriaPrincipal(listaConvs)
+    const convExtemporanea = listaConvs.find((c) => esConvocatoriaExtemporanea(c)) || null
+    setConvocatoriasActivas(listaConvs)
     setConvActiva(conv)
 
     // 2. Cargar preregistros, cursos existentes y evaluaciones en paralelo
@@ -154,13 +164,28 @@ export default function AdminPreregistro({ onAprobar }) {
     })
     setCursosAsociados(mapaCursos)
 
-    // Pre-poblar tipo para propuestas editadas que ya tenían tipo asignado
+    // Pre-poblar tipo y convocatoria destino sugerida para propuestas pendientes
     setTipoSeleccionado((prev) => {
       const next = { ...prev }
       preregistros.forEach((item) => {
         const tipoPrevio = item.tipo || mapaCursos[item.id]?.tipo
         if (!next[item.id] && tipoPrevio) {
           next[item.id] = tipoPrevio
+        }
+      })
+      return next
+    })
+
+    setConvDestinoSeleccionada((prev) => {
+      const next = { ...prev }
+      preregistros.forEach((item) => {
+        if (next[item.id]) return
+        if (mapaCursos[item.id]?.convocatoria_id) {
+          next[item.id] = mapaCursos[item.id].convocatoria_id
+        } else if (esPeriodoExtemporaneo(item.periodo) && convExtemporanea?.id) {
+          next[item.id] = convExtemporanea.id
+        } else if (conv?.id) {
+          next[item.id] = conv.id
         }
       })
       return next
@@ -437,7 +462,7 @@ export default function AdminPreregistro({ onAprobar }) {
     setFormEdit({
       curso: item.curso || '',
       objetivo: item.objetivo || '',
-      periodo: item.periodo || '',
+      periodo: normalizarSemanaPeriodo(item.periodo || ''),
       fecha_inicio: fechaInicio ? String(fechaInicio).slice(0, 10) : '',
       fecha_fin: fechaFin ? String(fechaFin).slice(0, 10) : '',
       horario: item.horario || '',
@@ -518,10 +543,11 @@ export default function AdminPreregistro({ onAprobar }) {
       const dirigidoAFinal = alcanceEdit === 'TODO_ITD' ? 'INSTITUTO TECNOLÓGICO DE DURANGO' : formEdit.dirigido_a
       const { item, folioOriginal, cursoIdOriginal } = editandoItem
 
+      const periodoNorm = normalizarSemanaPeriodo(formEdit.periodo)
       const payloadBase = {
         curso: formEdit.curso,
         objetivo: formEdit.objetivo,
-        periodo: formEdit.periodo,
+        periodo: periodoNorm,
         horario: formEdit.horario,
         duracion_horas: Number(formEdit.duracion_horas),
         modalidad: formEdit.modalidad,
@@ -563,7 +589,7 @@ export default function AdminPreregistro({ onAprobar }) {
         const { error: errCursoSync } = await supabase
           .from('cursos')
           .update({
-            semana: formEdit.periodo || '',
+            semana: periodoNorm || '',
             nombre: formEdit.curso,
             objetivo: formEdit.objetivo || '',
             departamento: dirigidoAFinal || item.docentes?.departamento || '',
@@ -660,7 +686,10 @@ export default function AdminPreregistro({ onAprobar }) {
       return
     }
 
-    if (!convActiva) {
+    const convDestinoId = convDestinoSeleccionada[item.id] || cursosAsociados[item.id]?.convocatoria_id || convActiva?.id
+    const convDestino = convocatoriasActivas.find((c) => c.id === convDestinoId) || convActiva
+
+    if (!convDestino) {
       alert('No hay una convocatoria activa para asignar este curso.')
       return
     }
@@ -683,17 +712,31 @@ export default function AdminPreregistro({ onAprobar }) {
         }
       }
 
-      const fechaInicioPeriodo = item.periodo === 'PERIODO_2' ? convActiva.periodo2_inicio : convActiva.periodo1_inicio
-      const fechaFinPeriodo = item.periodo === 'PERIODO_2' ? convActiva.periodo2_fin : convActiva.periodo1_fin
+      const periodoNorm = normalizarSemanaPeriodo(item.periodo || '')
+      const esExt = esPeriodoExtemporaneo(periodoNorm)
+      const fechaInicioPeriodo = esExt
+        ? null
+        : periodoNorm === 'PERIODO_2'
+          ? convDestino.periodo2_inicio
+          : periodoNorm === 'PERIODO_1'
+            ? convDestino.periodo1_inicio
+            : null
+      const fechaFinPeriodo = esExt
+        ? null
+        : periodoNorm === 'PERIODO_2'
+          ? convDestino.periodo2_fin
+          : periodoNorm === 'PERIODO_1'
+            ? convDestino.periodo1_fin
+            : null
 
       const fechaInicio =
         item.fecha_inicio ||
-        (cursoDestino && cursoDestino.semana === item.periodo ? cursoDestino.fecha_inicio : null) ||
+        (cursoDestino && normalizarSemanaPeriodo(cursoDestino.semana) === periodoNorm ? cursoDestino.fecha_inicio : null) ||
         fechaInicioPeriodo ||
         null
       const fechaFin =
         item.fecha_fin ||
-        (cursoDestino && cursoDestino.semana === item.periodo ? cursoDestino.fecha_fin : null) ||
+        (cursoDestino && normalizarSemanaPeriodo(cursoDestino.semana) === periodoNorm ? cursoDestino.fecha_fin : null) ||
         fechaFinPeriodo ||
         null
 
@@ -701,8 +744,9 @@ export default function AdminPreregistro({ onAprobar }) {
         const { error: errorUpdateCurso } = await supabase
           .from('cursos')
           .update({
+            convocatoria_id: convDestino.id,
             folio,
-            semana: item.periodo || '',
+            semana: periodoNorm || '',
             nombre: item.curso,
             objetivo: item.objetivo || '',
             instructor: item.docentes?.nombre_completo || cursoDestino?.instructor || '',
@@ -723,9 +767,9 @@ export default function AdminPreregistro({ onAprobar }) {
         const { data: cursoCreado, error: errorCurso } = await supabase
           .from('cursos')
           .insert({
-            convocatoria_id: convActiva.id,
+            convocatoria_id: convDestino.id,
             folio,
-            semana: item.periodo || '',
+            semana: periodoNorm || '',
             nombre: item.curso,
             objetivo: item.objetivo || '',
             instructor: item.docentes?.nombre_completo || '',
@@ -768,6 +812,10 @@ export default function AdminPreregistro({ onAprobar }) {
 
       if (respPrereg.error) {
         alert('El curso se actualizó, pero hubo un error al marcar el preregistro como aprobado: ' + respPrereg.error.message)
+      } else if (esExt) {
+        setAvisoExito(
+          `✅ Curso extemporáneo "${item.curso}" aprobado con folio ${folio} en "${convDestino.nombre}". Permanecerá oculto (borrador) aunque publiques Periodo 1 y 2; cuando necesites que sus docentes se inscriban, abre su registro en Convocatorias y cursos.`
+        )
       }
 
       cargar()
@@ -1067,7 +1115,13 @@ export default function AdminPreregistro({ onAprobar }) {
                   <div>
                     <p className="font-semibold text-itd-navyDark">{item.curso}</p>
                     <p className="text-xs text-itd-navyDark/60 mt-1 flex flex-wrap items-center gap-2">
-                      <span>{etiquetaPeriodo(item.periodo)}</span>
+                      {esPeriodoExtemporaneo(item.periodo) ? (
+                        <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200 font-semibold">
+                          📌 Extemporáneo (dirigido · no se publica automáticamente)
+                        </span>
+                      ) : (
+                        <span>{etiquetaPeriodo(item.periodo)}</span>
+                      )}
                       {rangoFechas && (
                         <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
                           📅 {rangoFechas}
@@ -1176,6 +1230,20 @@ export default function AdminPreregistro({ onAprobar }) {
                     }`}
                     title={esReaprobacion ? 'Folio asignado previamente (se conserva al re-aprobar)' : 'Folio asignado al curso'}
                   />
+                  {convocatoriasActivas.length > 1 && (
+                    <select
+                      value={convDestinoSeleccionada[item.id] || convActiva?.id || ''}
+                      onChange={(e) => setConvDestinoSeleccionada({ ...convDestinoSeleccionada, [item.id]: e.target.value })}
+                      className="rounded-lg border border-itd-navy/20 px-2 py-1.5 text-xs max-w-[230px]"
+                      title="Convocatoria donde se guardará el curso aprobado"
+                    >
+                      {convocatoriasActivas.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {esConvocatoriaExtemporanea(c) ? `📌 ${c.nombre}` : c.nombre}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   
                   <button
                     onClick={() => aprobar(item)}
@@ -1290,6 +1358,11 @@ export default function AdminPreregistro({ onAprobar }) {
                           <span>{item.docentes?.nombre_completo}</span>
                           <span>· {item.tipo}</span>
                           <span>· {etiquetaPeriodo(item.periodo)}</span>
+                          {esPeriodoExtemporaneo(item.periodo) && (
+                            <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 border border-purple-200 text-[11px] font-semibold">
+                              📌 Dirigido
+                            </span>
+                          )}
                           {rangoFechas && <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-medium">📅 {rangoFechas}</span>}
                         </p>
                       </div>
@@ -1470,13 +1543,14 @@ export default function AdminPreregistro({ onAprobar }) {
                   value={formEdit.periodo}
                   onChange={(e) => {
                     const p = e.target.value
+                    const esExt = esPeriodoExtemporaneo(p)
                     const autoIni = p === 'PERIODO_2' ? convActiva?.periodo2_inicio : p === 'PERIODO_1' ? convActiva?.periodo1_inicio : ''
                     const autoFin = p === 'PERIODO_2' ? convActiva?.periodo2_fin : p === 'PERIODO_1' ? convActiva?.periodo1_fin : ''
                     setFormEdit({
                       ...formEdit,
                       periodo: p,
-                      fecha_inicio: autoIni || formEdit.fecha_inicio,
-                      fecha_fin: autoFin || formEdit.fecha_fin,
+                      fecha_inicio: esExt ? formEdit.fecha_inicio : (autoIni || formEdit.fecha_inicio),
+                      fecha_fin: esExt ? formEdit.fecha_fin : (autoFin || formEdit.fecha_fin),
                     })
                   }}
                   className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
@@ -1484,6 +1558,7 @@ export default function AdminPreregistro({ onAprobar }) {
                   <option value="">Periodo…</option>
                   <option value="PERIODO_1">Periodo 1</option>
                   <option value="PERIODO_2">Periodo 2</option>
+                  <option value="Extemporáneo">Extemporáneo (curso dirigido / fuera de periodo)</option>
                 </select>
               </div>
 
