@@ -121,6 +121,8 @@ function normalizarCurso(cursoRaw, fallback = {}) {
       horas: c.horas ?? fallback.horas ?? 30,
       fecha_inicio: c.fecha_inicio ?? fallback.fecha_inicio ?? null,
       fecha_fin: c.fecha_fin ?? fallback.fecha_fin ?? null,
+      fecha_curso_texto: c.fecha_curso_texto ?? fallback.fecha_curso_texto ?? null,
+      convocatorias: c.convocatorias || fallback.convocatorias || null,
       departamento: c.departamento || fallback.departamento || 'Instituto Tecnológico de Durango',
       tipo: c.tipo || fallback.tipo || 'Docente',
       status: c.status || fallback.status || 'Activo',
@@ -133,6 +135,8 @@ function normalizarCurso(cursoRaw, fallback = {}) {
     horas: fallback.horas ?? 30,
     fecha_inicio: fallback.fecha_inicio ?? null,
     fecha_fin: fallback.fecha_fin ?? null,
+    fecha_curso_texto: fallback.fecha_curso_texto ?? null,
+    convocatorias: fallback.convocatorias || null,
     departamento: fallback.departamento || 'Instituto Tecnológico de Durango',
     tipo: fallback.tipo || 'Docente',
     status: fallback.status || 'Activo',
@@ -167,7 +171,7 @@ export default function AdminConstancias() {
             .order('nombre_completo'),
           supabase
             .from('cursos')
-            .select('id, folio, nombre, instructor, departamento, fecha_inicio, fecha_fin, horas, tipo, status')
+            .select('id, folio, nombre, instructor, departamento, fecha_inicio, fecha_fin, horas, tipo, status, convocatorias(nombre, mes, anio, fecha_inicio)')
             .not('instructor', 'is', null)
             .order('fecha_inicio', { ascending: false }),
         ])
@@ -280,7 +284,7 @@ export default function AdminConstancias() {
         try {
           const { data: insData } = await supabase
             .from('inscripciones')
-            .select('id, folio_personal, fecha_descarga, created_at, asistencia_aprobada, cursos(id, nombre, fecha_inicio, fecha_fin, horas, folio, tipo, departamento)')
+            .select('id, folio_personal, fecha_descarga, created_at, asistencia_aprobada, cursos(id, nombre, fecha_inicio, fecha_fin, horas, folio, tipo, departamento, convocatorias(nombre, mes, anio, fecha_inicio))')
             .eq('docente_id', item.id)
             .eq('estado', 'activo')
             .eq('asistencia_aprobada', true)
@@ -311,7 +315,7 @@ export default function AdminConstancias() {
               if (folios.length > 0) {
                 const { data: cursosPorFolio } = await supabase
                   .from('cursos')
-                  .select('id, folio, nombre, fecha_inicio, fecha_fin, horas, tipo, departamento')
+                  .select('id, folio, nombre, fecha_inicio, fecha_fin, horas, tipo, departamento, convocatorias(nombre, mes, anio, fecha_inicio)')
                   .in('folio', folios)
 
                 mapaCursos = Object.fromEntries((cursosPorFolio || []).map((c) => [c.folio, c]))
@@ -326,6 +330,7 @@ export default function AdminConstancias() {
                   horas: h.horas || 30,
                   fecha_inicio: h.fecha_inicio || null,
                   fecha_fin: h.fecha_fin || null,
+                  fecha_curso_texto: h.fecha_curso_texto || null,
                   departamento: h.departamento || item.departamento || 'Instituto Tecnológico de Durango',
                   tipo: h.tipo || 'Docente',
                 }
@@ -334,7 +339,7 @@ export default function AdminConstancias() {
                   folio_personal: h.folio_personal,
                   fecha_descarga: h.fecha_descarga || h.created_at,
                   origen: 'historial',
-                  cursos: normalizarCurso(cursoFinal),
+                  cursos: normalizarCurso(cursoFinal, { fecha_curso_texto: h.fecha_curso_texto || null }),
                 }
               })
             }
@@ -371,6 +376,10 @@ export default function AdminConstancias() {
         curso: cursoObj.nombre,
         fechaInicio: cursoObj.fecha_inicio,
         fechaFin: cursoObj.fecha_fin,
+        fechaCursoTexto: cursoObj.fecha_curso_texto,
+        convocatoriaNombre: cursoObj.convocatorias?.nombre,
+        convocatoriaMes: cursoObj.convocatorias?.mes,
+        convocatoriaAnio: cursoObj.convocatorias?.anio,
         horas: cursoObj.horas,
         departamento: cursoObj.departamento || docenteSel?.departamento,
         folioPersonal: ins.folio_personal,
@@ -396,6 +405,9 @@ export default function AdminConstancias() {
         curso: cursoObj.nombre,
         fechaInicio: cursoObj.fecha_inicio,
         fechaFin: cursoObj.fecha_fin,
+        convocatoriaNombre: cursoObj.convocatorias?.nombre,
+        convocatoriaMes: cursoObj.convocatorias?.mes,
+        convocatoriaAnio: cursoObj.convocatorias?.anio,
         horas: cursoObj.horas,
         departamento: cursoObj.departamento || docenteSel?.departamento,
         folioPersonal: cursoObj.folio,
@@ -649,7 +661,7 @@ export default function AdminConstancias() {
                           </div>
                           <p className="font-bold text-sm text-itd-navy">{ins.cursos?.nombre}</p>
                           <p className="text-xs text-slate-600 mt-1">
-                            📅 {formatearFechasSeguro(ins.cursos?.fecha_inicio, ins.cursos?.fecha_fin)} · ⏱️ {ins.cursos?.horas} hrs · 🏛️ {ins.cursos?.departamento}
+                            📅 {ins.cursos?.fecha_inicio || ins.cursos?.fecha_fin ? formatearFechasSeguro(ins.cursos?.fecha_inicio, ins.cursos?.fecha_fin) : (ins.cursos?.fecha_curso_texto || 'Fechas registradas en constancia')} · ⏱️ {ins.cursos?.horas} hrs · 🏛️ {ins.cursos?.departamento}
                           </p>
                         </div>
 

@@ -87,21 +87,43 @@ const CONFIG_POR_ANIO = {
     constancia: { ...CAMPOS.constancia },
     reconocimiento: { ...CAMPOS.reconocimiento },
   },
+  '2026_enero': {
+    constancia: { ...CAMPOS.constancia },
+    reconocimiento: { ...CAMPOS.reconocimiento },
+  },
+  '2026_agosto': {
+    constancia: { ...CAMPOS.constancia },
+    reconocimiento: { ...CAMPOS.reconocimiento },
+  },
   2027: {
+    constancia: { ...CAMPOS.constancia },
+    reconocimiento: { ...CAMPOS.reconocimiento },
+  },
+  '2027_enero': {
+    constancia: { ...CAMPOS.constancia },
+    reconocimiento: { ...CAMPOS.reconocimiento },
+  },
+  '2027_agosto': {
     constancia: { ...CAMPOS.constancia },
     reconocimiento: { ...CAMPOS.reconocimiento },
   },
 }
 
 function deducirAnio(datos) {
-  // 1. Del folio personal (ej. TNM-054-40-2024-01 o TNM-054-40-2025-10 o TNM-054-40-2026-05)
+  // 1. Si viene el año explícito de la convocatoria (ej. extemporáneas nov/dic 2026 -> periodo enero 2027)
+  if (datos.convocatoriaAnio) {
+    const a = Number(datos.convocatoriaAnio)
+    if (!isNaN(a) && a >= 2000 && a <= 2050) return a
+  }
+
+  // 2. Del folio personal (ej. TNM-054-40-2024-01 o TNM-054-40-2025-10 o TNM-054-40-2026-05)
   const matchFolio = (datos.folioPersonal || '').match(/-(20\d\d)-/)
   if (matchFolio) return parseInt(matchFolio[1], 10)
 
   const matchFolioFin = (datos.folioPersonal || '').match(/-(20\d\d)$/)
   if (matchFolioFin) return parseInt(matchFolioFin[1], 10)
 
-  // 2. De las fechas del curso
+  // 3. De las fechas del curso
   if (datos.fechaInicio && datos.fechaInicio.length >= 4) {
     const a = parseInt(datos.fechaInicio.slice(0, 4), 10)
     if (!isNaN(a) && a >= 2000 && a <= 2050) return a
@@ -111,14 +133,14 @@ function deducirAnio(datos) {
     if (!isNaN(a) && a >= 2000 && a <= 2050) return a
   }
 
-  // 3. Del nombre o texto del curso (ej. "Taller 2024" o "Curso 2025")
-  const matchCurso = (datos.curso || '').match(/\b(20\d\d)\b/)
+  // 4. Del nombre o texto del curso / fecha texto (ej. "Taller 2024" o "Curso 2025")
+  const matchCurso = `${datos.curso || ''} ${datos.fechaCursoTexto || ''}`.match(/\b(20\d\d)\b/)
   if (matchCurso) {
     const a = parseInt(matchCurso[1], 10)
     if (a >= 2000 && a <= 2050) return a
   }
 
-  // 4. De la fecha de creación / descarga
+  // 5. De la fecha de creación / descarga
   if (datos.fechaDescarga || datos.fechaCreacion) {
     const d = new Date(datos.fechaDescarga || datos.fechaCreacion)
     if (!isNaN(d.getFullYear())) return d.getFullYear()
@@ -127,11 +149,58 @@ function deducirAnio(datos) {
   return 2026
 }
 
-// Carga resiliente de plantilla: busca versiones específicas del año (ej. 2024, 2025, 2026...)
-// tanto localmente en public/plantillas/ como en GitHub institucional, y con fallback automático a la plantilla base.
-async function cargarImagenPlantilla(tipoDocumento, anio) {
+function deducirPeriodoClave(datos) {
+  const mesConv = Number(datos.convocatoriaMes || 0)
+  if (mesConv === 8) return 'agosto'
+  if (mesConv === 6 || mesConv === 7) return 'junio'
+  if (mesConv === 1) return 'enero'
+
+  const textoConv = String(datos.convocatoriaNombre || '').toUpperCase()
+  if (textoConv.includes('AGOSTO')) return 'agosto'
+  if (textoConv.includes('JUNIO')) return 'junio'
+  if (textoConv.includes('ENERO')) return 'enero'
+
+  const fechaIso = String(datos.fechaInicio || datos.fechaFin || '').slice(0, 10)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(fechaIso)) {
+    const mes = Number(fechaIso.slice(5, 7))
+    if (mes >= 8 && mes <= 10) return 'agosto'
+    if (mes >= 5 && mes <= 7) return 'junio'
+    if (mes >= 1 && mes <= 4) return 'enero'
+    // Cursos extemporáneos de nov/dic pertenecen al periodo inmediato (enero siguiente)
+    if (mes >= 11) return 'enero'
+  }
+
+  const textoFecha = String(datos.fechaCursoTexto || '').toUpperCase()
+  if (textoFecha.includes('AGOSTO')) return 'agosto'
+  if (textoFecha.includes('JUNIO')) return 'junio'
+  if (textoFecha.includes('ENERO')) return 'enero'
+
+  return ''
+}
+
+// Carga resiliente de plantilla: busca versiones específicas del periodo y año
+// (ej. constancia_2027_enero.jpg, constancia_2026_agosto.jpg, constancia_2026.jpg)
+// tanto localmente en public/plantillas/ como en GitHub institucional, con fallback a la plantilla base.
+async function cargarImagenPlantilla(tipoDocumento, anio, periodoClave = '') {
   const anioStr = String(anio || '')
-  const candidatos = [
+  const periodoStr = String(periodoClave || '').trim().toLowerCase()
+  const candidatosPeriodo = periodoStr
+    ? [
+        `${BASE}plantillas/${tipoDocumento}_${anioStr}_${periodoStr}.jpg`,
+        `${BASE}plantillas/${tipoDocumento}_${anioStr}_${periodoStr}.png`,
+        `${BASE}plantillas/${tipoDocumento}_${anioStr}_${periodoStr}.jpeg`,
+        `${BASE}plantillas/${anioStr}/${periodoStr}/${tipoDocumento}.jpg`,
+        `${BASE}plantillas/${anioStr}/${periodoStr}/${tipoDocumento}.png`,
+        `/plantillas/${tipoDocumento}_${anioStr}_${periodoStr}.jpg`,
+        `/plantillas/${tipoDocumento}_${anioStr}_${periodoStr}.png`,
+        `https://raw.githubusercontent.com/DA-itd/E/main/public/plantillas/${tipoDocumento}_${anioStr}_${periodoStr}.jpg`,
+        `https://raw.githubusercontent.com/DA-itd/E/main/public/plantillas/${tipoDocumento}_${anioStr}_${periodoStr}.png`,
+        `https://raw.githubusercontent.com/DA-itd/E/main/public/plantillas/${anioStr}/${periodoStr}/${tipoDocumento}.jpg`,
+        `https://raw.githubusercontent.com/DA-itd/E/main/public/plantillas/${anioStr}/${periodoStr}/${tipoDocumento}.png`,
+      ]
+    : []
+  const candidatos = [...new Set([
+    ...candidatosPeriodo,
     // Rutas locales por año (ej. /plantillas/constancia_2024.jpg, /plantillas/2024/constancia.jpg)
     `${BASE}plantillas/${tipoDocumento}_${anioStr}.jpg`,
     `${BASE}plantillas/${tipoDocumento}_${anioStr}.png`,
@@ -154,7 +223,7 @@ async function cargarImagenPlantilla(tipoDocumento, anio) {
     `/plantillas/${tipoDocumento}.png`,
     `https://raw.githubusercontent.com/DA-itd/E/main/public/plantillas/${tipoDocumento}.jpg`,
     `https://raw.githubusercontent.com/DA-itd/E/main/plantillas/${tipoDocumento}.jpg`,
-  ]
+  ])]
 
   for (const url of candidatos) {
     try {
@@ -171,7 +240,7 @@ async function cargarImagenPlantilla(tipoDocumento, anio) {
     }
   }
 
-  throw new Error(`No se encontró la plantilla para ${tipoDocumento} (año ${anio}).`)
+  throw new Error(`No se encontró la plantilla para ${tipoDocumento} (${periodoStr ? `${periodoStr} ` : ''}${anio}).`)
 }
 
 function hexARgb(hex) {
@@ -297,7 +366,7 @@ export async function descargarConstancia(tipoDocumento, datos) {
 
   // Opcional: Registra la fecha de primera descarga en la base de datos (solo una fecha en texto, 0 bytes en storage)
   try {
-    if (datos.docenteId && datos.cursoId) {
+    if (datos.docenteId && datos.cursoId && !String(datos.cursoId).startsWith('hist_')) {
       supabase
         .from('inscripciones')
         .update({ fecha_descarga: new Date().toISOString() })
@@ -314,15 +383,20 @@ export async function descargarConstancia(tipoDocumento, datos) {
 
 export async function generarPdfBytes(tipoDocumento, datos) {
   const anioDoc = deducirAnio(datos)
-  const config = CONFIG_POR_ANIO[anioDoc]?.[tipoDocumento] || CAMPOS[tipoDocumento]
+  const periodoClave = deducirPeriodoClave(datos)
+  const clavePeriodo = periodoClave ? `${anioDoc}_${periodoClave}` : ''
+  const config =
+    (clavePeriodo && CONFIG_POR_ANIO[clavePeriodo]?.[tipoDocumento]) ||
+    CONFIG_POR_ANIO[anioDoc]?.[tipoDocumento] ||
+    CAMPOS[tipoDocumento]
   if (!config) throw new Error(`Tipo de documento "${tipoDocumento}" no válido para el año ${anioDoc}`)
 
   const pdfDoc = await PDFDocument.create()
   pdfDoc.registerFontkit(fontkit)
   const page = pdfDoc.addPage([ANCHO_PAGINA, ALTO_PAGINA])
 
-  // Carga inteligente de plantilla por año (ej. constancia_2027.jpg o constancia.jpg)
-  const { buffer: imgBytes, url: urlCargada } = await cargarImagenPlantilla(tipoDocumento, anioDoc)
+  // Carga inteligente de plantilla por año y periodo (ej. constancia_2027_enero.jpg, constancia_2026_agosto.jpg o constancia.jpg)
+  const { buffer: imgBytes, url: urlCargada } = await cargarImagenPlantilla(tipoDocumento, anioDoc, periodoClave)
   const u8 = new Uint8Array(imgBytes.slice(0, 8))
   const esPng = (u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4E && u8[3] === 0x47) || urlCargada.toLowerCase().endsWith('.png')
   const imagen = esPng ? await pdfDoc.embedPng(imgBytes) : await pdfDoc.embedJpg(imgBytes)
@@ -360,7 +434,7 @@ export async function generarPdfBytes(tipoDocumento, datos) {
   if (!fechaCursoTexto) {
     fechaCursoTexto = (datos.fechaInicio && datos.fechaFin)
       ? `${datos.fechaInicio} AL ${datos.fechaFin}`
-      : (datos.fechaFin || datos.fechaInicio || 'PERIODO REGISTRADO')
+      : (datos.fechaCursoTexto || datos.fechaFin || datos.fechaInicio || 'PERIODO REGISTRADO')
   }
 
   const valores = {
@@ -447,5 +521,5 @@ function descargarBytes(bytes, nombreArchivo) {
   document.body.appendChild(a)
   a.click()
   a.remove()
-  URL.revokeObjectURL(url)
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
 }

@@ -13,8 +13,10 @@ function normalizar(texto) {
     .trim()
 }
 
-function formatearFechasSeguro(inicio, fin) {
-  if (!inicio && !fin) return 'Fechas registradas en constancia'
+function formatearFechasSeguro(inicio, fin, textoFallback = '') {
+  if (!inicio && !fin) {
+    return textoFallback ? String(textoFallback).trim() : 'Fechas registradas en constancia'
+  }
   try {
     if (typeof formatearRangoFechas === 'function') {
       const res = formatearRangoFechas(inicio, fin)
@@ -26,7 +28,174 @@ function formatearFechasSeguro(inicio, fin) {
   const strIni = inicio ? String(inicio).trim() : ''
   const strFin = fin ? String(fin).trim() : ''
   if (strIni && strFin && strIni !== strFin) return `${strIni} al ${strFin}`
-  return strIni || strFin || 'Fechas registradas en constancia'
+  return strIni || strFin || (textoFallback ? String(textoFallback).trim() : 'Fechas registradas en constancia')
+}
+
+function limpiarTitulos(texto) {
+  return normalizar(texto)
+    .replace(/\b(DR|DRA|ING|MTRO|MTRA|LIC|DOC|PHD|MC|MA|PROF|PROFA|ARQ|CP|C\.P\.)\b\.?/gi, '')
+    .replace(/[.,\-_/]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function obtenerPalabrasClave(texto) {
+  const ignorar = new Set(['DE', 'DEL', 'LA', 'LAS', 'LOS', 'SAN', 'SANTA', 'Y', 'E'])
+  return limpiarTitulos(texto)
+    .split(' ')
+    .filter((p) => p.length > 2 && !ignorar.has(p))
+}
+
+function sonMismaPersona(nom1, nom2) {
+  if (!nom1 || !nom2) return false
+  const n1 = limpiarTitulos(nom1)
+  const n2 = limpiarTitulos(nom2)
+  if (!n1 || !n2) return false
+  if (n1 === n2) return true
+
+  const palabras1 = obtenerPalabrasClave(nom1)
+  const palabras2 = obtenerPalabrasClave(nom2)
+  if (palabras1.length === 0 || palabras2.length === 0) return false
+
+  if (palabras1.length === palabras2.length && palabras1.every((p) => palabras2.includes(p))) {
+    return true
+  }
+
+  const dif1 = palabras1.filter((p) => !palabras2.includes(p))
+  const dif2 = palabras2.filter((p) => !palabras1.includes(p))
+  if (dif1.length > 0 && dif2.length > 0) return false
+
+  const comunes = palabras1.filter((p) => palabras2.includes(p))
+  return comunes.length >= 2 && (dif1.length === 0 || dif2.length === 0)
+}
+
+function esInstructorDelCurso(campoInstructor, nombreDocente) {
+  if (!campoInstructor || !nombreDocente) return false
+  const strInst = typeof campoInstructor === 'string' ? campoInstructor : String(campoInstructor || '')
+  if (!strInst.trim()) return false
+
+  const lista = strInst
+    .split(/[,;/\n]+|\s+y\s+|\s+e\s+/i)
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+  return lista.some((inst) => sonMismaPersona(inst, nombreDocente))
+}
+
+function esAprobadoHistorial(val) {
+  if (val === null || val === undefined || val === '') return true
+  const s = String(val).toLowerCase().trim()
+  if (s === 'no' || s === 'false' || s === '0' || s === 'cancelado' || s === 'reprobado' || s === 'baja') return false
+  return true
+}
+
+function esAsistenciaActivaAprobada(val) {
+  if (val === true || val === 1) return true
+  const s = String(val ?? '').toLowerCase().trim()
+  return s === 'true' || s === 'si' || s === 'sí' || s === '1' || s === 'aprobada' || s === 'acreditada'
+}
+
+function deducirAnioDeTextoOFolio(texto = '', folio = '') {
+  const mTxt = String(texto).match(/\b(20\d{2})\b/)
+  if (mTxt) return Number(mTxt[1])
+  const mFol = String(folio).match(/-(20\d{2})(?:-|$)/)
+  if (mFol) return Number(mFol[1])
+  return 0
+}
+
+function deducirMesDeTexto(texto = '') {
+  const t = normalizar(texto)
+  if (!t) return 0
+
+  const mIso = t.match(/\b20\d{2}[-/](\d{1,2})[-/]\d{1,2}\b/)
+  if (mIso) return Number(mIso[1])
+
+  const mLatam = t.match(/\b\d{1,2}[-/](\d{1,2})[-/]20\d{2}\b/)
+  if (mLatam) return Number(mLatam[1])
+
+  const meses = [
+    { mes: 1, pat: /\b(ENERO|ENE)\b/ },
+    { mes: 2, pat: /\b(FEBRERO|FEB)\b/ },
+    { mes: 3, pat: /\b(MARZO|MAR)\b/ },
+    { mes: 4, pat: /\b(ABRIL|ABR)\b/ },
+    { mes: 5, pat: /\b(MAYO|MAY)\b/ },
+    { mes: 6, pat: /\b(JUNIO|JUN)\b/ },
+    { mes: 7, pat: /\b(JULIO|JUL)\b/ },
+    { mes: 8, pat: /\b(AGOSTO|AGO)\b/ },
+    { mes: 9, pat: /\b(SEPTIEMBRE|SETIEMBRE|SEP|SET)\b/ },
+    { mes: 10, pat: /\b(OCTUBRE|OCT)\b/ },
+    { mes: 11, pat: /\b(NOVIEMBRE|NOV)\b/ },
+    { mes: 12, pat: /\b(DICIEMBRE|DIC)\b/ },
+  ]
+
+  // Si aparece un rango entre dos meses (ej. "DEL 28 DE JULIO AL 1 DE AGOSTO"), tomar el mayor/final
+  let mesEncontrado = 0
+  for (const m of meses) {
+    if (m.pat.test(t) && m.mes > mesEncontrado) {
+      mesEncontrado = m.mes
+    }
+  }
+  return mesEncontrado
+}
+
+// Solo se muestran en "Descarga de Constancias" los cursos de Agosto 2026 en adelante,
+// porque los periodos anteriores (Enero 2026, 2025, 2024...) utilizaban otro formato de plantilla
+// y se consultan en el repositorio histórico externo.
+function esAgosto2026EnAdelante(registro) {
+  const curso = registro?.cursos || registro || {}
+  const conv = curso?.convocatorias || registro?.convocatorias || null
+
+  // 1. Fechas ISO explícitas del curso o convocatoria
+  const fechaCurso = String(curso.fecha_inicio || curso.fecha_fin || '').slice(0, 10)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(fechaCurso)) {
+    return fechaCurso >= '2026-08-01'
+  }
+
+  // 2. Metadatos de la convocatoria asociada
+  if (conv) {
+    const anio = Number(conv.anio)
+    const mes = Number(conv.mes)
+    const nombreConv = normalizar(conv.nombre || '')
+    const fechaConv = String(conv.fecha_inicio || '').slice(0, 10)
+
+    if (anio > 2026) return true
+    if (anio && anio < 2026) return false
+
+    if (anio === 2026) {
+      if (
+        nombreConv.includes('2027') ||
+        nombreConv.includes('AGOSTO') ||
+        nombreConv.includes('SEPTIEMBRE') ||
+        nombreConv.includes('OCTUBRE') ||
+        nombreConv.includes('NOVIEMBRE') ||
+        nombreConv.includes('DICIEMBRE')
+      ) {
+        return true
+      }
+      if (mes >= 8) return true
+      if (mes && mes < 8) return false
+    }
+
+    if (/^\d{4}-\d{2}-\d{2}$/.test(fechaConv)) {
+      return fechaConv >= '2026-08-01'
+    }
+  }
+
+  // 3. Texto y año del historial (fecha_curso_texto / anio / folio)
+  const txt = curso.fecha_curso_texto || registro?.fecha_curso_texto || ''
+  const folio = curso.folio || registro?.folio_personal || ''
+  const anio = Number(registro?.anio || curso?.anio || deducirAnioDeTextoOFolio(txt, folio) || 0)
+
+  if (anio > 2026) return true
+  if (anio && anio < 2026) return false
+
+  if (anio === 2026) {
+    const mesTxt = deducirMesDeTexto(txt) || deducirMesDeTexto(curso.nombre || '')
+    if (mesTxt >= 8) return true
+    if (mesTxt > 0 && mesTxt < 8) return false
+  }
+
+  return false
 }
 
 // La encuesta de opinión es obligatoria para desbloquear la constancia a partir
@@ -52,6 +221,13 @@ function esPeriodoAgostoOAnterior(ins) {
     return true
   }
 
+  if (ins.origen === 'historial') {
+    const anioHist = Number(ins.anio || ins.cursos?.anio || deducirAnioDeTextoOFolio(ins.cursos?.fecha_curso_texto || '', ins.folio_personal || '') || 0)
+    const mesHist = deducirMesDeTexto(ins.cursos?.fecha_curso_texto || '')
+    if (anioHist && anioHist < 2026) return true
+    if (anioHist === 2026 && mesHist > 0 && mesHist <= 8) return true
+  }
+
   return false
 }
 
@@ -64,81 +240,140 @@ export default function DescargaConstancias({ docente }) {
   const [encuestaActiva, setEncuestaActiva] = useState(null) // la inscripción que está contestando ahora
 
   useEffect(() => {
-    cargar()
-  }, [])
+    if (docente?.id || docente?.email) {
+      cargar()
+    }
+  }, [docente?.id, docente?.email])
 
   async function cargar() {
     setCargando(true)
     const hoy = new Date().toISOString().slice(0, 10)
+    const emailDocente = String(docente?.email || '').trim()
 
-    // Consulta todas las inscripciones aprobadas del historial del docente (2024, 2025, 2026...)
-    // para que pueda generar y descargar cualquier constancia previa directamente en esta plataforma
-    const histQuery = supabase
-      .from('inscripciones_historial')
-      .select('id, folio_personal, folio_curso, asistencia_aprobada, fecha_descarga, created_at')
-      .ilike('email', docente.email)
-      .eq('asistencia_aprobada', 'Sí')
+    try {
+      const insPromise = docente?.id
+        ? supabase
+            .from('inscripciones')
+            .select('id, estado, folio_personal, fecha_descarga, created_at, asistencia_aprobada, cursos(id, nombre, fecha_inicio, fecha_fin, horas, folio, tipo, departamento, convocatorias(nombre, mes, anio, fecha_inicio))')
+            .eq('docente_id', docente.id)
+            .neq('estado', 'cancelado')
+            .order('fecha_inscripcion', { ascending: false })
+        : Promise.resolve({ data: [] })
 
-    const [{ data: insData }, { data: cursosData }, { data: histData }] = await Promise.all([
-      supabase
-        .from('inscripciones')
-        .select('id, folio_personal, fecha_descarga, created_at, asistencia_aprobada, cursos(id, nombre, fecha_inicio, fecha_fin, horas, folio, tipo, convocatorias(nombre, mes, anio, fecha_inicio))')
-        .eq('docente_id', docente.id)
-        .eq('estado', 'activo')
-        .order('fecha_inscripcion', { ascending: false }),
-      supabase
+      const cursosPromise = supabase
         .from('cursos')
-        .select('id, folio, nombre, instructor, departamento, fecha_inicio, fecha_fin, horas, tipo')
+        .select('id, folio, nombre, instructor, departamento, fecha_inicio, fecha_fin, horas, tipo, status, convocatorias(nombre, mes, anio, fecha_inicio)')
         .not('instructor', 'is', null)
-        .lte('fecha_fin', hoy),
-      // Solo la última tanda archivada (ver arriba) -- no todo el historial
-      // acumulado, para no duplicar lo que ya muestra "Historial de Cursos".
-      histQuery,
-    ])
+        .order('fecha_inicio', { ascending: false })
 
-    let historialConCurso = []
-    if (histData && histData.length > 0) {
-      const folios = [...new Set(histData.map((h) => h.folio_curso).filter(Boolean))]
-      const { data: cursosPorFolio } = await supabase
-        .from('cursos')
-        .select('id, folio, nombre, fecha_inicio, fecha_fin, horas, tipo, departamento, convocatorias(nombre, mes, anio, fecha_inicio))')
-        .in('folio', folios)
-      const mapaCursos = Object.fromEntries((cursosPorFolio || []).map((c) => [c.folio, c]))
-      historialConCurso = histData
-        .map((h) => {
-          const curso = mapaCursos[h.folio_curso]
-          if (!curso) return null // el curso ya no existe en `cursos`; no se puede regenerar el PDF
-          return {
-            id: h.id,
-            folio_personal: h.folio_personal,
-            fecha_descarga: h.fecha_descarga || h.created_at,
-            asistencia_aprobada: true,
-            origen: 'historial',
-            cursos: curso,
-          }
-        })
-        .filter(Boolean)
+      const histPromise = emailDocente
+        ? supabase
+            .from('inscripciones_historial')
+            .select('*')
+            .ilike('email', emailDocente)
+        : Promise.resolve({ data: [] })
+
+      const [{ data: insData }, { data: cursosData }, { data: histData }] = await Promise.all([
+        insPromise,
+        cursosPromise,
+        histPromise,
+      ])
+
+      const histAprobados = (histData || []).filter((h) => esAprobadoHistorial(h.asistencia_aprobada))
+      let historialConCurso = []
+
+      if (histAprobados.length > 0) {
+        const folios = [...new Set(histAprobados.map((h) => h.folio_curso).filter(Boolean))]
+        let mapaCursos = {}
+        if (folios.length > 0) {
+          const { data: cursosPorFolio } = await supabase
+            .from('cursos')
+            .select('id, folio, nombre, fecha_inicio, fecha_fin, horas, tipo, departamento, convocatorias(nombre, mes, anio, fecha_inicio)')
+            .in('folio', folios)
+          mapaCursos = Object.fromEntries((cursosPorFolio || []).map((c) => [c.folio, c]))
+        }
+
+        historialConCurso = histAprobados
+          .map((h, idx) => {
+            const cursoEncontrado = h.folio_curso ? mapaCursos[h.folio_curso] : null
+            const cursoFinal = cursoEncontrado || {
+              id: h.curso_id || `hist_${h.id || idx}`,
+              folio: h.folio_curso || h.folio_personal || 'HIST',
+              nombre: h.curso || h.nombre_curso || h.nombre || 'Curso Registrado',
+              horas: h.horas || 30,
+              fecha_inicio: h.fecha_inicio || null,
+              fecha_fin: h.fecha_fin || null,
+              fecha_curso_texto: h.fecha_curso_texto || null,
+              anio: h.anio || null,
+              departamento: h.departamento || docente?.departamento || 'Instituto Tecnológico de Durango',
+              tipo: h.tipo || 'Docente',
+            }
+            return {
+              id: h.id || `hist_${h.folio_personal || idx}_${idx}`,
+              folio_personal: h.folio_personal,
+              fecha_descarga: h.fecha_descarga || h.created_at,
+              asistencia_aprobada: true,
+              anio: h.anio || null,
+              origen: 'historial',
+              cursos: {
+                ...cursoFinal,
+                fecha_curso_texto: cursoFinal.fecha_curso_texto || h.fecha_curso_texto || null,
+              },
+            }
+          })
+          .filter((item) => esAgosto2026EnAdelante(item))
+      }
+
+      const activasConOrigen = (insData || [])
+        .map((i) => ({
+          ...i,
+          asistencia_aprobada: esAsistenciaActivaAprobada(i.asistencia_aprobada),
+          origen: 'activa',
+        }))
+        .filter((item) => esAgosto2026EnAdelante(item))
+
+      // Evita duplicados si un mismo registro ya existía en activas y en historial
+      const foliosActivos = new Set(
+        activasConOrigen
+          .map((i) => String(i.folio_personal || '').trim())
+          .filter(Boolean)
+      )
+      const historialSinDuplicados = historialConCurso.filter((h) => {
+        const f = String(h.folio_personal || '').trim()
+        return !f || !foliosActivos.has(f)
+      })
+
+      setInscripciones([...activasConOrigen, ...historialSinDuplicados])
+
+      const aprobadasActivasIds = activasConOrigen
+        .filter((i) => i.asistencia_aprobada === true && i.id)
+        .map((i) => i.id)
+      try {
+        setEncuestasRespondidas(await obtenerInscripcionesConEncuestaRespondida(aprobadasActivasIds))
+      } catch {
+        setEncuestasRespondidas(new Set())
+      }
+
+      const comoInstructor = (cursosData || []).filter((c) => {
+        if (c.status === 'borrador') return false
+        const fechaFin = c.fecha_fin ? String(c.fecha_fin).slice(0, 10) : ''
+        if (fechaFin && fechaFin > hoy) return false
+        if (!esAgosto2026EnAdelante(c)) return false
+        return esInstructorDelCurso(c.instructor, docente?.nombre_completo)
+      })
+      setCursosComoInstructor(comoInstructor)
+    } catch (err) {
+      console.error('Error cargando constancias del docente:', err)
+    } finally {
+      setCargando(false)
     }
-
-    const activasConOrigen = (insData || []).map((i) => ({ ...i, origen: 'activa' }))
-    setInscripciones([...activasConOrigen, ...historialConCurso])
-
-    const aprobadasIds = [...activasConOrigen, ...historialConCurso]
-      .filter((i) => i.asistencia_aprobada === true)
-      .map((i) => i.id)
-    setEncuestasRespondidas(await obtenerInscripcionesConEncuestaRespondida(aprobadasIds))
-
-    const miNombre = normalizar(docente.nombre_completo)
-    const comoInstructor = (cursosData || []).filter((c) => normalizar(c.instructor) === miNombre)
-    setCursosComoInstructor(comoInstructor)
-
-    setCargando(false)
   }
 
   async function descargar(ins) {
     setGenerando(ins.id)
     try {
       const fechaEmision = ins.fecha_descarga || new Date().toISOString()
+      const conv = ins.cursos?.convocatorias
       await descargarConstancia('constancia', {
         docenteId: docente.id,
         cursoId: ins.cursos?.id,
@@ -146,8 +381,12 @@ export default function DescargaConstancias({ docente }) {
         curso: ins.cursos?.nombre,
         fechaInicio: ins.cursos?.fecha_inicio,
         fechaFin: ins.cursos?.fecha_fin,
+        fechaCursoTexto: ins.cursos?.fecha_curso_texto,
+        convocatoriaNombre: conv?.nombre,
+        convocatoriaMes: conv?.mes,
+        convocatoriaAnio: conv?.anio,
         horas: ins.cursos?.horas,
-        departamento: docente.departamento,
+        departamento: ins.cursos?.departamento || docente.departamento,
         folioPersonal: ins.folio_personal,
         tipo: ins.cursos?.tipo,
         fechaDescarga: ins.fecha_descarga,
@@ -169,6 +408,7 @@ export default function DescargaConstancias({ docente }) {
   async function descargarReconocimiento(curso) {
     setGenerando(curso.id)
     try {
+      const conv = curso?.convocatorias
       await descargarConstancia('reconocimiento', {
         docenteId: docente.id,
         cursoId: curso.id,
@@ -176,8 +416,11 @@ export default function DescargaConstancias({ docente }) {
         curso: curso.nombre,
         fechaInicio: curso.fecha_inicio,
         fechaFin: curso.fecha_fin,
+        convocatoriaNombre: conv?.nombre,
+        convocatoriaMes: conv?.mes,
+        convocatoriaAnio: conv?.anio,
         horas: curso.horas,
-        departamento: curso.departamento,
+        departamento: curso.departamento || docente.departamento,
         folioPersonal: curso.folio,
         tipo: curso.tipo,
       })
@@ -220,7 +463,7 @@ export default function DescargaConstancias({ docente }) {
           Descarga tus Constancias
         </h2>
         <p className="text-sm text-itd-navyDark/60 mb-4">
-          Aquí aparecen los cursos que ya fueron validados con tu asistencia. Para el periodo de Agosto,
+          Aquí aparecen tus constancias validadas de <strong>Agosto 2026 en adelante</strong>. Para el periodo de Agosto 2026,
           la descarga está habilitada directamente con tu asistencia aprobada. A partir del próximo periodo,
           se requerirá contar con ambas condiciones (asistencia aprobada y encuesta contestada) para desbloquearla.
         </p>
@@ -231,10 +474,10 @@ export default function DescargaConstancias({ docente }) {
             <span className="text-2xl shrink-0">📜</span>
             <div>
               <p className="text-sm font-bold text-amber-950">
-                ¿Buscas constancias de otros años o periodos anteriores?
+                ¿Buscas constancias de Enero 2026, años o periodos anteriores?
               </p>
               <p className="text-xs text-amber-800 mt-0.5">
-                Consulta el repositorio oficial histórico del Instituto Tecnológico de Durango para ciclos anteriores.
+                Los periodos anteriores a Agosto 2026 cuentan con otro formato oficial y se consultan en el repositorio histórico del ITD.
               </p>
             </div>
           </div>
@@ -275,7 +518,7 @@ export default function DescargaConstancias({ docente }) {
                       )}
                     </p>
                     <p className="text-xs text-itd-navyDark/60 mt-1">
-                      Folio {ins.folio_personal} · {formatearFechasSeguro(ins.cursos?.fecha_inicio, ins.cursos?.fecha_fin)} · {ins.cursos?.horas} hrs
+                      Folio {ins.folio_personal} · {formatearFechasSeguro(ins.cursos?.fecha_inicio, ins.cursos?.fecha_fin, ins.cursos?.fecha_curso_texto)} · {ins.cursos?.horas} hrs
                     </p>
                   </div>
                   <div className="flex flex-col sm:items-end gap-1.5 shrink-0">
