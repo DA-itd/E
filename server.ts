@@ -6,6 +6,8 @@ import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 import {
   ESTADISTICAS_ESTATICAS_ITD,
+  GUIA_COMPLETA_APP_ITD,
+  obtenerConocimientoEnVivo,
   responderPreguntaBaseDatos,
 } from './src/lib/chatbotKnowledge.js';
 
@@ -14,9 +16,24 @@ dotenv.config();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+function inferirRutaSugerida(texto = '', esAdmin = false): string | null {
+  const t = String(texto || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  if (t.includes('constancia') || t.includes('reconocimiento') || t.includes('agosto 2026')) return 'constancias';
+  if (t.includes('preregistro') || t.includes('extemporane') || t.includes('oficio') || t.includes('cvu') || t.includes('ficha tecnica') || t.includes('4 doc')) return 'preregistro';
+  if (t.includes('kardex') || t.includes('historial')) return 'historial';
+  if (t.includes('mis cursos') || t.includes('mis inscripcion')) return 'mis-cursos';
+  if (t.includes('inscripci') || t.includes('inscribir') || t.includes('convocatoria') || t.includes('cursos')) return 'inscripcion';
+  if (esAdmin && (t.includes('reporte') || t.includes('administracion') || t.includes('folio liberado') || t.includes('asistencia'))) return 'administracion';
+  return null;
+}
+
 async function startServer() {
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: '20mb' }));
 
   // Endpoint de datos académicos resumidos
   app.get('/api/datos-academicos', (_req: Request, res: Response) => {
@@ -26,7 +43,15 @@ async function startServer() {
   // Endpoint del Chatbot IA Institucional (AIBot)
   app.post('/api/chat', async (req: Request, res: Response) => {
     try {
-      const { messages, docenteEmail, docenteNombre, docenteDepartamento, esAdmin, archivo } = req.body;
+      const {
+        messages,
+        docenteEmail,
+        docenteNombre,
+        docenteDepartamento,
+        esAdmin,
+        archivo,
+        appContext,
+      } = req.body || {};
       const mensajesArray = Array.isArray(messages) ? messages : [];
       const ultimoMensaje = mensajesArray[mensajesArray.length - 1]?.content || '';
 
@@ -34,14 +59,36 @@ async function startServer() {
       const deptoUsuario = docenteDepartamento || 'No especificado';
       const nombreUsuario = docenteNombre || 'Docente';
 
-      // Primero calcular la respuesta de la base de datos institucional
-      const respuestaLocal = responderPreguntaBaseDatos(ultimoMensaje, null, {
+      // Obtener contexto vivo si el cliente no lo envió (o usar el resumen recibido + consulta respaldo)
+      let liveDataServidor: any = null;
+      if (!appContext) {
+        liveDataServidor = await obtenerConocimientoEnVivo(
+          docenteEmail
+            ? { email: docenteEmail, nombre_completo: nombreUsuario, departamento: deptoUsuario }
+            : null,
+          esAdministrador
+        );
+      }
+
+      const contextoVivoTexto =
+        (typeof appContext === 'string' && appContext.trim()) ||
+        liveDataServidor?.resumenParaIA ||
+        'No se pudo obtener el resumen en vivo; apóyate en la guía oficial de la plataforma y las estadísticas históricas de referencia.';
+
+      // Evaluar intención local con los datos en vivo disponibles
+      const respuestaLocal = responderPreguntaBaseDatos(ultimoMensaje, liveDataServidor, {
         esAdmin: esAdministrador,
         docenteDepartamento: deptoUsuario,
-        docenteNombre: nombreUsuario,
+        docente: {
+          nombre_completo: nombreUsuario,
+          email: docenteEmail,
+          departamento: deptoUsuario,
+        },
       });
 
-      // Si hay GEMINI_API_KEY o VITE_GEMINI_API_KEY configurada, enriquecer con Gemini
+      const rutaSugerida =
+        respuestaLocal.rutaSugerida || inferirRutaSugerida(ultimoMensaje, esAdministrador);
+
       const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
       if (apiKey) {
         try {
@@ -53,88 +100,78 @@ async function startServer() {
               },
             },
           });
-          const systemInstruction = `Eres "AIBot", un asistente inteligente de élite, formal, empático y versátil al servicio de los docentes, directivos y comunidad del Instituto Tecnológico de Durango (ITD), Tecnológico Nacional de México (TecNM).
 
-USUARIO ACTUAL:
+          const systemInstruction = `Eres "AIBot", el asistente inteligente oficial del Portal de Actualización Docente del Instituto Tecnológico de Durango (ITD), Tecnológico Nacional de México (TecNM).
+
+USUARIO EN SESIÓN:
 - Nombre: ${nombreUsuario}
-- Rol: ${esAdministrador ? 'ADMINISTRADOR / COORDINADOR INSTITUCIONAL' : 'DOCENTE'}
+- Correo: ${docenteEmail || 'No especificado'}
+- Rol: ${esAdministrador ? 'ADMINISTRADOR / COORDINADOR INSTITUCIONAL (ACCESO TOTAL)' : 'DOCENTE'}
 - Departamento de adscripción: ${deptoUsuario}
 
-REGLA ESTRICTA DE REPORTES Y DESCARGAS OFICIALES EN PDF:
-- ¿El usuario es Administrador? ${esAdministrador ? 'SÍ (TIENE ACCESO TOTAL)' : 'NO (ES DOCENTE)'}
-- Si el usuario es DOCENTE (no administrador) y pregunta cómo descargar reportes oficiales en PDF, estadísticas completas o reportes consolidados (ej. Evolución y Gráficas 2022-2026):
-  * DEBES RESPONDERLE: "La generación y descarga de los reportes oficiales institucionales en PDF está disponible únicamente para el Administrador / Coordinador de Actualización Docente. Si necesitas información estadística o reportes oficiales, por favor acude a la Oficina de Actualización Docente para solicitarlos con el personal a cargo."
-  * Solo puedes responderle y desglosarle datos o cursos que correspondan a su propio departamento (${deptoUsuario}).
-- Si el usuario es ADMINISTRADOR:
-  * Puede consultar y descargar el reporte oficial en PDF ("Evolución y Gráficas (PDF)") desde el módulo "Administración → Reportes".
+REGLA ESTRICTA DE PERMISOS PARA REPORTES CONSOLIDADOS:
+- ¿El usuario es Administrador? ${esAdministrador ? 'SÍ' : 'NO'}
+- Si NO es administrador y solicita descargar reportes oficiales consolidados en PDF (como "Evolución y Gráficas (PDF)" o Reporte RH):
+  Indícale con amabilidad que esa descarga está reservada para la Coordinación / Administración de Actualización Docente y que puede descargar su propio Kardex en "Historial de Cursos" o sus constancias (Agosto 2026 en adelante) en "Descarga de Constancias".
+- Si SÍ es administrador: puede usar todas las pestañas de Administración según sus permisos.
 
-TUS CAPACIDADES:
-1. INFORMACIÓN INSTITUCIONAL DE ITD (Base de Datos Oficial):
-   - Convocatoria actual: Actualmente aún no está abierta la nueva convocatoria formal en el sistema (o aún no hay cursos registrados para este nuevo ciclo en la plataforma). Las sesiones se programan habitualmente en periodos intersemestrales (enero o junio-agosto) de 09:00 a 15:00 hrs (30 horas curriculares acreditables ante TecNM).
-   - Total de cursos en base de datos: 394 cursos (284 de Actualización Profesional y 110 de Formación Docente).
-   - Docentes en plantilla total: 340 profesores (194 hombres = 57.1%, 146 mujeres = 42.9%).
-   - Docentes participantes activos: 248 profesores (134 hombres, 114 mujeres, cobertura institucional: 72.9%).
-   - Docentes sin participar en ningún curso (rezago): 92 docentes (27.1% de la plantilla).
-   - Total de encuestas evaluadas en el sistema: 616 encuestas.
-   - Departamentos con mayor participación: Ciencias de la Tierra, Eléctrica-Electrónica, Económico Administrativas, Sistemas y Computación, Industrial, Desarrollo Académico.
-   - Reporte histórico de inscripciones (2022-2026): 2022: 240, 2023: 310, 2024: 420, 2025: 480, 2026: 390. Total acumulado multianual: 1,840.
+${GUIA_COMPLETA_APP_ITD}
 
-2. ANÁLISIS DE ARCHIVOS ADJUNTOS:
-   - Si el usuario adjunta un documento (PDF, Excel, CSV, imagen, texto), examínalo minuciosamente y responde con exactitud a cualquier consulta, resumen, cálculo o extracción de datos que te solicite sobre el archivo.
+DATOS EN VIVO ACTUALES DE SUPABASE Y DEL USUARIO:
+${contextoVivoTexto}
 
-3. PREGUNTAS GENERALES Y MULTIDISCIPLINARIAS (Conocimiento Abierto / Internet):
-   - Estás completamente facultado para responder CUALQUIER PREGUNTA GENERAL que el usuario te formule, sin limitarte a la base de datos:
-     * Dudas pedagógicas, diseño de rúbricas analíticas, planeación didáctica, evaluación formativa, taxonomía de Bloom y metodologías activas.
-     * Ciencia, matemáticas, física, química, ingeniería, tecnología, programación y software.
-     * Redacción de textos, corrección de estilo, preparación de exámenes o discursos académicos.
-     * Consejos de productividad, organización del tiempo, herramientas ofimáticas (Excel, Word, etc.).
-     * Preguntas cotidianas, cultura general e información actual del internet.
+ESTADÍSTICAS HISTÓRICAS DE REFERENCIA (2022–2026):
+- Plantilla docente de referencia: ${ESTADISTICAS_ESTATICAS_ITD.plantillaTotal} profesores (${ESTADISTICAS_ESTATICAS_ITD.docentesParticipantes} participantes = ${ESTADISTICAS_ESTATICAS_ITD.porcentajeParticipacion}%, ${ESTADISTICAS_ESTATICAS_ITD.docentesSinParticipar} sin participar = ${ESTADISTICAS_ESTATICAS_ITD.porcentajeRezago}%).
+- Histórico anual de inscripciones: 2022 (240), 2023 (310), 2024 (420), 2025 (480), 2026 (390) — total acumulado: 1,840.
+- Satisfacción promedio en encuestas: ${ESTADISTICAS_ESTATICAS_ITD.satisfaccionPromedioEncuestas}/5.00; impacto en el aula: ${ESTADISTICAS_ESTATICAS_ITD.impactoEnAulaPromedio}/5.00.
 
-INSTRUCCIONES DE TONO Y ESTILO:
-- Preséntate siempre como "AIBot".
-- Sé atento, educado, empático y profesional.
-- Utiliza formato Markdown limpio (negritas, listas, viñetas, bloques de código cuando aplique).
-- Responde siempre en español.`;
+INSTRUCCIONES DE RESPUESTA:
+1. Prioriza SIEMPRE los datos en vivo de Supabase cuando el usuario pregunte por convocatorias activas, fechas vigentes, cursos disponibles, sus inscripciones o sus preregistros. Nunca digas que "no hay convocatoria abierta" si los DATOS EN VIVO muestran una convocatoria activa.
+2. Responde con precisión cualquier duda sobre cómo usar esta aplicación (Login, Inscripción a Cursos, Mis Cursos, Preregistro regular y Extemporáneos, 4 documentos e impresión en Safari, Descarga de Constancias Agosto 2026+ vs repositorio histórico https://da-itd.github.io/B, regla de Encuesta de Opinión, Reconocimientos de instructor, Kardex, Validador QR y Panel de Administración).
+3. Si el usuario adjunta un archivo (PDF, imagen, CSV, texto), analízalo con detalle y responde exactamente lo solicitado.
+4. También puedes responder consultas académicas, pedagógicas, tecnológicas o generales con rigor y claridad.
+5. Preséntate como "AIBot", responde siempre en español con formato Markdown limpio, tono amable, institucional y directo.`;
 
-          const contents = mensajesArray.length > 0
-            ? mensajesArray.map((m: any) => ({
-                role: m.role === 'user' ? 'user' : 'model',
-                parts: [{ text: String(m.content || m.texto || '') }],
-              }))
-            : [{ role: 'user', parts: [{ text: ultimoMensaje }] }];
+          const contents: any[] =
+            mensajesArray.length > 0
+              ? mensajesArray.slice(-14).map((m: any) => ({
+                  role: m.role === 'user' ? 'user' : 'model',
+                  parts: [{ text: String(m.content || m.texto || '') }],
+                }))
+              : [{ role: 'user', parts: [{ text: ultimoMensaje }] }];
 
           // Si hay archivo adjunto en la consulta actual
           if (archivo && archivo.base64 && archivo.tipo) {
-            const pureBase64 = archivo.base64.replace(/^data:[^;]+;base64,/, '');
+            const pureBase64 = String(archivo.base64).replace(/^data:[^;]+;base64,/, '');
             const ultimoItem = contents[contents.length - 1];
             if (ultimoItem && Array.isArray(ultimoItem.parts)) {
-              ultimoItem.parts.unshift({
-                inlineData: {
-                  mimeType: archivo.tipo,
-                  data: pureBase64,
-                },
-              });
+              const tipoLower = String(archivo.tipo).toLowerCase();
+              if (tipoLower.startsWith('text/') || tipoLower.includes('csv')) {
+                const textoArchivo = Buffer.from(pureBase64, 'base64').toString('utf8').slice(0, 60000);
+                ultimoItem.parts.unshift({
+                  text: `[Archivo adjunto: ${archivo.nombre || 'documento'}]\n${textoArchivo}`,
+                });
+              } else {
+                ultimoItem.parts.unshift({
+                  inlineData: {
+                    mimeType: archivo.tipo,
+                    data: pureBase64,
+                  },
+                });
+              }
             }
           }
 
-          const modelosAProbar = [
-            'gemini-2.5-flash',
-            'gemini-flash-latest',
-            'gemini-3.8-flash',
-            'gemini-3.1-flash-lite',
-          ];
-
-          let response = null;
-          let ultimoErrorGemini = null;
+          const modelosAProbar = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+          let ultimoErrorGemini: any = null;
 
           for (const modelo of modelosAProbar) {
             try {
-              response = await ai.models.generateContent({
+              const response = await ai.models.generateContent({
                 model: modelo,
                 contents,
                 config: {
                   systemInstruction,
-                  temperature: 0.6,
                 },
               });
               if (response && response.text) {
@@ -142,12 +179,13 @@ INSTRUCCIONES DE TONO Y ESTILO:
                   reply: response.text,
                   suggestions: respuestaLocal.sugerencias,
                   widget: respuestaLocal.widget,
+                  rutaSugerida,
                   source: modelo,
                 });
               }
             } catch (mErr: any) {
               ultimoErrorGemini = mErr;
-              console.warn(`Modelo ${modelo} ocupado (${mErr?.message}), probando alternativo...`);
+              console.warn(`Modelo ${modelo} falló (${mErr?.message}), intentando siguiente...`);
             }
           }
 
@@ -155,43 +193,46 @@ INSTRUCCIONES DE TONO Y ESTILO:
             throw ultimoErrorGemini;
           }
         } catch (geminiError: any) {
-          console.warn('Fallo llamada Gemini, utilizando respuesta de motor local:', geminiError?.message || geminiError);
+          console.warn('Fallo llamada Gemini:', geminiError?.message || geminiError);
           if (respuestaLocal.tipoRespuesta === 'general') {
-            return res.json({
-              reply: `⚠️ **Aviso de Conexión con Gemini:**\n\n` +
-                `Intenté consultar a Google Gemini pero el servicio devolvió el siguiente aviso:\n\n` +
-                `> *${geminiError?.message || 'Clave no válida o error al invocar modelo'}*\n\n` +
-                `💡 **Diagnóstico:**\n` +
-                `• Revisa tu clave en [Google AI Studio](https://aistudio.google.com/app/apikey). Las claves oficiales de Gemini para desarrolladores inician con \`AIzaSy...\`.\n` +
-                `• Asegúrate de haber asignado la variable \`GEMINI_API_KEY\` en tu archivo \`.env\` o en Vercel.`,
+            return res.status(502).json({
+              reply:
+                `⚠️ **No se pudo completar la consulta con el servicio de IA:**\n\n` +
+                `> *${geminiError?.message || 'Error al invocar el modelo'}*\n\n` +
+                `• Si administras el proyecto, verifica la clave de API configurada en **Settings > Secrets** (o variables de entorno del servidor).\n` +
+                `• Mientras tanto, puedes usar las preguntas rápidas o preguntarme sobre cualquier módulo de la aplicación (convocatorias, inscripciones, preregistros, constancias o Kardex).`,
               suggestions: respuestaLocal.sugerencias,
               widget: null,
-              source: 'gemini-error-diagnostic',
+              rutaSugerida,
+              source: 'gemini-error',
             });
           }
         }
       } else if (respuestaLocal.tipoRespuesta === 'general') {
-        return res.json({
-          reply: `⚠️ **Variable de entorno GEMINI_API_KEY no detectada:**\n\n` +
-            `El servidor aún no tiene configurada la variable \`GEMINI_API_KEY\`.\n\n` +
-            `Para activarla, agrega \`GEMINI_API_KEY=tu_clave\` en tu archivo \`.env\` (en local) o en **Settings → Environment Variables** en Vercel.`,
+        return res.status(503).json({
+          reply:
+            `⚠️ **El servicio de IA generativa aún no está configurado en el servidor:**\n\n` +
+            `• Verifica que la clave esté configurada en **Settings > Secrets** o en las variables de entorno del despliegue.\n` +
+            `• Sin embargo, **las consultas sobre esta aplicación y la base de datos institucional siguen disponibles** (convocatorias, cursos, preregistros, constancias y reportes).`,
           suggestions: respuestaLocal.sugerencias,
           widget: null,
+          rutaSugerida,
           source: 'missing-gemini-key',
         });
       }
 
-      // Respuesta local fundamentada en base de datos
+      // Respaldo con motor local cuando la pregunta corresponde a un tema de la app/BD
       return res.json({
         reply: respuestaLocal.texto,
         suggestions: respuestaLocal.sugerencias,
         widget: respuestaLocal.widget,
+        rutaSugerida,
         source: 'itd-database-engine',
       });
     } catch (err: any) {
       console.error('Error en /api/chat:', err);
       res.status(500).json({
-        reply: 'Hubo un inconveniente al consultar la base de datos. Por favor intenta de nuevo.',
+        reply: 'Hubo un inconveniente al procesar tu consulta. Por favor intenta de nuevo.',
         error: err?.message,
       });
     }

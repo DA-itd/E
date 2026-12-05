@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase, DOMINIO_PERMITIDO } from './lib/supabaseClient'
 import { obtenerConvocatoriaActivaId } from './lib/convocatorias'
 import { PESTANAS_ADMIN } from './lib/permisosAdmin'
+import { verificarYEnviarRecordatorios24h } from './lib/recordatorioPreregistro'
 import Login from './components/Login'
 import MenuPrincipal from './components/MenuPrincipal'
 import BarraSeccion from './components/BarraSeccion'
@@ -15,7 +16,6 @@ import AdminAdministradores from './components/AdminAdministradores'
 import AdminConvocatorias from './components/AdminConvocatorias'
 import AdminPreregistro from './components/AdminPreregistro'
 import AdminReportes from './components/AdminReportes'
-import AdminDescargaBaseDatos from './components/AdminDescargaBaseDatos'
 import AnalisisEncuestas from './components/AnalisisEncuestas'
 import AdminReporteRH from './components/AdminReporteRH'
 import AdminProgramaInstitucional from './components/AdminProgramaInstitucional'
@@ -55,31 +55,16 @@ export default function App() {
   const [errorDominio, setErrorDominio] = useState(false)
   // null = no es admin; objeto { email, es_superadmin, permisos } = sí es admin
   const [adminInfo, setAdminInfo] = useState(null)
-  // null = no tiene alta en Proyectos de Docencia; objeto = sí tiene acceso departamental
-  const [proyectoDocenciaInfo, setProyectoDocenciaInfo] = useState(null)
 
   const esAdmin = !!adminInfo
   const esSuperAdmin = !!adminInfo?.es_superadmin
-  const esUsuarioProyectosDocencia = Boolean(proyectoDocenciaInfo && proyectoDocenciaInfo.activo !== false)
-
   const subTabsAdmin = useMemo(() => {
-    const tabDescarga = { id: 'descarga-bd', label: '📥 Descarga Base de Datos' }
-    if (esSuperAdmin) {
-      return [...PESTANAS_ADMIN, tabDescarga, { id: 'administradores', label: 'Administradores' }]
-    }
+    if (esSuperAdmin) return [...PESTANAS_ADMIN, { id: 'administradores', label: 'Administradores' }]
     const permisos = adminInfo?.permisos || []
-    const tabs = PESTANAS_ADMIN.filter((t) => permisos.includes(t.id))
-    if (permisos.includes('reportes') || permisos.includes('descarga-bd')) {
-      tabs.push(tabDescarga)
-    }
-    return tabs
+    return PESTANAS_ADMIN.filter((t) => permisos.includes(t.id))
   }, [esSuperAdmin, adminInfo])
 
-  const mostrarTarjetaProyectos =
-    esUsuarioProyectosDocencia &&
-    (!esAdmin || (!esSuperAdmin && !subTabsAdmin.some((t) => t.id === 'proyectos-docencia')))
-
-  const [seccion, setSeccion] = useState('menu') // 'menu' | 'inscripcion' | 'historial' | 'preregistro' | 'constancias' | 'proyectos-docencia' | 'administracion' | 'chat'
+  const [seccion, setSeccion] = useState('menu') // 'menu' | 'inscripcion' | 'historial' | 'preregistro' | 'constancias' | 'administracion' | 'chat'
   const [chatQueryInicial, setChatQueryInicial] = useState('')
   const [subTabInscripcion, setSubTabInscripcion] = useState('wizard') // 'wizard' | 'mis-cursos'
   const [subTabAdmin, setSubTabAdmin] = useState('') // se fija según subTabsAdmin una vez que carga
@@ -116,14 +101,12 @@ export default function App() {
 
     setSesion({ user: dummyUser })
     setDocente(dummyDocente)
-    setProyectoDocenciaInfo(null)
     if (tipo === 'admin') {
       setAdminInfo({
         email: dummyUser.email,
         es_superadmin: true,
         permisos: [
           'reportes',
-          'descarga-bd',
           'analisis-encuestas',
           'docentes',
           'convocatorias',
@@ -198,8 +181,6 @@ export default function App() {
     if (!session) {
       setSesion(null)
       setDocente(undefined)
-      setAdminInfo(null)
-      setProyectoDocenciaInfo(null)
       return
     }
 
@@ -210,8 +191,6 @@ export default function App() {
         await supabase.auth.signOut()
       } catch {}
       setSesion(null)
-      setAdminInfo(null)
-      setProyectoDocenciaInfo(null)
       return
     }
 
@@ -250,27 +229,14 @@ export default function App() {
       if (errAdmin) {
         console.warn('Aviso al consultar administrador en Supabase:', errAdmin)
       }
-      setAdminInfo(adminRows && adminRows[0] ? adminRows[0] : null)
+      const adminEncontrado = adminRows && adminRows[0] ? adminRows[0] : null
+      setAdminInfo(adminEncontrado)
+      if (adminEncontrado) {
+        verificarYEnviarRecordatorios24h({ forzar: false }).catch(() => {})
+      }
     } catch (e) {
       console.error('Error al consultar administrador:', e)
       setAdminInfo(null)
-    }
-
-    try {
-      const { data: proyData, error: errProy } = await supabase
-        .from('proyectos_docencia_usuarios')
-        .select('id, email, nombre_completo, departamento, activo')
-        .ilike('email', email)
-        .eq('activo', true)
-        .maybeSingle()
-
-      if (errProy) {
-        console.warn('Aviso al consultar usuario de proyectos de docencia:', errProy)
-      }
-      setProyectoDocenciaInfo(proyData || null)
-    } catch (e) {
-      console.error('Error al consultar usuario de proyectos de docencia:', e)
-      setProyectoDocenciaInfo(null)
     }
   }
 
@@ -386,16 +352,13 @@ export default function App() {
     )
   }
 
-  const docenteEfectivo = docente || ((esAdmin || esUsuarioProyectosDocencia) ? {
+  const docenteEfectivo = docente || (esAdmin ? {
     email: sesion?.user?.email,
-    nombre_completo:
-      proyectoDocenciaInfo?.nombre_completo ||
-      sesion?.user?.user_metadata?.full_name ||
-      'Usuario ITD',
-    departamento: proyectoDocenciaInfo?.departamento || 'Desarrollo Académico',
+    nombre_completo: sesion?.user?.user_metadata?.full_name || 'Administrador',
+    departamento: 'Desarrollo Académico',
   } : null)
 
-  if (!docente && !esAdmin && !esUsuarioProyectosDocencia) {
+  if (!docente && !esAdmin) {
     return (
       <div className="min-h-screen flex items-center justify-center px-4">
         <div className="max-w-md text-center bg-white rounded-2xl shadow-lg border border-itd-navy/10 p-8">
@@ -421,14 +384,7 @@ export default function App() {
   if (seccion === 'menu') {
     return (
       <div className="relative">
-        <MenuPrincipal
-          docente={docenteEfectivo}
-          esAdmin={esAdmin}
-          esUsuarioProyectosDocencia={esUsuarioProyectosDocencia}
-          mostrarTarjetaProyectos={mostrarTarjetaProyectos}
-          departamentoProyectosDocencia={proyectoDocenciaInfo?.departamento || ''}
-          onIr={irASeccion}
-        />
+        <MenuPrincipal docente={docenteEfectivo} esAdmin={esAdmin} onIr={irASeccion} />
         {/* Único botón flotante al Chat IA: ubicado en la parte inferior izquierda */}
         <button
           type="button"
@@ -452,8 +408,13 @@ export default function App() {
         esAdmin={esAdmin}
         onVolver={volverDeChat}
         onIrAInscripcion={() => irASeccion('inscripcion')}
+        onIrAMisCursos={() => {
+          setSeccion('inscripcion')
+          setSubTabInscripcion('mis-cursos')
+        }}
         onIrAHistorial={() => irASeccion('historial')}
         onIrAConstancias={() => irASeccion('constancias')}
+        onIrAPreregistro={() => irASeccion('preregistro')}
         onIrAReportes={() => irASeccion('administracion', 'reportes')}
         preguntaInicial={chatQueryInicial}
       />
@@ -523,27 +484,6 @@ export default function App() {
         </>
       )}
 
-      {seccion === 'proyectos-docencia' && (esUsuarioProyectosDocencia || esAdmin) && (
-        <>
-          <BarraSeccion
-            titulo="Proyectos de Docencia · Listas de Asistencia"
-            onMenu={irAMenu}
-            onIrAChat={() => irASeccion('chat')}
-          />
-          <main className="max-w-5xl mx-auto px-4 py-8">
-            <AdminProyectosDocencia
-              userEmail={docenteEfectivo?.email || sesion?.user?.email}
-              esAdminGlobal={esSuperAdmin}
-              departamentoFijo={
-                esSuperAdmin
-                  ? ''
-                  : proyectoDocenciaInfo?.departamento || docenteEfectivo?.departamento || ''
-              }
-            />
-          </main>
-        </>
-      )}
-
       {seccion === 'administracion' && esAdmin && (
         <>
           <BarraSeccion
@@ -556,10 +496,7 @@ export default function App() {
           />
           <main className="max-w-5xl mx-auto px-4 py-8">
             {subTabAdmin === 'asistencia' && (
-              <AdminAsistencia
-                esSuperAdmin={esSuperAdmin}
-                miDepartamento={docenteEfectivo?.departamento || ''}
-              />
+              <AdminAsistencia esSuperAdmin={esSuperAdmin} miDepartamento={docente.departamento || ''} />
             )}
             {subTabAdmin === 'asistencia-historial' && <AdminAsistenciaHistorial />}
             {subTabAdmin === 'preregistro' && (
@@ -577,20 +514,15 @@ export default function App() {
             {subTabAdmin === 'constancias' && <AdminConstancias />}
             {subTabAdmin === 'respaldo' && <AdminRespaldo />}
             {subTabAdmin === 'reportes' && <AdminReportes />}
-            {subTabAdmin === 'descarga-bd' && <AdminDescargaBaseDatos />}
             {subTabAdmin === 'analisis-encuestas' && <AnalisisEncuestas />}
             {subTabAdmin === 'reporte-rh' && <AdminReporteRH />}
             {subTabAdmin === 'programa-institucional' && <AdminProgramaInstitucional />}
             {subTabAdmin === 'docentes' && <AdminDocentes />}
             {subTabAdmin === 'proyectos-docencia' && (
               <AdminProyectosDocencia
-                userEmail={docenteEfectivo?.email || sesion?.user?.email}
+                userEmail={docente.email}
                 esAdminGlobal={esSuperAdmin}
-                departamentoFijo={
-                  esSuperAdmin
-                    ? ''
-                    : proyectoDocenciaInfo?.departamento || docenteEfectivo?.departamento || ''
-                }
+                departamentoFijo={esSuperAdmin ? '' : docente.departamento || ''}
               />
             )}
             {subTabAdmin === 'avisos' && <AdminAvisos />}

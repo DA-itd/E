@@ -1,5 +1,6 @@
 import { supabase } from './supabaseClient.js'
 import { canonizarDepartamento } from './reportes.js'
+import { esConvocatoriaExtemporanea, seleccionarConvocatoriaPrincipal } from './preregistroCursoMatch.js'
 
 export const ITD_DEPARTAMENTOS_CATALOGO = [
   'DEPARTAMENTO DE SISTEMAS Y COMPUTACION',
@@ -70,41 +71,245 @@ export const ESTADISTICAS_ESTATICAS_ITD = {
     nombre: 'ENERO 2027 (Intersemestral)',
     periodo1: '11 al 15 de enero de 2027',
     periodo2: '18 al 22 de enero de 2027',
-    horarioGeneral: '09:00 a 15:00 hrs (30 horas curriculares)',
-    modalidad: 'Presencial y en línea según aula asignada',
+    horarioGeneral: '09:00 a 15:00 hrs / 15:00 a 20:00 hrs (30 horas curriculares)',
+    modalidad: 'Presencial, Virtual o Mixta según aula asignada',
   },
 }
 
 /**
- * Consulta la base de datos de Supabase en vivo para obtener cursos y estadísticas reales
+ * Guía completa y actualizada de la plataforma de Actualización Docente ITD.
+ * Se comparte entre el servidor (Gemini) y el motor local para responder cualquier duda sobre la app.
  */
-export async function obtenerConocimientoEnVivo() {
+export const GUIA_COMPLETA_APP_ITD = `CONOCIMIENTO COMPLETO DE LA APLICACIÓN "ACTUALIZACIÓN DOCENTE ITD" (TecNM - Instituto Tecnológico de Durango):
+
+1. ACCESO E INICIO DE SESIÓN:
+   - Solo se permite el acceso con correo institucional @itdurango.edu.mx.
+   - Si el correo inicia sesión pero no aparece dado de alta en el catálogo de docentes, el usuario debe contactar a la Coordinación de Actualización Docente para ser registrado en "Gestión de Docentes".
+   - En la pantalla de inicio de sesión existe el botón público "Validar constancia" para verificar autenticidad por folio o QR sin iniciar sesión.
+
+2. MENÚ PRINCIPAL:
+   - Muestra tarjetas de actividad personal del docente (cursos realizados, constancias disponibles, horas acumuladas y cobertura), avisos institucionales, cintillo conmemorativo del mes, selector de modo Día/Noche, botón de "Otros años" (https://da-itd.github.io/B) y acceso al asistente AIBot.
+   - Secciones para docentes: "Inscripción a Cursos", "Historial de Cursos", "Descarga de Constancias" y "Preregistro de Curso".
+   - Secciones para administradores: "Panel de Administración" y acceso directo a "Análisis de Encuestas".
+
+3. INSCRIPCIÓN A CURSOS Y "MIS CURSOS":
+   - Flujo en 4 pasos: 1) Datos Personales (se confirman una vez por convocatoria vigente), 2) Selección de Cursos, 3) Confirmación, 4) Finalización.
+   - Solo se muestran cursos publicados (status = 'activo') de la convocatoria regular vigente. Los cursos en borrador o dirigidos/extemporáneos no aparecen en inscripción abierta.
+   - Cupo estándar por curso: 30 lugares. El sistema valida automáticamente que no haya empalme de horarios/fechas entre cursos seleccionados.
+   - En la pestaña "Mis cursos" el docente ve sus inscripciones vigentes, su folio personal (TNM-054-...), puede cancelar su inscripción o inscribirse a otro curso.
+
+4. PREREGISTRO DE CURSO Y CONVOCATORIAS EXTEMPORÁNEAS:
+   - Sirve para que docentes o instructores propongan un curso nuevo para impartir.
+   - Modalidad Regular: se elige Periodo 1 o Periodo 2 de la convocatoria activa, nombre del curso, objetivo, horario (09:00 A 15:00 HRS o 15:00 A 20:00 HRS), horas, modalidad (Presencial/Virtual/Mixta), lugar (debe iniciar con AULA, TALLER, SALA, LABORATORIO, EDIFICIO DE o AUDIOVISUAL), departamento destino, jefe/a de departamento y No. de Oficio.
+   - Modalidad Extemporánea (Cursos Dirigidos): mediante el botón "Proponer Extemporáneo" se registran cursos impartidos fuera del periodo regular (por ejemplo noviembre o diciembre) que administrativamente se integran al periodo inmediato siguiente (ej. Enero 2027). Al aprobarse, quedan como cursos dirigidos sin publicarse en la inscripción general.
+   - Expediente de 4 documentos por propuesta:
+     1) Oficio de Registro (generado automáticamente en PDF; editable con "Editar oficio").
+     2) Criterios de Evaluación del Instructor (cuestionario obligatorio dentro de la propuesta).
+     3) CVU del Instructor (archivo PDF máximo 3 MB).
+     4) Ficha Técnica (archivo PDF máximo 3 MB).
+   - Incluye plantillas descargables en blanco de CVU y Ficha Técnica, y el botón "Imprimir todos (4 docs)" que abre una vista previa unificada en pantalla (compatible con Safari/macOS sin bloqueos de popups) para imprimir, abrir o descargar.
+
+5. DESCARGA DE CONSTANCIAS, RECONOCIMIENTOS Y ENCUESTA DE OPINIÓN:
+   - REGLA DE PERIODOS: En el módulo "Descarga de Constancias" ÚNICAMENTE aparecen las constancias y reconocimientos de **Agosto 2026 en adelante**.
+   - Los periodos anteriores (**Enero 2026, 2025, 2024 y previos**) utilizaban un formato oficial distinto y se consultan/descargan exclusivamente en el repositorio histórico externo: https://da-itd.github.io/B (botón "Ir a constancias de otros años"). También pueden consultarse en el Kardex dentro de "Historial de Cursos".
+   - Cada periodo a partir de Agosto 2026 conserva su propio diseño/plantilla (por ejemplo Agosto 2026 vs Enero 2027) e incluye código QR oficial de verificación.
+   - REGLA DE ENCUESTA DE OPINIÓN: Para el periodo de Agosto 2026, la descarga está habilitada directamente teniendo la asistencia aprobada (la encuesta es opcional). A partir del siguiente periodo (Enero 2027 en adelante), será obligatorio tener asistencia aprobada Y encuesta de opinión contestada para desbloquear la descarga.
+   - RECONOCIMIENTOS DE INSTRUCTOR: Quienes impartieron un curso concluido (Agosto 2026 en adelante) ven la sección "Tus Reconocimientos como Instructor" al final de "Descarga de Constancias".
+
+6. HISTORIAL DE CURSOS Y KARDEX:
+   - En "Historial de Cursos" se muestran todos los cursos registrados del docente (activos e históricos multianuales) y se puede descargar el Kardex oficial en PDF.
+
+7. VALIDADOR OFICIAL DE CONSTANCIAS (QR / FOLIO):
+   - Escaneando el código QR de una constancia/reconocimiento (?validar=FOLIO) o abriendo el validador (#validar) desde el Login se verifica la autenticidad pública de cualquier folio (TNM-054-...).
+
+8. PANEL DE ADMINISTRACIÓN (según permisos asignados; "Administradores" es exclusivo de SuperAdmin):
+   - Asistencia y Asistencia (periodos anteriores): validación de asistencia aprobada de participantes.
+   - Preregistro: revisión de propuestas, edición de oficio, expediente de 4 docs y botón "Aprobar y crear curso" con sugerencia automática de folio y recuperación de folios liberados.
+   - Convocatorias y cursos: alta/edición de convocatorias regulares y extemporáneas, publicación de cursos (borrador vs activo), gestión de inscritos, recuperación del último curso eliminado y liberación de folios al borrar un curso.
+   - Buscar docente: consulta de historial, Kardex y emisión directa de constancias/reconocimientos.
+   - Constancias (cualquier docente): descarga sin restricción de periodo para soporte administrativo.
+   - Reportes: gráficas multianuales (2022–2026+) y descarga del reporte oficial "Evolución y Gráficas (PDF)" (exclusivo de administradores).
+   - Análisis de Encuestas, Reporte RH (incluye descarga masiva en ZIP), Programa Institucional, Proyectos Docencia, Avisos (banners globales), Respaldo y Limpieza, Gestión de Docentes, Gestión de Formatos (subir/administrar plantillas) y Recordatorios (WhatsApp).`;
+
+function normalizarTexto(texto) {
+  return String(texto || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+}
+
+function esAprobado(val) {
+  if (val === true || val === 1) return true
+  const s = String(val ?? '').toLowerCase().trim()
+  return s === 'true' || s === 'si' || s === 'sí' || s === '1' || s === 'aprobada' || s === 'acreditada'
+}
+
+function formatearPeriodoConvocatoria(conv) {
+  if (!conv) return 'Sin fechas definidas'
+  const partes = []
+  if (conv.periodo1_inicio && conv.periodo1_fin) {
+    partes.push(`Periodo 1: ${conv.periodo1_inicio} al ${conv.periodo1_fin}`)
+  }
+  if (conv.periodo2_inicio && conv.periodo2_fin) {
+    partes.push(`Periodo 2: ${conv.periodo2_inicio} al ${conv.periodo2_fin}`)
+  }
+  if (partes.length === 0 && (conv.fecha_inicio || conv.fecha_fin)) {
+    partes.push(`${conv.fecha_inicio || ''} al ${conv.fecha_fin || ''}`.trim())
+  }
+  return partes.join(' | ') || 'Sin fechas definidas'
+}
+
+function construirResumenParaIA({
+  convocatoriaActiva,
+  convocatoriasExtemporaneas,
+  cursos,
+  cursosActivos,
+  conteoTipo,
+  totalEncuestas,
+  cursosPorDepto,
+  misCursos,
+  misPreregistros,
+  misHistorialesCount,
+  docente,
+}) {
+  const lineas = []
+  lineas.push(`FECHA ACTUAL DEL SISTEMA: ${new Date().toISOString().slice(0, 10)}`)
+
+  if (convocatoriaActiva) {
+    lineas.push(
+      `CONVOCATORIA REGULAR ACTIVA EN SUPABASE: "${convocatoriaActiva.nombre}" (${formatearPeriodoConvocatoria(convocatoriaActiva)})`
+    )
+  } else {
+    lineas.push('CONVOCATORIA REGULAR ACTIVA EN SUPABASE: Ninguna marcada como activa en este momento.')
+  }
+
+  if (convocatoriasExtemporaneas.length > 0) {
+    lineas.push(
+      `CONVOCATORIAS EXTEMPORÁNEAS ACTIVAS (${convocatoriasExtemporaneas.length}): ` +
+        convocatoriasExtemporaneas.map((c) => `"${c.nombre}" (${formatearPeriodoConvocatoria(c)})`).join('; ')
+    )
+  } else {
+    lineas.push('CONVOCATORIAS EXTEMPORÁNEAS ACTIVAS: Ninguna en este momento.')
+  }
+
+  lineas.push(
+    `CURSOS EN BASE DE DATOS ACTUAL: ${cursos.length} cursos registrados (${cursosActivos.length} publicados/activos para inscripción, ${cursos.length - cursosActivos.length} en borrador/dirigidos). Distribución actual: ${conteoTipo.Docente || 0} Docente, ${conteoTipo.Profesional || 0} Profesional. Encuestas registradas en vista: ${totalEncuestas}.`
+  )
+
+  if (cursosActivos.length > 0) {
+    const muestra = cursosActivos.slice(0, 25).map((c) => {
+      const convNombre = c.convocatorias?.nombre ? ` [${c.convocatorias.nombre}]` : ''
+      return `- ${c.nombre} | Depto: ${c.departamento || 'General'} | Tipo: ${c.tipo || 'N/A'} | ${c.fecha_inicio || ''} a ${c.fecha_fin || ''} | ${c.horario || ''} | Instructor: ${c.instructor || 'Por asignar'}${convNombre}`
+    })
+    lineas.push(`MUESTRA DE CURSOS PUBLICADOS ACTUALMENTE (${cursosActivos.length} total):\n${muestra.join('\n')}`)
+  }
+
+  const resumenDeptos = Object.entries(cursosPorDepto)
+    .map(([depto, arr]) => `${depto}: ${arr.length}`)
+    .slice(0, 12)
+  if (resumenDeptos.length > 0) {
+    lineas.push(`CURSOS POR DEPARTAMENTO EN BD: ${resumenDeptos.join(' | ')}`)
+  }
+
+  if (docente) {
+    lineas.push(`DOCENTE EN SESIÓN: ${docente.nombre_completo || ''} (${docente.email || ''}), Depto: ${docente.departamento || 'N/A'}`)
+    if (misCursos.length > 0) {
+      lineas.push(
+        `INSCRIPCIONES DEL DOCENTE EN SESIÓN (${misCursos.length}): ` +
+          misCursos
+            .map((i) => `"${i.cursos?.nombre || 'Curso'}" (Folio: ${i.folio_personal || 'N/A'}, Estado: ${i.estado || 'activo'}, Asistencia aprobada: ${esAprobado(i.asistencia_aprobada) ? 'Sí' : 'Pendiente'}, Fechas: ${i.cursos?.fecha_inicio || ''} al ${i.cursos?.fecha_fin || ''})`)
+            .join('; ')
+      )
+    } else {
+      lineas.push('INSCRIPCIONES DEL DOCENTE EN SESIÓN: 0 inscripciones activas en la tabla actual.')
+    }
+
+    if (misPreregistros.length > 0) {
+      lineas.push(
+        `PREREGISTROS PROPUESTOS POR EL DOCENTE (${misPreregistros.length}): ` +
+          misPreregistros.map((p) => `"${p.curso}" (Estado: ${p.estado || 'pendiente'}, Periodo: ${p.periodo || 'N/A'})`).join('; ')
+      )
+    }
+    lineas.push(`REGISTROS HISTÓRICOS DEL DOCENTE (inscripciones_historial): ${misHistorialesCount}`)
+  }
+
+  return lineas.join('\n')
+}
+
+/**
+ * Consulta la base de datos de Supabase en vivo para obtener convocatorias, cursos,
+ * estadísticas reales y contexto personal del usuario en sesión.
+ */
+export async function obtenerConocimientoEnVivo(docente = null, _esAdmin = false) {
   try {
-    const [
-      { data: cursos, error: errCursos },
-      { data: convs, error: errConvs },
-      { data: encuestas, error: errEnc },
-    ] = await Promise.all([
+    const promesas = [
       supabase
         .from('cursos')
-        .select('id, nombre, folio, instructor, departamento, fecha_inicio, fecha_fin, hora_inicio, hora_fin, horario, tipo, cupo_max, status, lugar')
+        .select('id, nombre, folio, instructor, departamento, fecha_inicio, fecha_fin, horas, horario, tipo, cupo_max, status, lugar, convocatoria_id, convocatorias(id, nombre, mes, anio, activo)')
+        .order('fecha_inicio', { ascending: false })
         .limit(600),
       supabase
         .from('convocatorias')
         .select('*')
-        .eq('activo', true)
-        .order('fecha_inicio', { ascending: false }),
+        .order('fecha_inicio', { ascending: false })
+        .limit(20),
       supabase
         .from('vw_encuesta_base')
         .select('departamento, tipo_curso, genero')
         .limit(1000),
-    ])
+    ]
 
-    const cursosValidos = (!errCursos && cursos) ? cursos : []
-    const convActiva = (!errConvs && convs && convs.length > 0) ? convs[0] : null
+    if (docente?.id) {
+      promesas.push(
+        supabase
+          .from('inscripciones')
+          .select('id, estado, folio_personal, fecha_descarga, asistencia_aprobada, cursos(id, nombre, fecha_inicio, fecha_fin, horas, horario, tipo, departamento, convocatorias(nombre, mes, anio))')
+          .eq('docente_id', docente.id)
+          .neq('estado', 'cancelado')
+          .order('fecha_inscripcion', { ascending: false })
+      )
+      promesas.push(
+        supabase
+          .from('preregistro_cursos')
+          .select('id, curso, estado, periodo, fecha_inicio, fecha_fin, horario, oficio_no, folio_asignado, created_at')
+          .eq('docente_id', docente.id)
+          .order('created_at', { ascending: false })
+      )
+    } else {
+      promesas.push(Promise.resolve({ data: [] }))
+      promesas.push(Promise.resolve({ data: [] }))
+    }
 
-    let conteoTipo = { Profesional: 0, Docente: 0 }
-    let cursosPorDepto = {}
+    if (docente?.email) {
+      promesas.push(
+        supabase
+          .from('inscripciones_historial')
+          .select('id, curso, anio, folio_personal, fecha_curso_texto', { count: 'exact' })
+          .ilike('email', String(docente.email).trim())
+      )
+    } else {
+      promesas.push(Promise.resolve({ data: [], count: 0 }))
+    }
+
+    const [
+      { data: cursos, error: errCursos },
+      { data: convs, error: errConvs },
+      { data: encuestas, error: errEnc },
+      { data: misIns },
+      { data: misPrereg },
+      { data: misHist, count: misHistCount },
+    ] = await Promise.all(promesas)
+
+    const cursosValidos = (!errCursos && Array.isArray(cursos)) ? cursos : []
+    const convsTodas = (!errConvs && Array.isArray(convs)) ? convs : []
+    const convsActivas = convsTodas.filter((c) => c.activo === true)
+    const convActiva = seleccionarConvocatoriaPrincipal(convsActivas) || null
+    const convsExtemporaneas = convsActivas.filter((c) => esConvocatoriaExtemporanea(c))
+    const cursosActivos = cursosValidos.filter((c) => c.status === 'activo')
+
+    const conteoTipo = { Profesional: 0, Docente: 0 }
+    const cursosPorDepto = {}
     cursosValidos.forEach((c) => {
       const tipo = c.tipo === 'Docente' ? 'Docente' : 'Profesional'
       conteoTipo[tipo] = (conteoTipo[tipo] || 0) + 1
@@ -113,7 +318,7 @@ export async function obtenerConocimientoEnVivo() {
       cursosPorDepto[d].push(c)
     })
 
-    let conteoEncuestasPorDepto = {}
+    const conteoEncuestasPorDepto = {}
     if (!errEnc && encuestas) {
       encuestas.forEach((e) => {
         const d = canonizarDepartamento(e.departamento)
@@ -121,14 +326,41 @@ export async function obtenerConocimientoEnVivo() {
       })
     }
 
+    const misCursos = Array.isArray(misIns) ? misIns : []
+    const misPreregistros = Array.isArray(misPrereg) ? misPrereg : []
+    const totalHistUsuario = typeof misHistCount === 'number' ? misHistCount : (Array.isArray(misHist) ? misHist.length : 0)
+
+    const resumenParaIA = construirResumenParaIA({
+      convocatoriaActiva: convActiva,
+      convocatoriasExtemporaneas: convsExtemporaneas,
+      cursos: cursosValidos,
+      cursosActivos,
+      conteoTipo,
+      totalEncuestas: encuestas?.length || 0,
+      cursosPorDepto,
+      misCursos,
+      misPreregistros,
+      misHistorialesCount: totalHistUsuario,
+      docente,
+    })
+
     return {
       cursos: cursosValidos,
+      cursosActivos,
       convocatoriaActiva: convActiva,
+      convocatoriasActivas: convsActivas,
+      convocatoriasExtemporaneas: convsExtemporaneas,
       cursosPorDepto,
       conteoTipo: cursosValidos.length > 0 ? conteoTipo : { Profesional: 284, Docente: 110 },
       conteoEncuestasPorDepto,
-      totalCursos: cursosValidos.length || 394,
-      totalEncuestas: encuestas?.length || 616,
+      totalCursos: cursosValidos.length,
+      totalCursosActivos: cursosActivos.length,
+      totalEncuestas: encuestas?.length || ESTADISTICAS_ESTATICAS_ITD.totalEncuestas,
+      misCursos,
+      misPreregistros,
+      misHistoriales: Array.isArray(misHist) ? misHist : [],
+      misHistorialesCount: totalHistUsuario,
+      resumenParaIA,
     }
   } catch (error) {
     console.warn('Error obteniendo conocimiento en vivo de Supabase:', error)
@@ -136,79 +368,343 @@ export async function obtenerConocimientoEnVivo() {
   }
 }
 
+function detectarDepartamentoEnPregunta(p) {
+  if (p.includes('sistema') || p.includes('computac')) return 'DEPARTAMENTO DE SISTEMAS Y COMPUTACION'
+  if (p.includes('tierra')) return 'DEPARTAMENTO DE CIENCIAS DE LA TIERRA'
+  if (p.includes('industrial')) return 'DEPARTAMENTO DE INGENIERÍA INDUSTRIAL'
+  if (p.includes('electr')) return 'DEPARTAMENTO DE INGENIERÍAS ELÉCTRICA - ELECTRÓNICA'
+  if (p.includes('econom') || p.includes('administra')) return 'DEPARTAMENTO DE CIENCIAS ECONÓMICO ADMINISTRATIVAS'
+  if (p.includes('metal') || p.includes('mecanic')) return 'DEPARTAMENTO DE METAL-MECÁNICA'
+  if (p.includes('quimic') || p.includes('bioquim')) return 'DEPARTAMENTO DE INGENIERÍAS QUÍMICA-BIOQUÍMICA'
+  if (p.includes('basica')) return 'DEPARTAMENTO DE CIENCIAS BÁSICAS'
+  if (p.includes('posgrado') || p.includes('investigacion')) return 'DIVISION DE ESTUDIOS DE POSGRADO E INVESTIGACION'
+  if (p.includes('desarrollo academico')) return 'DEPARTAMENTO DE DESARROLLO ACADÉMICO'
+  return null
+}
+
 /**
- * Responde de forma precisa y contextual a cualquier pregunta institucional
+ * Responde de forma precisa y contextual a preguntas sobre toda la aplicación ITD.
  */
 export function responderPreguntaBaseDatos(preguntaRaw, liveData = null, opciones = {}) {
-  const p = (preguntaRaw || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
+  const p = normalizarTexto(preguntaRaw)
   const stats = ESTADISTICAS_ESTATICAS_ITD
   const esAdmin = Boolean(opciones?.esAdmin)
-  const deptoDocente = opciones?.docente?.departamento || opciones?.docenteDepartamento || 'tu departamento'
+  const docenteObj = opciones?.docente || null
+  const deptoDocente = docenteObj?.departamento || opciones?.docenteDepartamento || 'tu departamento'
 
-  // Si pregunta específicamente por "mi departamento" y tiene departamento registrado
-  if (p.includes('mi departamento') && deptoDocente && deptoDocente !== 'tu departamento') {
-    const cursosDepto = liveData?.cursosPorDepto?.[deptoDocente] || []
+  // 1. Consultas personales del usuario ("mis cursos", "mis inscripciones", "mis constancias", "mis propuestas")
+  if (
+    p.includes('mis cursos') ||
+    p.includes('mis inscripcion') ||
+    p.includes('estoy inscrito') ||
+    p.includes('en que cursos estoy') ||
+    p.includes('mis propuestas') ||
+    p.includes('mis preregistros') ||
+    p.includes('mi estatus')
+  ) {
+    const misCursos = liveData?.misCursos || []
+    const misPrereg = liveData?.misPreregistros || []
+    const histCount = liveData?.misHistorialesCount || 0
+
+    let texto = `👤 **Resumen Personal en la Plataforma (${docenteObj?.nombre_completo || 'Docente'}):**\n\n`
+    if (misCursos.length > 0) {
+      texto += `📚 **Inscripciones activas (${misCursos.length}):**\n`
+      texto += misCursos
+        .map((i, idx) => {
+          const estatusAsis = esAprobado(i.asistencia_aprobada) ? 'Asistencia acreditada' : 'Asistencia pendiente'
+          return `${idx + 1}. **${i.cursos?.nombre || 'Curso'}** — Folio \`${i.folio_personal || 'Sin folio'}\` · ${estatusAsis} (${i.cursos?.fecha_inicio || ''} al ${i.cursos?.fecha_fin || ''})`
+        })
+        .join('\n')
+      texto += '\n\n'
+    } else {
+      texto += `📚 **Inscripciones activas:** Actualmente no tienes inscripciones activas registradas.\n\n`
+    }
+
+    if (misPrereg.length > 0) {
+      texto += `✏️ **Tus propuestas de Preregistro (${misPrereg.length}):**\n`
+      texto += misPrereg
+        .map((pr, idx) => `${idx + 1}. **${pr.curso}** — Estado: **${pr.estado === 'aprobado' ? 'Aprobado' : 'En revisión'}** (${pr.periodo || 'Periodo registrado'})`)
+        .join('\n')
+      texto += '\n\n'
+    }
+
+    texto += `📜 **Historial registrado:** Cuentas con **${histCount}** registro(s) en el histórico institucional.\n\n`
+    texto += `💡 *Recuerda que en "Descarga de Constancias" solo aparecen las de Agosto 2026 en adelante; las anteriores están en Historial (Kardex) o en el repositorio histórico.*`
+
     return {
-      tipoRespuesta: 'mi_departamento',
-      texto: `🏢 **Información de tu Departamento (${deptoDocente}):**\n\n` +
-        (cursosDepto.length > 0
-          ? `Actualmente hay **${cursosDepto.length} cursos** asignados a tu área académica:\n\n` +
-            cursosDepto.map((c) => `• **${c.nombre_curso}** (${c.tipo_curso || 'Actualización'}) — *${c.modalidad || 'Presencial'}*`).join('\n')
-          : `Actualmente aún no hay cursos registrados para **${deptoDocente}** en el catálogo de esta convocatoria. Por favor mantente al tanto de la apertura de las nuevas fechas.`),
+      tipoRespuesta: 'personal',
+      texto,
+      rutaSugerida: misCursos.length > 0 ? 'mis-cursos' : 'inscripcion',
       sugerencias: [
-        '¿Aún no está abierta la nueva convocatoria?',
-        '¿Cuáles son las fechas de los cursos?',
-        '¿Cuántos cursos hay de tipo docente y profesional?',
+        '¿Cómo descargo mis constancias?',
+        '¿Qué convocatoria está vigente?',
+        '¿Cómo funciona el Preregistro?',
       ],
     }
   }
 
-  // 0. Convocatoria y Estado de Cursos (Aún no está abierta la nueva convocatoria / Aún no hay cursos registrados)
-  const esPreguntaDeptoEspecifico = p.includes('sistema') || p.includes('tierra') || p.includes('industrial') ||
-    p.includes('electr') || p.includes('econom') || p.includes('administra') || p.includes('metal') ||
-    p.includes('quimic') || p.includes('bioquim') || p.includes('basica')
+  // 2. Consultas sobre "mi departamento"
+  if (p.includes('mi departamento') && deptoDocente && deptoDocente !== 'tu departamento') {
+    const deptoCanon = canonizarDepartamento(deptoDocente)
+    const cursosDepto = (liveData?.cursosPorDepto?.[deptoCanon] || []).filter((c) => c.status !== 'borrador')
+    return {
+      tipoRespuesta: 'mi_departamento',
+      texto:
+        `🏢 **Información de tu Departamento (${deptoDocente}):**\n\n` +
+        (cursosDepto.length > 0
+          ? `Actualmente hay **${cursosDepto.length} curso(s) publicado(s)** asociados a tu área:\n\n` +
+            cursosDepto
+              .slice(0, 8)
+              .map((c) => `• **${c.nombre}** (${c.tipo || 'Actualización'} · ${c.horario || 'Horario por confirmar'} · ${c.lugar || 'Por definir'})`)
+              .join('\n')
+          : `Por ahora no hay cursos publicados específicamente para **${deptoDocente}** en la convocatoria vigente. También puedes revisar si hay cursos abiertos a todos los departamentos en **Inscripción a Cursos**.`),
+      rutaSugerida: 'inscripcion',
+      sugerencias: [
+        '¿Qué convocatoria está vigente?',
+        '¿Cuáles son las fechas de los cursos?',
+        '¿Cómo me inscribo a un curso?',
+      ],
+    }
+  }
 
+  // 3. Descarga de Constancias, Reconocimientos, Agosto 2026+, Enero 2026/anteriores y Encuesta de Opinión
   if (
-    !esPreguntaDeptoEspecifico && (
+    p.includes('constancia') ||
+    p.includes('reconocimiento') ||
+    p.includes('agosto 2026') ||
+    p.includes('enero 2026') ||
+    p.includes('otros anos') ||
+    p.includes('no aparece mi constancia') ||
+    p.includes('no me aparece') ||
+    p.includes('encuesta de opinion') ||
+    p.includes('desbloquear')
+  ) {
+    return {
+      tipoRespuesta: 'constancias_info',
+      texto:
+        `📜 **Descarga de Constancias, Reconocimientos y Reglas por Periodo:**\n\n` +
+        `1. **¿Qué constancias aparecen en esta app?**\n` +
+        `   En **"Descarga de Constancias"** solo aparecen tus cursos acreditados de **Agosto 2026 en adelante**.\n` +
+        `2. **¿Por qué no aparecen Enero 2026 o años anteriores (2025, 2024...)?**\n` +
+        `   Porque los periodos anteriores a Agosto 2026 tenían un **formato oficial distinto**. Si se descargaran aquí tomarían el diseño nuevo; por eso se consultan y descargan en el **Repositorio Histórico**: [https://da-itd.github.io/B](https://da-itd.github.io/B) (botón **"📜 Ir a constancias de otros años"**).\n` +
+        `3. **Formato propio por periodo:**\n` +
+        `   Cada periodo a partir de Agosto 2026 (por ejemplo **Agosto 2026** vs **Enero 2027**) conserva su propia plantilla y código QR de validación oficial.\n` +
+        `4. **Regla de la Encuesta de Opinión:**\n` +
+        `   • En **Agosto 2026**, puedes descargar tu constancia directamente con tu asistencia aprobada (la encuesta es opcional).\n` +
+        `   • **A partir del siguiente periodo (Enero 2027 en adelante)**, será obligatorio contar con **asistencia aprobada + encuesta contestada** para desbloquear la descarga.\n` +
+        `5. **Reconocimientos como Instructor:**\n` +
+        `   Si impartiste un curso concluido (Agosto 2026 en adelante), tu reconocimiento aparecerá automáticamente debajo de tus constancias.`,
+      rutaSugerida: 'constancias',
+      sugerencias: [
+        '¿Cómo valido una constancia con QR o folio?',
+        '¿Dónde veo mi Kardex e historial completo?',
+        'Ver mis cursos y estatus',
+      ],
+      widget: 'constancias_info',
+    }
+  }
+
+  // 4. Preregistro, Cursos Extemporáneos, Expediente de 4 Documentos e Impresión en Safari
+  if (
+    p.includes('preregistro') ||
+    p.includes('extemporane') ||
+    p.includes('proponer') ||
+    p.includes('impartir') ||
+    p.includes('curso dirigido') ||
+    p.includes('dirigidos') ||
+    p.includes('oficio') ||
+    p.includes('cvu') ||
+    p.includes('ficha tecnica') ||
+    p.includes('criterios') ||
+    p.includes('4 doc') ||
+    p.includes('imprimir todos') ||
+    p.includes('safari')
+  ) {
+    return {
+      tipoRespuesta: 'preregistro_info',
+      texto:
+        `✏️ **Preregistro de Cursos, Extemporáneos y Expediente (4 Documentos):**\n\n` +
+        `1. **Preregistro Regular:** Entra a **"Preregistro de Curso"** → **"+ Proponer nuevo curso"**. Elige Periodo 1 o Periodo 2, llena los datos del curso, lugar (iniciando con *AULA, TALLER, SALA, LABORATORIO, EDIFICIO DE* o *AUDIOVISUAL*) y sube en PDF el **CVU** y la **Ficha Técnica** (máx. 3 MB cada uno).\n` +
+        `2. **Cursos Extemporáneos (Dirigidos):** Si el curso se impartió fuera de fechas regulares (ej. noviembre o diciembre) pero administrativamente se registra en el periodo inmediato siguiente (ej. Enero 2027), usa el botón **"📌 Proponer Extemporáneo"** y selecciona la convocatoria extemporánea abierta. Al aprobarse, queda registrado como curso dirigido sin publicarse en inscripción abierta.\n` +
+        `3. **Los 4 Documentos del Expediente:**\n` +
+        `   • **1. Oficio de Registro** (generado en PDF; puedes ajustarlo con *"Editar oficio"*).\n` +
+        `   • **2. Criterios de Evaluación del Instructor** (cuestionario obligatorio dentro de tu propuesta).\n` +
+        `   • **3. CVU del Instructor** (PDF).\n` +
+        `   • **4. Ficha Técnica** (PDF).\n` +
+        `4. **Botón "Imprimir todos (4 docs)":** Abre una vista previa unificada dentro de la misma pantalla (compatible con Safari/macOS sin bloqueos) desde donde puedes imprimir o descargar el expediente completo en PDF.`,
+      rutaSugerida: 'preregistro',
+      sugerencias: [
+        '¿Qué convocatoria está vigente?',
+        '¿Cómo me inscribo a un curso?',
+        '¿Cómo descargo mis constancias?',
+      ],
+      widget: 'preregistro_info',
+    }
+  }
+
+  // 5. Historial y Kardex PDF
+  if (p.includes('kardex') || p.includes('historial')) {
+    return {
+      tipoRespuesta: 'historial_info',
+      texto:
+        `📊 **Historial de Cursos y Kardex Oficial en PDF:**\n\n` +
+        `En el módulo **"Historial de Cursos"** puedes consultar todos los cursos que has cursado en la plataforma (tanto del ciclo actual como registros históricos 2022–2026+).\n\n` +
+        `• En la parte superior derecha encontrarás el botón **"Descargar Kardex (PDF)"**, el cual genera al momento un documento institucional con membrete oficial del ITD y el listado completo de tus cursos y horas acumuladas.\n` +
+        `• Recuerda que si buscas descargar constancias individuales de periodos anteriores a Agosto 2026, el repositorio oficial es [https://da-itd.github.io/B](https://da-itd.github.io/B).`,
+      rutaSugerida: 'historial',
+      sugerencias: [
+        '¿Cómo descargo mis constancias?',
+        'Ver mis cursos y estatus',
+        '¿Qué convocatoria está vigente?',
+      ],
+    }
+  }
+
+  // 6. Validador de Constancias (QR / Folio)
+  if (p.includes('validar') || p.includes('validador') || p.includes('autenticidad') || p.includes('qr') || p.includes('folio personal')) {
+    return {
+      tipoRespuesta: 'validador_info',
+      texto:
+        `🔍 **Validador Oficial de Constancias y Reconocimientos (QR / Folio):**\n\n` +
+        `Todas las constancias y reconocimientos emitidos cuentan con un **folio único** (\`TNM-054-...\`) y un **código QR de verificación**.\n\n` +
+        `• **Escaneando el QR:** Lleva directamente a la página pública de verificación oficial sin necesidad de iniciar sesión.\n` +
+        `• **Verificación manual:** Desde la pantalla inicial (Login) puedes abrir **"Validar constancia"** e ingresar el folio para confirmar nombre del docente, curso, fechas, horas y departamento.`,
+      sugerencias: [
+        '¿Cómo descargo mis constancias?',
+        '¿Dónde veo mi Kardex e historial completo?',
+      ],
+    }
+  }
+
+  // 7. Administración, permisos, liberación de folios y módulos admin
+  if (
+    p.includes('administracion') ||
+    p.includes('modulo') && p.includes('admin') ||
+    p.includes('liberar folio') ||
+    p.includes('folio liberado') ||
+    p.includes('reporte rh') ||
+    p.includes('zip') ||
+    p.includes('recordatorio') ||
+    p.includes('whatsapp') ||
+    p.includes('formato') && p.includes('admin') ||
+    p.includes('permiso')
+  ) {
+    if (!esAdmin) {
+      return {
+        tipoRespuesta: 'admin_restringido',
+        texto:
+          `⚙️ **Módulos de Administración:**\n\n` +
+          `Las herramientas de administración (aprobación de preregistros, gestión de convocatorias, asistencia, descarga de reportes PDF/ZIP y alta de docentes) son exclusivas del personal autorizado de **Desarrollo Académico / Administración**.\n\n` +
+          `Si necesitas soporte con un folio, alta de correo o un reporte oficial, puedes acudir directamente a la oficina de **Actualización Docente del ITD**.`,
+        sugerencias: [
+          '¿Cómo me inscribo a un curso?',
+          '¿Cómo descargo mis constancias?',
+          '¿Cómo funciona el Preregistro?',
+        ],
+      }
+    }
+
+    return {
+      tipoRespuesta: 'admin_guia',
+      texto:
+        `⚙️ **Guía del Panel de Administración:**\n\n` +
+        `• **Asistencia / Periodos anteriores:** Validar asistencia aprobada de docentes para habilitar constancias.\n` +
+        `• **Preregistro:** Revisar propuestas enviadas, editar oficio, ver/imprimir los 4 documentos y pulsar **"Aprobar y crear curso"** (muestra folios liberados disponibles para reutilizar).\n` +
+        `• **Convocatorias y cursos:** Crear convocatorias regulares y **extemporáneas**, publicar cursos (*activo*) o dejarlos en *borrador* (dirigidos), gestionar inscritos, deshacer el último curso eliminado y liberar folios al eliminar.\n` +
+        `• **Buscar docente / Constancias:** Consultar historial, Kardex y generar constancias/reconocimientos de cualquier periodo.\n` +
+        `• **Reportes y Análisis de Encuestas:** Gráficas multianuales, descarga de **"Evolución y Gráficas (PDF)"** y **Reporte RH** con exportación masiva en ZIP.\n` +
+        `• **Configuración:** Gestión de Docentes, Gestión de Formatos (plantillas CVU/Ficha), Avisos globales, Respaldo y Limpieza, Recordatorios (WhatsApp) y Administradores (SuperAdmin).`,
+      rutaSugerida: 'administracion',
+      sugerencias: [
+        '¿Cómo descargo el reporte de evolución en PDF?',
+        '¿Cómo funcionan las convocatorias extemporáneas?',
+        'Ver métricas demográficas',
+      ],
+    }
+  }
+
+  // 8. Convocatoria vigente y estado de cursos (usando datos en vivo reales)
+  const deptoPregunta = detectarDepartamentoEnPregunta(p)
+  if (
+    !deptoPregunta &&
+    (p.includes('convocatoria') ||
       p.includes('abierta') ||
       p.includes('abierto') ||
       p.includes('disponible') ||
       p.includes('registrado') ||
-      p.includes('nueva convocatoria') ||
       p.includes('no hay cursos') ||
       p.includes('no esta abierta') ||
       p.includes('aun no') ||
       p.includes('cuando abre') ||
-      p.includes('abrir') ||
       p.includes('hay cursos') ||
       p.includes('que cursos hay') ||
       p.includes('cuales cursos hay') ||
       p.includes('oferta de cursos') ||
-      p.includes('puedo inscribirme')
-    )
+      p.includes('puedo inscribirme'))
   ) {
+    const convActiva = liveData?.convocatoriaActiva
+    const convsExt = liveData?.convocatoriasExtemporaneas || []
+    const cursosActivos = liveData?.cursosActivos || []
+
+    if (convActiva || convsExt.length > 0 || cursosActivos.length > 0) {
+      let texto = `📢 **Estado Real de la Convocatoria y Cursos en Vivo:**\n\n`
+      if (convActiva) {
+        texto += `• ✅ **Convocatoria Regular Activa:** **${convActiva.nombre}**\n`
+        texto += `• 📅 **Fechas:** ${formatearPeriodoConvocatoria(convActiva)}\n`
+      } else {
+        texto += `• ℹ️ **Convocatoria Regular:** No hay una convocatoria regular marcada como activa en este momento.\n`
+      }
+
+      if (convsExt.length > 0) {
+        texto += `• 📌 **Convocatorias Extemporáneas abiertas (${convsExt.length}):** ${convsExt.map((c) => `**${c.nombre}**`).join(', ')} *(para registro de cursos dirigidos en Preregistro)*.\n`
+      }
+
+      if (cursosActivos.length > 0) {
+        texto += `• 📚 **Cursos publicados para inscripción abierta:** **${cursosActivos.length} curso(s)** disponible(s).\n\n`
+        texto += cursosActivos
+          .slice(0, 6)
+          .map((c, idx) => `${idx + 1}. **${c.nombre}** — *${c.departamento || 'General'}* (${c.fecha_inicio || ''} al ${c.fecha_fin || ''}, ${c.horario || 'horario por definir'})`)
+          .join('\n')
+        if (cursosActivos.length > 6) {
+          texto += `\n\n*...y ${cursosActivos.length - 6} curso(s) más en la pestaña "Inscripción a Cursos".*`
+        }
+      } else {
+        texto += `• 📚 **Cursos publicados para inscripción abierta:** Todavía no hay cursos publicados con estatus *activo* para inscripción abierta (pueden estar en fase de preregistro o borrador).\n`
+      }
+
+      return {
+        tipoRespuesta: 'estado_convocatoria',
+        texto,
+        rutaSugerida: cursosActivos.length > 0 ? 'inscripcion' : 'preregistro',
+        sugerencias: [
+          'Cursos por departamento',
+          '¿Cómo funciona el Preregistro y Extemporáneos?',
+          '¿Cómo me inscribo a un curso?',
+          '¿Cómo descargo mis constancias?',
+        ],
+        widget: 'convocatoria',
+      }
+    }
+
     return {
       tipoRespuesta: 'estado_convocatoria',
-      texto: `📢 **Estado de la Convocatoria y Cursos Registrados:**\n\n` +
-        `Actualmente **aún no está abierta la nueva convocatoria** (o aún no hay cursos registrados para este nuevo ciclo en la plataforma de Actualización Docente).\n\n` +
-        `• 🏛️ **Fase Institucional:** La Coordinación de Desarrollo Académico se encuentra en la etapa de planeación, recepción de propuestas de instructores y validación de temarios con las jefaturas de departamento.\n` +
-        `• 📅 **Periodo estimado de realización:** Las sesiones se programan habitualmente en las semanas intersemestrales (enero o junio-agosto) de 09:00 a 15:00 hrs (30 horas curriculares acreditables ante TecNM).\n` +
-        `• 🔔 **Apertura de inscripciones:** En cuanto la convocatoria sea publicada oficialmente, se enviará una notificación por correo institucional y podrás seleccionar tus cursos en la pestaña **Inscripción a Cursos**.\n` +
-        `• 📚 **¿Qué puedes consultar mientras tanto?**\n` +
-        `  1. Puedes revisar tus cursos acreditados y descargar constancias en **Histórico y Constancias**.\n` +
-        `  2. Puedes preguntarme por la oferta curricular habitual de tu departamento (ejemplo: *"Cursos de Sistemas"* o *"Cursos de Industrial"*).\n` +
-        `  3. Puedes solicitarme reportes, estadísticas 2022-2026 o realizarme cualquier pregunta general pedagógica o técnica.`,
+      texto:
+        `📢 **Estado de la Convocatoria y Cursos Registrados:**\n\n` +
+        `Actualmente **no hay una convocatoria activa publicada** con cursos abiertos para inscripción en este instante.\n\n` +
+        `• 📅 **Periodos habituales ITD / TecNM:** Enero y Junio-Agosto, con sesiones de 30 horas curriculares.\n` +
+        `• ✏️ **Preregistro:** Si la Coordinación abre convocatoria regular o extemporánea, podrás enviar tu propuesta en **Preregistro de Curso**.\n` +
+        `• 📜 **Mientras tanto:** Puedes revisar tu **Historial / Kardex** y descargar tus constancias de **Agosto 2026 en adelante** en **Descarga de Constancias**.`,
+      rutaSugerida: 'preregistro',
       sugerencias: [
-        'Cursos por departamento',
         '¿Cuáles son las fechas estimadas de los periodos?',
-        '¿Cómo descargo el reporte en PDF?',
-        '¿Cuántos cursos hay de tipo docente y profesional?',
+        '¿Cómo descargo mis constancias?',
+        'Cursos por departamento',
       ],
       widget: 'convocatoria',
     }
   }
 
-  // 1. Fechas de cursos y convocatoria
+  // 9. Fechas de cursos y convocatoria
   if (
     p.includes('fecha') ||
     p.includes('cuando empieza') ||
@@ -217,119 +713,147 @@ export function responderPreguntaBaseDatos(preguntaRaw, liveData = null, opcione
     p.includes('horario') ||
     p.includes('calendario')
   ) {
-    const conv = liveData?.convocatoriaActiva || stats.convocatoriaActual
+    const conv = liveData?.convocatoriaActiva
+    const convsExt = liveData?.convocatoriasExtemporaneas || []
+
+    if (conv) {
+      return {
+        tipoRespuesta: 'fechas',
+        texto:
+          `📅 **Fechas de la Convocatoria Vigente:**\n\n` +
+          `• **Convocatoria Activa:** **${conv.nombre}**\n` +
+          (conv.periodo1_inicio ? `• **Periodo 1:** ${conv.periodo1_inicio} al ${conv.periodo1_fin}\n` : '') +
+          (conv.periodo2_inicio ? `• **Periodo 2:** ${conv.periodo2_inicio} al ${conv.periodo2_fin}\n` : '') +
+          (!conv.periodo1_inicio && conv.fecha_inicio ? `• **Rango general:** ${conv.fecha_inicio} al ${conv.fecha_fin}\n` : '') +
+          `• **Horarios estándar:** \`09:00 A 15:00 HRS\` o \`15:00 A 20:00 HRS\` (30 horas curriculares).\n` +
+          (convsExt.length > 0
+            ? `\n📌 **Convocatorias Extemporáneas activas:** ${convsExt.map((c) => `**${c.nombre}** (${formatearPeriodoConvocatoria(c)})`).join(' · ')}`
+            : ''),
+        rutaSugerida: 'inscripcion',
+        sugerencias: [
+          '¿Qué cursos hay disponibles?',
+          '¿Cómo me inscribo a un curso?',
+          '¿Cómo funciona el Preregistro?',
+        ],
+        widget: 'convocatoria',
+      }
+    }
+
     return {
       tipoRespuesta: 'fechas',
-      texto: `📅 **Fechas y Periodos de Cursos de Actualización Docente ITD:**\n\n` +
-        `*(Aviso: Actualmente aún no está abierta la nueva convocatoria formal en el sistema; estos son los periodos y horarios habituales de referencia del calendario oficial TecNM / ITD)*:\n\n` +
-        `• **Convocatoria de Referencia:** ${conv.nombre || 'Intersemestral Enero'}\n` +
-        `• **Periodo 1 (Semana 1):** 11 al 15 de enero de 2027\n` +
-        `• **Periodo 2 (Semana 2):** 18 al 22 de enero de 2027\n` +
-        `• **Horario habitual de sesiones:** 09:00 a 15:00 hrs (total 30 horas acreditables con valor curricular ante TecNM).\n\n` +
-        `Todos los cursos se imparten en las instalaciones del Instituto Tecnológico de Durango (laboratorios y aulas de los departamentos oferentes) y en modalidades híbrida/en línea según la ficha del curso.\n\n` +
-        `En cuanto Desarrollo Académico publique formalmente las fechas definitivas, se habilitará la inscripción en el menú principal.`,
+      texto:
+        `📅 **Fechas y Periodos de Cursos de Actualización Docente ITD:**\n\n` +
+        `• **Convocatoria de Referencia:** ${stats.convocatoriaActual.nombre}\n` +
+        `• **Periodo 1:** ${stats.convocatoriaActual.periodo1}\n` +
+        `• **Periodo 2:** ${stats.convocatoriaActual.periodo2}\n` +
+        `• **Horarios habituales:** ${stats.convocatoriaActual.horarioGeneral}\n\n` +
+        `Las modalidades pueden ser Presencial, Virtual o Mixta según la ficha técnica de cada curso.`,
+      rutaSugerida: 'inscripcion',
       sugerencias: [
-        '¿Está abierta la nueva convocatoria?',
-        '¿Qué cursos se ofrecen para mi departamento?',
-        '¿Cuántos cursos hay de tipo docente y profesional?',
-        '¿Cómo descargo el reporte en PDF?',
+        '¿Qué convocatoria está vigente?',
+        '¿Cómo me inscribo a un curso?',
+        'Cursos por departamento',
       ],
       widget: 'convocatoria',
     }
   }
 
-  // 2. Cursos para determinado departamento
+  // 10. Cursos para determinado departamento
   if (
-    p.includes('departamento') &&
-    (p.includes('ofrece') || p.includes('que curso') || p.includes('cuales cursos') || p.includes('para') || p.includes('tienen') || p.includes('sistemas') || p.includes('industrial') || p.includes('tierra') || p.includes('quimica') || p.includes('electrica') || p.includes('metal'))
+    deptoPregunta ||
+    (p.includes('departamento') &&
+      (p.includes('ofrece') || p.includes('que curso') || p.includes('cuales cursos') || p.includes('para') || p.includes('tienen')))
   ) {
-    let deptoEncontrado = null
-    if (p.includes('sistema') || p.includes('computac')) deptoEncontrado = 'DEPARTAMENTO DE SISTEMAS Y COMPUTACION'
-    else if (p.includes('tierra')) deptoEncontrado = 'DEPARTAMENTO DE CIENCIAS DE LA TIERRA'
-    else if (p.includes('industrial')) deptoEncontrado = 'DEPARTAMENTO DE INGENIERÍA INDUSTRIAL'
-    else if (p.includes('electr')) deptoEncontrado = 'DEPARTAMENTO DE INGENIERÍAS ELÉCTRICA - ELECTRÓNICA'
-    else if (p.includes('econom') || p.includes('administra')) deptoEncontrado = 'DEPARTAMENTO DE CIENCIAS ECONÓMICO ADMINISTRATIVAS'
-    else if (p.includes('metal') || p.includes('mecanic')) deptoEncontrado = 'DEPARTAMENTO DE METAL-MECÁNICA'
-    else if (p.includes('quimic') || p.includes('bioquim')) deptoEncontrado = 'DEPARTAMENTO DE INGENIERÍAS QUÍMICA-BIOQUÍMICA'
-    else if (p.includes('basica')) deptoEncontrado = 'DEPARTAMENTO DE CIENCIAS BÁSICAS'
+    if (deptoPregunta) {
+      const claveDepto = canonizarDepartamento(deptoPregunta)
+      const cursosDepto = (liveData?.cursos || []).filter(
+        (c) =>
+          c.status !== 'borrador' &&
+          (canonizarDepartamento(c.departamento) === claveDepto ||
+            canonizarDepartamento(c.departamento).includes(deptoPregunta.replace('DEPARTAMENTO DE ', '')))
+      )
 
-    if (deptoEncontrado) {
-      let listaCursos = []
-      if (liveData?.cursos) {
-        listaCursos = liveData.cursos.filter((c) =>
-          canonizarDepartamento(c.departamento).includes(deptoEncontrado.replace('DEPARTAMENTO DE ', ''))
-        )
-      }
+      if (liveData) {
+        const muestra = cursosDepto.slice(0, 8)
+        const detalleCursos =
+          muestra.length > 0
+            ? muestra
+                .map(
+                  (c, i) =>
+                    `**${i + 1}. ${c.nombre}**\n   • Instructor: ${c.instructor || 'Por asignar'} | Tipo: ${c.tipo || 'Profesional'} | ${c.horas || 30} hrs\n   • Fechas: ${c.fecha_inicio || 'Por definir'} al ${c.fecha_fin || 'Por definir'} | Horario: ${c.horario || 'Por definir'} | Cupo: ${c.cupo_max || 30}`
+                )
+                .join('\n\n')
+            : `No hay cursos publicados actualmente para el **${deptoPregunta}** en el catálogo en vivo.`
 
-      const totalDept = listaCursos.length || 27
-      const muestra = listaCursos.slice(0, 5)
-
-      let detalleCursos = muestra.map((c, i) =>
-        `**${i + 1}. ${c.nombre}**\n   • Instructor: ${c.instructor || 'Por asignar'}\n   • Tipo: ${c.tipo || 'Profesional'} | Horas: ${c.horas || 30} hrs\n   • Fechas: ${c.fecha_inicio || '11/01/2027'} al ${c.fecha_fin || '22/01/2027'} | Cupo: ${c.cupo_max || 30}`
-      ).join('\n\n')
-
-      if (!detalleCursos) {
-        detalleCursos = `• **Curso - Taller Git, GitHub y Control de Versiones** (Instructor: Sergio Valdez Hernández, 30 hrs)\n• **Desarrollo de Software Seguro y APIs REST** (30 hrs)\n• **Inteligencia Artificial Aplicada a la Docencia** (30 hrs)\n• **Metodologías Ágiles para Proyectos Académicos** (30 hrs)`
+        return {
+          tipoRespuesta: 'cursos_depto',
+          texto:
+            `🏢 **Cursos para el ${deptoPregunta}:**\n\n` +
+            `Se encontraron **${cursosDepto.length} curso(s) publicado(s)** en la base de datos en vivo:\n\n` +
+            detalleCursos,
+          rutaSugerida: 'inscripcion',
+          sugerencias: [
+            '¿Qué convocatoria está vigente?',
+            '¿Cómo me inscribo a un curso?',
+            'Ver métricas demográficas',
+          ],
+          depto: deptoPregunta,
+          widget: 'cursos_depto',
+        }
       }
 
       return {
         tipoRespuesta: 'cursos_depto',
-        texto: `🏢 **Cursos para el ${deptoEncontrado}:**\n\n` +
-          `En el catálogo institucional se registran **${totalDept} cursos** asociados a este departamento. Aquí tienes los más destacados:\n\n` +
-          detalleCursos + `\n\n` +
-          `💡 *Puedes inscribirte a cualquiera de estos cursos desde la pestaña "Inscripción a Cursos" en tu menú.*`,
-        sugerencias: [
-          'Ver cursos de otro departamento',
-          '¿Cuántos cursos hay de tipo docente y profesional?',
-          'Fechas de los cursos',
-        ],
-        depto: deptoEncontrado,
-        widget: 'cursos_depto',
+        texto:
+          `🏢 **Consulta de Cursos para ${deptoPregunta}:**\n\n` +
+          `Puedes consultar los cursos publicados y sus horarios disponibles directamente en la sección **Inscripción a Cursos → Paso 2 (Selección de cursos)**.`,
+        rutaSugerida: 'inscripcion',
+        sugerencias: ['¿Qué convocatoria está vigente?', '¿Cómo me inscribo a un curso?'],
       }
-    } else {
-      return {
-        tipoRespuesta: 'deptos_lista',
-        texto: `🏢 **Oferta de cursos por Departamento Académico del ITD:**\n\n` +
-          `En la base de datos institucional se ofrecen cursos para todos los departamentos:\n\n` +
-          `1. **Sistemas y Computación** (49 cursos ofrecidos)\n` +
-          `2. **Ciencias de la Tierra** (43 cursos ofrecidos)\n` +
-          `3. **Ingeniería Industrial** (34 cursos ofrecidos)\n` +
-          `4. **Metal-Mecánica** (26 cursos ofrecidos)\n` +
-          `5. **Ingenierías Eléctrica - Electrónica** (23 cursos ofrecidos)\n` +
-          `6. **Ciencias Económico Administrativas** (21 cursos ofrecidos)\n` +
-          `7. **Ingenierías Química-Bioquímica** (19 cursos ofrecidos)\n` +
-          `8. **Ciencias Básicas** (18 cursos ofrecidos)\n` +
-          `9. **Desarrollo Académico** (21 cursos de formación docente transversal)\n\n` +
-          `¿De qué departamento en específico te gustaría ver los cursos e instructores?`,
-        sugerencias: [
-          'Cursos de Sistemas y Computación',
-          'Cursos de Ingeniería Industrial',
-          'Cursos de Ciencias de la Tierra',
-        ],
-      }
+    }
+
+    return {
+      tipoRespuesta: 'deptos_lista',
+      texto:
+        `🏢 **Oferta de Cursos por Departamento Académico del ITD:**\n\n` +
+        `1. **Sistemas y Computación**\n` +
+        `2. **Ciencias de la Tierra**\n` +
+        `3. **Ingeniería Industrial**\n` +
+        `4. **Metal-Mecánica**\n` +
+        `5. **Ingenierías Eléctrica - Electrónica**\n` +
+        `6. **Ciencias Económico Administrativas**\n` +
+        `7. **Ingenierías Química-Bioquímica**\n` +
+        `8. **Ciencias Básicas**\n` +
+        `9. **Desarrollo Académico**\n` +
+        `10. **División de Estudios de Posgrado e Investigación**\n\n` +
+        `¿De qué departamento te gustaría consultar los cursos registrados en vivo?`,
+      sugerencias: [
+        'Cursos de Sistemas y Computación',
+        'Cursos de Ingeniería Industrial',
+        'Cursos de Ciencias de la Tierra',
+      ],
     }
   }
 
-  // 3. Cuántos cursos hay de tipo docente y profesional
+  // 11. Cuántos cursos hay de tipo docente y profesional
   if (
     (p.includes('cuanto') || p.includes('cuantos') || p.includes('total')) &&
     (p.includes('tipo') || p.includes('docente y profesional') || p.includes('profesional') || p.includes('formacion docente'))
   ) {
     const total = liveData?.totalCursos || stats.totalCursosCatalogo
-    const prof = liveData?.conteoTipo?.Profesional || stats.cursosTipoProfesional
-    const doc = liveData?.conteoTipo?.Docente || stats.cursosTipoDocente
-
-    const pctProf = ((prof / total) * 100).toFixed(1)
-    const pctDoc = ((doc / total) * 100).toFixed(1)
+    const prof = liveData?.conteoTipo?.Profesional ?? stats.cursosTipoProfesional
+    const doc = liveData?.conteoTipo?.Docente ?? stats.cursosTipoDocente
+    const div = total > 0 ? total : 1
+    const pctProf = ((prof / div) * 100).toFixed(1)
+    const pctDoc = ((doc / div) * 100).toFixed(1)
 
     return {
       tipoRespuesta: 'tipo_cursos',
-      texto: `📚 **Distribución de Cursos por Tipo en la Base de Datos ITD:**\n\n` +
-        `En el sistema se tienen registrados un total de **${total} cursos**, clasificados según la normativa del TecNM en dos vertientes:\n\n` +
+      texto:
+        `📚 **Distribución de Cursos por Tipo en la Base de Datos ITD:**\n\n` +
+        `Se registran **${total} cursos** clasificados en dos vertientes:\n\n` +
         `• 🛠️ **Actualización Profesional:** **${prof} cursos** (${pctProf}%)\n` +
-        `  *Enfocados en competencias disciplinares técnicas, software especializado, laboratorio y actualización de especialidad.*\n\n` +
-        `• 🎓 **Formación Docente:** **${doc} cursos** (${pctDoc}%)\n` +
-        `  *Orientados a estrategias pedagógicas, didáctica en el aula, competencias digitales de enseñanza y tutoría.*`,
+        `• 🎓 **Formación Docente:** **${doc} cursos** (${pctDoc}%)`,
       sugerencias: [
         '¿Cuántas mujeres y hombres participan?',
         '¿Qué departamento participa más?',
@@ -339,30 +863,17 @@ export function responderPreguntaBaseDatos(preguntaRaw, liveData = null, opcione
     }
   }
 
-  // 4. Cuántas mujeres y hombres participan (desglose de género)
-  if (
-    p.includes('mujer') ||
-    p.includes('mujeres') ||
-    p.includes('hombre') ||
-    p.includes('hombres') ||
-    p.includes('genero') ||
-    p.includes('demografia') ||
-    p.includes('sexo')
-  ) {
+  // 12. Desglose de género
+  if (p.includes('mujer') || p.includes('hombre') || p.includes('genero') || p.includes('sexo')) {
     const gen = stats.generoParticipantes
     const plant = stats.generoPlantilla
-
     return {
       tipoRespuesta: 'genero',
-      texto: `👥 **Participación por Género en el Sistema ITD:**\n\n` +
-        `De acuerdo a la base de datos de Desarrollo Académico y el panel institucional de métricas demográficas:\n\n` +
-        `📊 **Docentes Participantes en Cursos (${stats.docentesParticipantes} activos):**\n` +
-        `• 👩 **Mujeres:** **${gen.mujeres} docentes** (${gen.porcentajeMujeres}%)\n` +
-        `• 👨 **Hombres:** **${gen.hombres} docentes** (${gen.porcentajeHombres}%)\n\n` +
-        `🏛️ **Plantilla Total Institucional (340 profesores):**\n` +
-        `• 👩 **Mujeres en plantilla:** **${plant.mujeres}** (${plant.porcentajeMujeres}%)\n` +
-        `• 👨 **Hombres en plantilla:** **${plant.hombres}** (${plant.porcentajeHombres}%)\n\n` +
-        `Existe un balance equitativo con alta participación de académicas en áreas de ingeniería y ciencias económico-administrativas.`,
+      texto:
+        `👥 **Participación por Género en el Sistema ITD:**\n\n` +
+        `• 👩 **Mujeres participantes:** **${gen.mujeres} docentes** (${gen.porcentajeMujeres}%)\n` +
+        `• 👨 **Hombres participantes:** **${gen.hombres} docentes** (${gen.porcentajeHombres}%)\n\n` +
+        `🏛️ **Plantilla Total (${stats.plantillaTotal} profesores):** ${plant.mujeres} mujeres (${plant.porcentajeMujeres}%) y ${plant.hombres} hombres (${plant.porcentajeHombres}%).`,
       sugerencias: [
         'Ver métricas demográficas',
         '¿Cuántos docentes no participan en ningún curso?',
@@ -372,36 +883,28 @@ export function responderPreguntaBaseDatos(preguntaRaw, liveData = null, opcione
     }
   }
 
-  // 5. Qué departamento participa más en encuestas
-  if (
-    p.includes('encuesta') ||
-    p.includes('evaluacion') ||
-    p.includes('satisfaccion')
-  ) {
+  // 13. Qué departamento participa más en encuestas
+  if (p.includes('encuesta') || p.includes('satisfaccion')) {
     const topEnc = stats.rankingEncuestasDeptos
     return {
       tipoRespuesta: 'encuestas',
-      texto: `📋 **Participación por Departamento en Encuestas de Opinión y Evaluación:**\n\n` +
-        `Con un registro de **${stats.totalEncuestas} encuestas contestadas** en el sistema (*ITD-AD-FO-01 / ITD-AD-FO-09*):\n\n` +
-        `🥇 **Departamento con mayor participación:**\n` +
-        `• **${topEnc[0].nombre}** con **${topEnc[0].total} encuestas** (${topEnc[0].porcentaje}% del total institucional).\n\n` +
-        `🥈 **Segundo lugar:**\n` +
-        `• **${topEnc[1].nombre}** con **${topEnc[1].total} encuestas** (${topEnc[1].porcentaje}%).\n\n` +
-        `🥉 **Tercer lugar:**\n` +
-        `• **${topEnc[2].nombre}** con **${topEnc[2].total} encuestas** (${topEnc[2].porcentaje}%).\n\n` +
-        `4. **${topEnc[3].nombre}**: ${topEnc[3].total} encuestas\n` +
-        `5. **${topEnc[4].nombre}**: ${topEnc[4].total} encuestas\n\n` +
-        `⭐ **Satisfacción promedio general:** **${stats.satisfaccionPromedioEncuestas} / 5.00** puntos (Nivel Excelente). Impacto en el aula: **${stats.impactoEnAulaPromedio} / 5.00**.`,
+      texto:
+        `📋 **Participación por Departamento en Encuestas de Opinión:**\n\n` +
+        `Con un acumulado histórico de **${liveData?.totalEncuestas || stats.totalEncuestas} encuestas** evaluadas:\n\n` +
+        `1. 🥇 **${topEnc[0].nombre}**: ${topEnc[0].total} (${topEnc[0].porcentaje}%)\n` +
+        `2. 🥈 **${topEnc[1].nombre}**: ${topEnc[1].total} (${topEnc[1].porcentaje}%)\n` +
+        `3. 🥉 **${topEnc[2].nombre}**: ${topEnc[2].total} (${topEnc[2].porcentaje}%)\n\n` +
+        `⭐ **Satisfacción promedio:** **${stats.satisfaccionPromedioEncuestas} / 5.00** · Impacto en el aula: **${stats.impactoEnAulaPromedio} / 5.00**.`,
       sugerencias: [
+        '¿Cómo descargo mis constancias?',
         '¿Qué departamento participa más en cursos?',
-        '¿Cuántas mujeres y hombres participan?',
-        'Ver reporte de encuestas completo',
+        'Ver métricas demográficas',
       ],
       widget: 'ranking_encuestas',
     }
   }
 
-  // 6. Qué departamento participa más (en cursos / general)
+  // 14. Qué departamento participa más en cursos
   if (
     (p.includes('departamento') && (p.includes('participa mas') || p.includes('mas participa') || p.includes('mayor participacion') || p.includes('ranking'))) ||
     p.includes('quien participa mas')
@@ -409,404 +912,181 @@ export function responderPreguntaBaseDatos(preguntaRaw, liveData = null, opcione
     const topC = stats.rankingCursosDeptos
     return {
       tipoRespuesta: 'ranking_departamentos',
-      texto: `🏆 **Departamentos con Mayor Participación Institucional en el ITD:**\n\n` +
-        `1. 🥇 **${topC[0].nombre}**: 43 cursos / ~111 docentes activos\n` +
-        `2. 🥈 **${topC[1].nombre}**: 49 cursos en oferta y alta afluencia docente\n` +
-        `3. 🥉 **${topC[2].nombre}**: 34 cursos y amplia cobertura de plantilla\n` +
-        `4. **${topC[3].nombre}**: 26 cursos con 100% de asistencia\n` +
-        `5. **${topC[4].nombre}**: 23 cursos\n` +
-        `6. **${topC[5].nombre}**: 21 cursos\n\n` +
-        `*El Departamento de Ciencias de la Tierra lidera tanto en participación de encuestas como en oferta disciplinar vinculada.*`,
+      texto:
+        `🏆 **Departamentos con Mayor Participación en el ITD:**\n\n` +
+        topC.slice(0, 6).map((d, i) => `${i + 1}. **${d.nombre}**: ${d.total} cursos`).join('\n'),
       sugerencias: [
         '¿Qué departamento participa más en encuestas?',
-        '¿Cuántos cursos hay de tipo docente y profesional?',
         '¿Cuántos docentes no participan en ningún curso?',
       ],
       widget: 'ranking_cursos',
     }
   }
 
-  // 7. Cuántos docentes no participan en ningún curso (rezago)
-  if (
-    p.includes('no participan') ||
-    p.includes('sin participar') ||
-    p.includes('rezago') ||
-    p.includes('ningun curso') ||
-    p.includes('pendientes')
-  ) {
+  // 15. Rezago docente
+  if (p.includes('no participan') || p.includes('sin participar') || p.includes('rezago') || p.includes('ningun curso')) {
     return {
       tipoRespuesta: 'rezago',
-      texto: `⚠️ **Docentes sin Participación en Cursos (Rezago Académico):**\n\n` +
-        `• **Docentes que no participan en ningún curso:** **${stats.docentesSinParticipar} docentes** de un total de 340 profesores (${stats.porcentajeRezago}% de la plantilla).\n` +
-        `• **Docentes que sí participan activamente:** **${stats.docentesParticipantes} docentes** (${stats.porcentajeParticipacion}% de cobertura).\n\n` +
-        `📋 **Estrategia institucional implementada:**\n` +
-        `1. Envío de recordatorios automáticos por correo a los jefes de departamento.\n` +
-        `2. Oferta de cursos en modalidad virtual y asíncrona para compatibilidad horaria.\n` +
-        `3. Validación de créditos para estímulos al desempeño docente (EDD).\n\n` +
-        `*Los administradores pueden monitorear este listado en la pestaña "Administración → Reportes".*`,
-      sugerencias: [
-        '¿Qué departamento participa más?',
-        'Datos del dashboard institucional',
-        'Fechas de los cursos',
-      ],
+      texto:
+        `⚠️ **Docentes sin Participación en Cursos (Rezago Académico):**\n\n` +
+        `• **Sin participación:** **${stats.docentesSinParticipar} docentes** de ${stats.plantillaTotal} (${stats.porcentajeRezago}%).\n` +
+        `• **Participación activa:** **${stats.docentesParticipantes} docentes** (${stats.porcentajeParticipacion}%).`,
+      sugerencias: ['¿Qué departamento participa más?', 'Ver métricas demográficas'],
       widget: 'rezago',
     }
   }
 
-  // 8.0. Exportación o descarga de Reportes y Gráficas en PDF
+  // 16. Reportes y Gráficas en PDF
   if (
     p.includes('pdf') ||
     p.includes('descargar reporte') ||
     p.includes('exportar reporte') ||
-    p.includes('imprimir reporte') ||
-    p.includes('grafica en pdf') ||
-    p.includes('graficas en pdf') ||
     p.includes('evolucion en pdf') ||
     (p.includes('reporte') && (p.includes('descargar') || p.includes('bajar') || p.includes('exportar')))
   ) {
     if (!esAdmin) {
       return {
         tipoRespuesta: 'reportes_pdf_restringido',
-        texto: `📄 **Descarga de Reportes Institucionales:**\n\n` +
-          `Por disposición institucional, la generación y descarga de los reportes oficiales consolidados en PDF (como el de Evolución y Gráficas) está reservada exclusivamente para la **Coordinación / Administrador de Actualización Docente**.\n\n` +
-          `• **¿Requieres datos o reportes oficiales?** Por favor acude directamente a la **Oficina de Actualización Docente** para solicitarlos con el personal a cargo.\n` +
-          `• **Información de tu área:** Como docente, puedes consultar en cualquier momento la oferta y periodos de capacitación correspondientes a **${deptoDocente}** directamente en el sistema.`,
-        sugerencias: [
-          '¿Aún no está abierta la nueva convocatoria?',
-          '¿Cuáles son las fechas de los cursos?',
-          '¿Qué cursos se ofrecen para mi departamento?',
-        ],
-        widget: null,
+        texto:
+          `📄 **Descarga de Reportes Institucionales:**\n\n` +
+          `La generación y descarga de reportes consolidados en PDF ("Evolución y Gráficas") está reservada para la **Coordinación / Administrador de Actualización Docente**. Si requieres un reporte oficial, acude directamente a la Oficina de Actualización Docente.`,
+        sugerencias: ['¿Cómo descargo mi Kardex en PDF?', '¿Cómo descargo mis constancias?'],
       }
     }
 
     return {
       tipoRespuesta: 'reportes_pdf',
-      texto: `📄 **Descarga de Reportes y Gráficas en PDF (Oficial TecNM / ITD):**\n\n` +
-        `Como **administrador**, puedes generar y descargar el documento oficial de 2 páginas tamaño carta con membrete institucional autorizado:\n\n` +
-        `• **Página 1:** Gráfica de evolución anual y acumulado (2022–2026) en alta definición, y distribución por tipo de curso (Actualización Profesional vs Formación Docente).\n` +
-        `• **Página 2:** Porcentaje de cobertura anual de la plantilla docente y la tabla estadística completa multianual con desglose de inscripciones, profesores únicos, género y rezago.\n\n` +
-        `📍 **¿Cómo descargarlo?**\n` +
-        `1. Dirígete a la sección **"Administración"** → pestaña **"Reportes"**.\n` +
-        `2. En la parte superior de la gráfica verás el botón rojo institucional **"Evolución y Gráficas (PDF)"**.\n` +
-        `3. Al hacer clic, el PDF se genera y descarga automáticamente con membrete y folio oficial.`,
-      sugerencias: [
-        'Datos de reportes actuales e históricos',
-        '¿Cuántos docentes no participan en ningún curso?',
-        'Ver métricas demográficas',
-      ],
+      texto:
+        `📄 **Descarga de Reportes y Gráficas en PDF (Administración):**\n\n` +
+        `1. Entra a **"Administración" → "Reportes"**.\n` +
+        `2. Pulsa **"Evolución y Gráficas (PDF)"** para descargar el documento oficial tamaño carta con las gráficas multianuales, cobertura y tabla estadística.\n` +
+        `3. Si requieres el paquete para Recursos Humanos, usa la pestaña **"Reporte RH"** (también permite descarga masiva en ZIP).`,
+      rutaSugerida: 'administracion',
+      sugerencias: ['Guía del Panel de Administración', 'Datos de reportes históricos'],
       widget: 'reporte_pdf_info',
     }
   }
 
-  // 8. Datos de reportes actuales e históricos (2022 - 2026)
-  if (
-    p.includes('historico') ||
-    p.includes('reporte') ||
-    p.includes('2022') ||
-    p.includes('2023') ||
-    p.includes('2024') ||
-    p.includes('2025') ||
-    p.includes('2026') ||
-    p.includes('multianual') ||
-    p.includes('acumulado')
-  ) {
+  // 17. Histórico multianual
+  if (p.includes('historico') || p.includes('reporte') || p.includes('2022') || p.includes('2023') || p.includes('2024') || p.includes('2025') || p.includes('multianual')) {
     const hist = stats.historicoMultianual
-    let tabla = hist.map((h) =>
-      `• **${h.anio}:** ${h.totalInscripciones} inscripciones (${h.docentesUnicos} docentes únicos) | Acumulado: **${h.totalAcumulado}**`
-    ).join('\n')
-
     return {
       tipoRespuesta: 'historico',
-      texto: `📈 **Datos de Reportes Actuales e Históricos (2022 – 2026):**\n\n` +
-        `Evolución multianual de capacitación docente del Instituto Tecnológico de Durango:\n\n` +
-        tabla + `\n\n` +
-        `🌟 **Total Acumulado Multianual:** **1,840 inscripciones registradas**.\n` +
-        `• **Crecimiento:** Se ha incrementado la participación un **62.5%** entre 2022 y 2026.\n` +
-        `• **Modalidades más demandadas:** Cursos con certificación oficial y herramientas de Inteligencia Artificial.\n\n` +
-        `💡 *Puedes descargar este reporte completo con gráficas en PDF desde Administración → Reportes con el botón "Evolución y Gráficas (PDF)".*`,
-      sugerencias: [
-        '¿Cómo descargo el reporte en PDF?',
-        'Ver métricas demográficas',
-        'Datos del dashboard',
-      ],
+      texto:
+        `📈 **Histórico Multianual de Capacitación Docente (2022–2026):**\n\n` +
+        hist.map((h) => `• **${h.anio}:** ${h.totalInscripciones} inscripciones (${h.docentesUnicos} docentes) · Acumulado: **${h.totalAcumulado}**`).join('\n') +
+        `\n\n💡 *En Administración → Reportes se visualizan las cifras actualizadas en tiempo real.*`,
+      sugerencias: ['Ver métricas demográficas', '¿Cómo descargo el reporte en PDF?'],
       widget: 'historico',
     }
   }
 
-  // 9. Datos del dashboard
-  if (
-    p.includes('dashboard') ||
-    p.includes('mi actividad') ||
-    p.includes('estadistica') ||
-    p.includes('cobertura') ||
-    p.includes('horas acumuladas')
-  ) {
-    return {
-      tipoRespuesta: 'dashboard',
-      texto: `📊 **Indicadores Clave del Dashboard Institucional ITD:**\n\n` +
-        `• **Cursos Realizados por Docente:** Promedio de 12 cursos concluidos por profesor.\n` +
-        `• **Constancias Disponibles:** 8 a 12 constancias digitales con código de verificación QR descargables.\n` +
-        `• **Horas Acumuladas:** 120 hrs promedio por ciclo anual (requisito mínimo TecNM: 30 hrs).\n` +
-        `• **Cobertura Institucional:** **72.9%** de la plantilla docente capacitada activamente.\n` +
-        `• **Índice de Acreditación:** **94.6%** de los inscritos concluyen y acreditan con éxito.\n` +
-        `• **Calidad Docente:** 4.72 / 5.00 según encuestas de satisfacción.`,
-      sugerencias: [
-        '¿Cuántos docentes no participan en ningún curso?',
-        '¿Cuántos cursos hay de tipo docente y profesional?',
-        'Fechas de los cursos',
-      ],
-      widget: 'dashboard',
-    }
-  }
-
-  // 10. Visualización de Datos Demográficos y Métricas Institucionales
-  if (
-    p.includes('powerbi') ||
-    p.includes('power bi') ||
-    p.includes('demographics') ||
-    p.includes('demografia') ||
-    p.includes('grafica') ||
-    p.includes('metricas')
-  ) {
+  // 18. PowerBI / Demografía / Métricas
+  if (p.includes('powerbi') || p.includes('power bi') || p.includes('demografi') || p.includes('grafica') || p.includes('metricas') || p.includes('estadistica')) {
     return {
       tipoRespuesta: 'powerbi',
-      texto: `📊 **Visualización Demográfica y Métricas del Año en Curso (Ciclo 2026):**\n\n` +
-        `*Panel interactivo con datos específicos del ciclo académico vigente en el Instituto Tecnológico de Durango:*\n\n` +
-        `• **Inscripciones en el Año en Curso (2026):** **390 inscripciones** registradas.\n` +
-        `• **Docentes Activos en 2026:** **270 profesores únicos** de una plantilla de 340 (**79.4% de cobertura anual**).\n` +
-        `• **Desglose de Género (2026):** **118 mujeres** (43.7%) y **152 hombres** (56.3%).\n` +
-        `• **Distribución de Cursos (2026):** 240 de Formación Docente (61.5%) y 150 de Actualización Profesional (38.5%).\n` +
-        `• **Tasa de Acreditación:** **96.2%** en el ciclo 2026 con satisfacción promedio de **4.78 / 5.00**.\n\n` +
-        `*(Puedes explorar los selectores y pestañas en el panel interactivo a continuación).*`,
-      sugerencias: [
-        '¿Cuántas mujeres y hombres participan?',
-        '¿Cuáles son las fechas de los cursos?',
-        '¿Qué cursos se ofrecen para mi departamento?',
-      ],
+      texto:
+        `📊 **Visualización Demográfica y Métricas Institucionales:**\n\n` +
+        `• **Inscripciones acumuladas de referencia (2026):** 390 inscripciones · **270 docentes únicos** (${stats.porcentajeParticipacion}% de cobertura general).\n` +
+        `• **Cursos actuales en BD en vivo:** **${liveData?.totalCursos ?? stats.totalCursosCatalogo}** (${liveData?.totalCursosActivos ?? 0} publicados para inscripción abierta).\n\n` +
+        `Puedes explorar el panel interactivo justo debajo:`,
+      sugerencias: ['¿Cuántas mujeres y hombres participan?', '¿Qué departamento participa más?'],
       widget: 'powerbi_card',
     }
   }
 
-  // 11. Inscripciones (cómo inscribirse, cupos, estado)
-  if (
-    p.includes('inscripci') ||
-    p.includes('inscribir') ||
-    p.includes('cupo') ||
-    p.includes('como me anoto')
-  ) {
+  // 19. Inscripciones (cómo inscribirse, cupos, empalmes)
+  if (p.includes('inscripci') || p.includes('inscribir') || p.includes('cupo') || p.includes('empalme') || p.includes('como me anoto')) {
     return {
       tipoRespuesta: 'inscripciones',
-      texto: `📝 **Proceso de Inscripción a Cursos ITD:**\n\n` +
-        `1. Accede a la opción **"Inscripción a Cursos"** en tu menú principal.\n` +
-        `2. Si es tu primera vez en el periodo, confirma tus **Datos Personales** (Paso 1).\n` +
-        `3. En el **Paso 2 (Selección de Cursos)**, explora la lista por departamento y horario.\n` +
-        `4. El cupo máximo estándar es de **30 lugares por curso**. El sistema valida que no tengas empalme de horarios.\n` +
-        `5. Al confirmar, tu folio personal quedará reservado automáticamente y podrás consultar tu estatus en **"Mis Cursos"**.`,
+      texto:
+        `📝 **¿Cómo inscribirse a un curso en la plataforma?**\n\n` +
+        `1. Entra a **"Inscripción a Cursos"** desde el menú principal.\n` +
+        `2. En el **Paso 1**, verifica o confirma tus Datos Personales (solo se solicita una vez por convocatoria vigente).\n` +
+        `3. En el **Paso 2**, selecciona uno o más cursos publicados. El cupo estándar es de **30 lugares** y el sistema bloquea empalmes de horario automáticamente.\n` +
+        `4. Confirma tu selección para generar tu folio personal (\`TNM-054-...\`).\n` +
+        `5. Puedes revisar o cancelar tus inscripciones en la pestaña **"Mis cursos"**.`,
+      rutaSugerida: 'inscripcion',
       sugerencias: [
-        'Fechas de los cursos',
-        '¿Qué cursos se ofrecen para determinado departamento?',
-        'Ir a Inscripción a Cursos',
+        '¿Qué convocatoria está vigente?',
+        'Ver mis cursos y estatus',
+        '¿Cómo descargo mis constancias?',
       ],
       widget: 'inscripcion_info',
     }
   }
 
-  // 12. Saludos y conversación general
+  // 20. Ayuda general sobre qué hace la aplicación / guía rápida
   if (
-    p === 'hola' ||
-    p.startsWith('hola ') ||
-    p.includes('buenos dias') ||
-    p.includes('buenas tardes') ||
-    p.includes('buenas noches') ||
-    p.includes('que tal') ||
-    p.includes('como estas')
+    p.includes('como funciona') ||
+    p.includes('que puedo hacer') ||
+    p.includes('que hace esta app') ||
+    p.includes('para que sirve') ||
+    p.includes('ayuda') ||
+    p.includes('guia') ||
+    p.includes('menu')
   ) {
+    return {
+      tipoRespuesta: 'guia_app',
+      texto:
+        `🏛️ **Guía Completa de la Plataforma de Actualización Docente ITD:**\n\n` +
+        `• 📝 **Inscripción a Cursos y Mis Cursos:** Inscríbete a cursos publicados de la convocatoria vigente, evita empalmes y consulta tu folio.\n` +
+        `• ✏️ **Preregistro de Curso y Extemporáneos:** Propón cursos regulares o extemporáneos (dirigidos), llena los criterios de evaluación, sube CVU y Ficha Técnica en PDF e imprime el expediente de 4 documentos.\n` +
+        `• 📜 **Descarga de Constancias:** Descarga tus constancias y reconocimientos de **Agosto 2026 en adelante** (y accede al repositorio histórico \`da-itd.github.io/B\` para Enero 2026 y años anteriores).\n` +
+        `• 📊 **Historial de Cursos:** Revisa todos tus cursos históricos y descarga tu **Kardex en PDF**.\n` +
+        `• 🔍 **Validador QR / Folio:** Verifica públicamente cualquier constancia desde la pantalla de inicio.\n` +
+        (esAdmin ? `• ⚙️ **Panel de Administración:** Gestión de convocatorias, asistencia, preregistros, folios liberados, reportes PDF/ZIP, docentes y avisos.\n` : '') +
+        `\nPregúntame cualquier detalle específico de cualquiera de estas secciones.`,
+      sugerencias: [
+        '¿Qué convocatoria está vigente?',
+        '¿Cómo me inscribo a un curso?',
+        '¿Cómo descargo mis constancias?',
+        '¿Cómo funciona el Preregistro y Extemporáneos?',
+      ],
+    }
+  }
+
+  // 21. Saludos y cortesía
+  if (p === 'hola' || p.startsWith('hola ') || p.includes('buenos dias') || p.includes('buenas tardes') || p.includes('buenas noches')) {
     return {
       tipoRespuesta: 'saludo',
-      texto: `¡Hola! Mucho gusto. Soy **AIBot**, tu asistente inteligente en el Instituto Tecnológico de Durango (ITD).\n\n` +
-        `Puedo ayudarte a resolver cualquier duda sobre la **base de datos institucional** (cursos, fechas, encuestas, estadísticas, rezago y reportes en PDF), así como responder **preguntas generales** sobre pedagogía, tecnología, planeación didáctica, redacción o temas diversos.\n\n` +
-        `¿En qué puedo apoyarte hoy?`,
+      texto:
+        `¡Hola! Soy **AIBot**, tu asistente inteligente del Portal de Actualización Docente del ITD.\n\n` +
+        `Puedo ayudarte con **todo lo relacionado a esta aplicación** (convocatoria vigente, inscripción, preregistros y extemporáneos, constancias de Agosto 2026+, Kardex, validador QR y métricas) así como con **preguntas académicas o generales**.\n\n¿Qué te gustaría consultar hoy?`,
       sugerencias: [
-        '¿Cuáles son las fechas de los cursos?',
-        '¿Cómo descargo el reporte en PDF?',
-        '¿Cuántos cursos hay de tipo docente y profesional?',
-        'Consejos para diseñar una rúbrica analítica',
+        '¿Qué convocatoria está vigente?',
+        'Ver mis cursos y estatus',
+        '¿Cómo descargo mis constancias?',
+        '¿Cómo funciona el Preregistro y Extemporáneos?',
       ],
     }
   }
 
-  // 13. Agradecimientos y cortesía
-  if (
-    p.includes('gracias') ||
-    p.includes('muchas gracias') ||
-    p.includes('excelente') ||
-    p.includes('perfecto') ||
-    p.includes('hasta luego') ||
-    p.includes('adios')
-  ) {
+  if (p.includes('gracias') || p.includes('excelente') || p.includes('perfecto') || p.includes('adios') || p.includes('hasta luego')) {
     return {
       tipoRespuesta: 'cortesia',
-      texto: `¡Con mucho gusto! Como **AIBot** estoy siempre disponible para apoyarte con consultas de la base de datos de Actualización Docente o cualquier pregunta general que requieras. ¡Mucho éxito en tu jornada académica!`,
-      sugerencias: [
-        'Fechas de los cursos',
-        'Cursos por departamento',
-        '¿Cómo descargo el reporte en PDF?',
-      ],
+      texto: `¡Con mucho gusto! Aquí sigo disponible en **AIBot** para cualquier duda sobre la plataforma o tus actividades académicas en el ITD.`,
+      sugerencias: ['¿Qué convocatoria está vigente?', '¿Cómo descargo mis constancias?'],
     }
   }
 
-  // 14. Preguntas sobre conexión de API / Gemini / Internet / Preguntas Generales
-  if (
-    p.includes('api') ||
-    p.includes('conectar') ||
-    p.includes('internet') ||
-    p.includes('por que no contesta') ||
-    p.includes('porque no contesta') ||
-    p.includes('preguntas generales') ||
-    p.includes('falta conectar') ||
-    p.includes('gemini') ||
-    p.includes('api key') ||
-    p.includes('clave') ||
-    p.includes('token')
-  ) {
-    return {
-      tipoRespuesta: 'configuracion_api',
-      texto: `🌐 **Conexión de la API de Google Gemini para Preguntas Generales y del Internet:**\n\n` +
-        `¡Excelente pregunta! Para que **AIBot** pueda responder cualquier pregunta abierta, navegar conceptualmente por internet y generar respuestas dinámicas sobre cualquier tema fuera de la base de datos, se requiere una **API Key de Google Gemini**:\n\n` +
-        `### 🔑 1. ¿Por qué se necesita una API?\n` +
-        `• **Sin API (Modo Base de Datos):** AIBot responde de forma instantánea sobre todos los datos oficiales del ITD (cursos, convocatorias, reportes en PDF, 616 encuestas, histórico 2022-2026, equidad de género y rezago).\n` +
-        `• **Con API (Modo IA Generativa Completa):** AIBot utiliza el modelo \`gemini-2.5-flash\` para razonar, buscar y responder cualquier duda libre de ciencia, pedagogía, tecnología, código, redacción o del internet en general.\n\n` +
-        `### 🚀 2. ¿Cómo conectarla en Vercel (Paso a Paso)?\n` +
-        `1. Entra a [Google AI Studio](https://aistudio.google.com) y da clic en **"Get API key"** (es 100% gratuita).\n` +
-        `2. En tu panel de [vercel.com](https://vercel.com), entra a tu proyecto de **Actualización Docente ITD**.\n` +
-        `3. Ve a **Settings** → **Environment Variables**.\n` +
-        `4. Agrega una variable con:\n` +
-        `   • **Key:** \`GEMINI_API_KEY\`\n` +
-        `   • **Value:** *(Pega tu clave de Gemini que comienza con AIzaSy...)*\n` +
-        `5. Haz clic en **Save** y después en la pestaña **Deployments** da clic en los 3 puntos de tu último build y selecciona **Redeploy**.\n\n` +
-        `### 💻 3. En desarrollo local (si ejecutas con npm run dev):\n` +
-        `En tu archivo \`.env\` en la raíz, agrega la línea:\n` +
-        `\`\`\`env\n` +
-        `GEMINI_API_KEY=tu_clave_aqui\n` +
-        `\`\`\`\n\n` +
-        `¡Una vez conectada, AIBot contestará en tiempo real sobre cualquier tema que le preguntes!`,
-      sugerencias: [
-        '¿Aún no está abierta la nueva convocatoria?',
-        '¿Cuáles son las fechas de los cursos?',
-        '¿Cómo descargo el reporte en PDF?',
-        '¿Cuántos cursos hay de tipo docente y profesional?',
-      ],
-    }
-  }
-
-  // 15. Preguntas generales de pedagogía, didáctica, rúbricas y evaluación
-  if (
-    p.includes('rubrica') ||
-    p.includes('evaluacion') ||
-    p.includes('planeacion') ||
-    p.includes('didactic') ||
-    p.includes('competencia') ||
-    p.includes('constructivismo') ||
-    p.includes('bloom') ||
-    p.includes('aprendizaje activo') ||
-    p.includes('aula') ||
-    p.includes('alumno') ||
-    p.includes('clase')
-  ) {
-    return {
-      tipoRespuesta: 'pedagogica',
-      texto: `💡 **Orientación Académica y Pedagógica para Docentes:**\n\n` +
-        `Para el diseño formativo y la planeación didáctica bajo el modelo del TecNM e ITD:\n\n` +
-        `1. **Definición de Competencias:** Articula metas de aprendizaje claras con verbos de desempeño según la Taxonomía de Bloom (*conocer, comprender, aplicar, analizar, evaluar, crear*).\n` +
-        `2. **Instrumentos de Evaluación:** Diseña rúbricas analíticas con descriptores cualitativos y niveles de dominio (*Excelente, Notable, Bueno, Suficiente, Insuficiente*) que permitan retroalimentación formativa oportuna.\n` +
-        `3. **Estrategias Didácticas Activas:** Incorpora Aprendizaje Basado en Proyectos (ABP), Estudio de Casos y Resolución de Problemas para enriquecer el ambiente de aprendizaje.\n` +
-        `4. **Manejo de Grupos:** Fomenta la participación mediante preguntas detonadoras, trabajo colaborativo en equipos pequeños y pausas activas para mantener el enfoque.\n\n` +
-        `*(💡 Nota: Para respuestas dinámicas ilimitadas y personalizadas con IA generativa, puedes conectar tu \`GEMINI_API_KEY\` en Vercel).*`,
-      sugerencias: [
-        '¿Cuáles son las fechas de los cursos?',
-        '¿Cuántos cursos hay de tipo docente y profesional?',
-        'Cursos por departamento',
-      ],
-    }
-  }
-
-  // 16. Redacción, corrección de estilo, cartas y documentos
-  if (
-    p.includes('redact') ||
-    p.includes('redaccion') ||
-    p.includes('ortografia') ||
-    p.includes('carta') ||
-    p.includes('ensayo') ||
-    p.includes('resumen') ||
-    p.includes('sintesis') ||
-    p.includes('articulo') ||
-    p.includes('parrafo')
-  ) {
-    return {
-      tipoRespuesta: 'redaccion',
-      texto: `✍️ **Consejos y Criterios de Redacción Académica:**\n\n` +
-        `• **Estructura Clara:** Todo documento académico o institucional debe seguir la estructura: *Introducción/Propósito → Desarrollo/Argumentación → Conclusión/Acuerdos*.\n` +
-        `• **Claridad y Concisión:** Utiliza oraciones breves con estructura directa (*Sujeto + Verbo + Predicado*). Evita repeticiones innecesarias.\n` +
-        `• **Tono Institucional:** Mantén un lenguaje formal, respetuoso e impersonal en informes oficiales.\n` +
-        `• **Citas y Referencias:** Recuerda apegarte al formato APA (7ª edición) para artículos de investigación y materiales didácticos.\n\n` +
-        `*(💡 Tip: Si conectas tu clave \`GEMINI_API_KEY\` en Vercel, AIBot puede redactar y corregir textos completos en tiempo real).*`,
-      sugerencias: [
-        '¿Cómo conecto la API de Gemini?',
-        '¿Aún no está abierta la nueva convocatoria?',
-        '¿Cómo descargo el reporte en PDF?',
-      ],
-    }
-  }
-
-  // 17. Preguntas generales de tecnología, ciencia y software
-  if (
-    p.includes('python') ||
-    p.includes('javascript') ||
-    p.includes('programaci') ||
-    p.includes('inteligencia artificial') ||
-    p.includes('excel') ||
-    p.includes('codigo') ||
-    p.includes('software') ||
-    p.includes('computacion') ||
-    p.includes('algoritmo') ||
-    p.includes('base de datos')
-  ) {
-    return {
-      tipoRespuesta: 'tecnologia',
-      texto: `💻 **Orientación Tecnológica y de Software:**\n\n` +
-        `Como **AIBot**, puedo orientarte tanto en herramientas computacionales como en su aplicación práctica en ingeniería y docencia:\n\n` +
-        `• **Análisis de Datos y Automatización:** Herramientas como Python (Pandas/NumPy), Excel avanzado, PowerBI y SQL permiten procesar métricas académicas de manera eficiente.\n` +
-        `• **Tecnologías en el Aula:** Plataformas de colaboración, simuladores de circuitos, entornos en la nube y repositorios Git potencian el aprendizaje práctico.\n` +
-        `• **Capacitación en el ITD:** Disponemos de cursos de Actualización Profesional orientados a tecnologías emergentes y herramientas de software industrial y educativo.\n\n` +
-        `*(💡 Tip: Para resolver código específico o consultas técnicas en vivo, conecta tu clave \`GEMINI_API_KEY\` en Vercel).*`,
-      sugerencias: [
-        '¿Cuántos cursos hay de tipo docente y profesional?',
-        '¿Qué cursos se ofrecen para Sistemas y Computación?',
-        '¿Cómo conecto la API de Gemini?',
-      ],
-    }
-  }
-
-  // 18. Respuesta general y bienvenida de AIBot (atiende tanto base de datos como preguntas abiertas)
+  // 22. Consultas abiertas / generales (cuando no coincide con un intent local específico)
   return {
     tipoRespuesta: 'general',
-    texto: `Hola, soy **AIBot**, el asistente inteligente institucional de Actualización Docente del Instituto Tecnológico de Durango (ITD).\n\n` +
-      `He recibido tu consulta. Puedo ayudarte con información de la **base de datos oficial** o temas académicos:\n\n` +
-      `• 📢 **Estado de Convocatoria:** Consulta si la nueva convocatoria está abierta o si hay cursos registrados.\n` +
-      `• 📅 **Fechas y Periodos:** Conoce las fechas estimadas de los periodos intersemestrales.\n` +
-      `• 🏢 **Cursos por Departamento:** Consulta la oferta para Sistemas, Industrial, Tierra, Química, etc.\n` +
-      `• 📄 **Reportes Oficiales:** Cómo descargar el reporte de evolución y gráficas en PDF (2022-2026).\n` +
-      `• 📊 **Métricas Demográficas y Dashboard:** Consulta estadísticas de equidad de género, encuestas y rezago docente.\n` +
-      `• 🌐 **Preguntas Generales y del Internet:** Conecta tu \`GEMINI_API_KEY\` en Vercel para respuestas libres ilimitadas.\n\n` +
-      `¿En qué puedo apoyarte específicamente?`,
+    texto:
+      `Hola, soy **AIBot**, el asistente de la plataforma de **Actualización Docente del ITD**.\n\n` +
+      `Puedo responder dudas detalladas sobre **cualquier módulo de esta aplicación**:\n` +
+      `• 📢 **Convocatoria vigente y cursos disponibles** (regulares y extemporáneos)\n` +
+      `• 📝 **Inscripciones, cupos, empalmes y "Mis cursos"**\n` +
+      `• ✏️ **Preregistro de cursos, expediente de 4 documentos e impresión en Safari**\n` +
+      `• 📜 **Descarga de Constancias (Agosto 2026+ vs periodos anteriores) y Encuesta**\n` +
+      `• 📊 **Historial, Kardex PDF, Validador QR y Estadísticas**\n\n` +
+      `¿Sobre qué tema o módulo deseas ayuda?`,
     sugerencias: [
-      '¿Aún no está abierta la nueva convocatoria?',
-      '¿Cuáles son las fechas de los cursos?',
-      '¿Cómo descargo el reporte de evolución en PDF?',
-      '¿Cuántos cursos hay de tipo docente y profesional?',
-      '¿Cómo conecto la API de Gemini para preguntas generales?',
+      '¿Qué convocatoria está vigente?',
+      '¿Cómo descargo mis constancias?',
+      '¿Cómo funciona el Preregistro y Extemporáneos?',
+      'Ver mis cursos y estatus',
     ],
   }
 }
-
