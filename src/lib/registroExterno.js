@@ -78,17 +78,66 @@ export function esErrorMigracionRegistroExterno(err) {
 export async function obtenerEstadoRegistroExternoPublico() {
   try {
     const { data, error } = await supabase.rpc('obtener_registro_externo_disponible')
+    if (!error && data) {
+      const cursos = Array.isArray(data?.cursos) ? data.cursos : []
+      return {
+        habilitado: Boolean(data?.habilitado),
+        cursos,
+        migracionPendiente: false,
+      }
+    }
+
     if (error) {
+      console.warn('Aviso RPC obtener_registro_externo_disponible:', error)
+    }
+
+    // Respaldo directo si el RPC aún no está disponible o falló el caché de esquema
+    const { data: cfg, error: errCfg } = await supabase
+      .from('configuracion_portal')
+      .select('valor_bool')
+      .eq('clave', 'registro_externo_habilitado')
+      .maybeSingle()
+
+    if (errCfg) {
       return {
         habilitado: false,
         cursos: [],
-        migracionPendiente: esErrorMigracionRegistroExterno(error),
+        migracionPendiente: esErrorMigracionRegistroExterno(errCfg) || esErrorMigracionRegistroExterno(error),
       }
     }
-    const cursos = Array.isArray(data?.cursos) ? data.cursos : []
+
+    if (!cfg?.valor_bool) {
+      return { habilitado: false, cursos: [], migracionPendiente: false }
+    }
+
+    const { data: cursosRaw, error: errCursos } = await supabase
+      .from('cursos')
+      .select(
+        'id, folio, nombre, instructor, departamento, fecha_inicio, fecha_fin, hora_inicio, hora_fin, horario, lugar, modalidad, tipo, horas, cupo_max, semana, cerrado_manualmente, convocatorias!inner(nombre, activo)'
+      )
+      .eq('registro_externo_activo', true)
+      .eq('convocatorias.activo', true)
+      .order('fecha_inicio', { ascending: true })
+
+    if (errCursos) {
+      return {
+        habilitado: false,
+        cursos: [],
+        migracionPendiente: esErrorMigracionRegistroExterno(errCursos),
+      }
+    }
+
+    const cursosActivos = (cursosRaw || [])
+      .filter((c) => !c.cerrado_manualmente)
+      .map((c) => ({
+        ...c,
+        convocatoria_nombre: c.convocatorias?.nombre || '',
+        cupo_disponible: c.cupo_max ?? 30,
+      }))
+
     return {
-      habilitado: Boolean(data?.habilitado),
-      cursos,
+      habilitado: true,
+      cursos: cursosActivos,
       migracionPendiente: false,
     }
   } catch {

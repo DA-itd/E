@@ -836,10 +836,19 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
       return
     }
 
+    let habilitadoEnLogin = registroExternoHabilitado
+    if (nuevoValor && !registroExternoHabilitado) {
+      const { error: errCfg } = await guardarConfigRegistroExternoAdmin(true)
+      if (!errCfg) {
+        setRegistroExternoHabilitado(true)
+        habilitadoEnLogin = true
+      }
+    }
+
     setAvisoMsg(
       nuevoValor
-        ? registroExternoHabilitado
-          ? `🌐 Registro externo ACTIVADO únicamente para "${curso.nombre}". Ya es visible para participantes externos en Login.`
+        ? habilitadoEnLogin
+          ? `🌐 Registro externo ACTIVADO únicamente para "${curso.nombre}" y botón habilitado en Login.`
           : `🌐 Registro externo ACTIVADO para "${curso.nombre}". ⚠️ Falta un paso: presiona "✅ Habilitar botón en Login" arriba para que aparezca el formulario de externos en la pantalla inicial.`
         : `🔒 Registro externo desactivado para "${curso.nombre}".`
     )
