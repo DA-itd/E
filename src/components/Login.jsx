@@ -33,6 +33,7 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
   const [registroExterno, setRegistroExterno] = useState({ habilitado: false, cursos: [] })
   const [modalExternoAbierto, setModalExternoAbierto] = useState(false)
   const [cursoExternoPreseleccionado, setCursoExternoPreseleccionado] = useState('')
+  const [cursoDestinoNombre, setCursoDestinoNombre] = useState('')
 
   useEffect(() => {
     cargarOfertaCursos()
@@ -124,7 +125,8 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
     }
   }
 
-  function scrollHaciaLogin() {
+  function scrollHaciaLogin(nombreCurso = '') {
+    if (nombreCurso) setCursoDestinoNombre(nombreCurso)
     const el = document.getElementById('seccion-login-card')
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -269,6 +271,17 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
                   </p>
                 </div>
               </div>
+
+              {cursoDestinoNombre && (
+                <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-950 text-xs leading-relaxed">
+                  <strong>📌 Para inscribirte a «{cursoDestinoNombre}»:</strong>{' '}
+                  si eres docente o personal del ITD, inicia sesión abajo con tu cuenta{' '}
+                  <span className="font-mono font-semibold">@{DOMINIO_PERMITIDO}</span>.
+                  {registroExterno.habilitado && registroExterno.cursos.length > 0 && (
+                    <> Si vienes de otra institución o estado (externo), utiliza el botón de <strong>Registro participantes externos</strong>.</>
+                  )}
+                </div>
+              )}
 
               {/* Mensaje de error si falla la autenticación */}
               {error && (
@@ -442,7 +455,10 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
                 </p>
               </div>
               <button
-                onClick={cargarOfertaCursos}
+                onClick={() => {
+                  cargarOfertaCursos()
+                  cargarEstadoRegistroExterno()
+                }}
                 className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition cursor-pointer"
               >
                 🔄 Actualizar
@@ -482,7 +498,7 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
                     <div className="pt-3 mt-3 border-t border-slate-100 space-y-2">
                       <button
                         type="button"
-                        onClick={scrollHaciaLogin}
+                        onClick={() => scrollHaciaLogin(curso.nombre)}
                         className="w-full py-1.5 px-3 rounded-lg bg-[#1B396A] hover:bg-[#122748] text-white text-xs font-bold transition cursor-pointer"
                       >
                         {permiteExterno ? 'Inscribirme (Personal ITD) →' : 'Inscribirme a este curso →'}

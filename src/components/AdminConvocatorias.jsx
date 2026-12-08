@@ -838,7 +838,9 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
 
     setAvisoMsg(
       nuevoValor
-        ? `🌐 Registro externo ACTIVADO únicamente para "${curso.nombre}".`
+        ? registroExternoHabilitado
+          ? `🌐 Registro externo ACTIVADO únicamente para "${curso.nombre}". Ya es visible para participantes externos en Login.`
+          : `🌐 Registro externo ACTIVADO para "${curso.nombre}". ⚠️ Falta un paso: presiona "✅ Habilitar botón en Login" arriba para que aparezca el formulario de externos en la pantalla inicial.`
         : `🔒 Registro externo desactivado para "${curso.nombre}".`
     )
     await Promise.all([cargarCursos(curso.convocatoria_id), cargarDocumentosVinculados()])
@@ -1595,9 +1597,15 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                                 </span>
                               )}
                               {Boolean(curso.registro_externo_activo) && !registroExternoHabilitado && (
-                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
-                                  ⚠️ Activa también "Habilitar botón en Login" arriba
-                                </span>
+                                <button
+                                  type="button"
+                                  disabled={guardandoConfigExterno}
+                                  onClick={alternarBotonExternoGlobal}
+                                  title="Haz clic aquí para encender también el botón global en la pantalla de Login"
+                                  className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 cursor-pointer disabled:opacity-50"
+                                >
+                                  ⚠️ Falta habilitar botón en Login (clic para activar)
+                                </button>
                               )}
                               {curso.cerrado_manualmente && <span className="text-xs text-itd-guinda">(inscripciones cerradas)</span>}
                             </p>
