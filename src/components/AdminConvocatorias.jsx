@@ -729,6 +729,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
       return
     }
     cargarCursos(curso.convocatoria_id)
+    cargarDocumentosVinculados()
   }
 
   async function publicarOcultarRegulares(conv, nuevoStatus) {
@@ -1329,6 +1330,20 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                             </button>
                           </div>
                         </div>
+                        {!conv.activo && (
+                          <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900 flex flex-wrap items-center justify-between gap-2">
+                            <span>
+                              ⚠️ Esta convocatoria está <strong>inactiva (dada de baja)</strong>. Sus cursos NO serán visibles para inscripción de docentes ni para registro externo hasta reactivarla.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => alternarActivoConvocatoria(conv)}
+                              className="rounded-md bg-rose-700 hover:bg-rose-800 text-white px-2.5 py-1 font-semibold cursor-pointer"
+                            >
+                              Dar de alta ahora
+                            </button>
+                          </div>
+                        )}
                         {countExtemporaneos > 0 && (
                           <div className="rounded-lg border border-purple-200 bg-purple-50/70 px-3 py-2 text-xs text-purple-950">
                             🔒 Hay <strong>{countExtemporaneos}</strong> curso(s) <strong>Extemporáneo(s) / dirigido(s)</strong> en esta convocatoria. No se publican al usar "Publicar Periodo 1 y 2"; usa <strong>"🗓️ Abrir registro"</strong> en el curso específico cuando necesites que sus docentes se inscriban.
@@ -1577,6 +1592,11 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                               {Boolean(curso.registro_externo_activo) && (
                                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-cyan-100 text-cyan-900 border border-cyan-300">
                                   🌐 Reg. externo activo
+                                </span>
+                              )}
+                              {Boolean(curso.registro_externo_activo) && !registroExternoHabilitado && (
+                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
+                                  ⚠️ Activa también "Habilitar botón en Login" arriba
                                 </span>
                               )}
                               {curso.cerrado_manualmente && <span className="text-xs text-itd-guinda">(inscripciones cerradas)</span>}

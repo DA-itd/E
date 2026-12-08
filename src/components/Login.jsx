@@ -65,25 +65,33 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
       }
 
       setConvocatoriaActiva(seleccionarConvocatoriaPrincipal(convs))
-      const convIdsRegulares = convs
-        .filter((c) => !esConvocatoriaExtemporanea(c))
-        .map((c) => c.id)
+      const convIdsActivas = convs.map((c) => c.id)
+      const convExtemporaneaIds = new Set(
+        convs.filter((c) => esConvocatoriaExtemporanea(c)).map((c) => c.id)
+      )
 
-      if (convIdsRegulares.length === 0) {
+      if (convIdsActivas.length === 0) {
         setCursosPublicos([])
         return
       }
 
       const { data: cursos, error: errCursos } = await supabase
         .from('cursos')
-        .select('id, nombre, folio, semana, instructor, departamento, fecha_inicio, fecha_fin, hora_inicio, hora_fin, horario, tipo, cupo_max, cerrado_manualmente')
-        .in('convocatoria_id', convIdsRegulares)
+        .select('id, convocatoria_id, nombre, folio, semana, instructor, departamento, fecha_inicio, fecha_fin, hora_inicio, hora_fin, horario, tipo, cupo_max, cerrado_manualmente')
+        .in('convocatoria_id', convIdsActivas)
         .eq('status', 'activo')
         .order('fecha_inicio', { ascending: true })
         .order('nombre', { ascending: true })
 
       if (!errCursos && cursos) {
-        setCursosPublicos(cursos.filter((c) => !c.cerrado_manualmente && !esPeriodoExtemporaneo(c.semana)))
+        setCursosPublicos(
+          cursos
+            .filter((c) => !c.cerrado_manualmente)
+            .map((c) => ({
+              ...c,
+              esExtemporaneo: esPeriodoExtemporaneo(c.semana) || convExtemporaneaIds.has(c.convocatoria_id),
+            }))
+        )
       } else {
         setCursosPublicos([])
       }
@@ -489,9 +497,16 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
               {cursosFiltrados.map((curso) => (
                 <div key={curso.id} className="rounded-xl border border-slate-200 p-4 bg-white flex flex-col justify-between hover:border-blue-400 transition-all">
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between text-[10px]">
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
                       <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded font-bold text-slate-700">{curso.folio || 'CURSO'}</span>
-                      <span className="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold">Activo</span>
+                      <div className="flex items-center gap-1.5">
+                        {curso.esExtemporaneo && (
+                          <span className="bg-purple-100 text-purple-800 border border-purple-200 px-2 py-0.5 rounded-full font-bold">
+                            📌 Extemporáneo
+                          </span>
+                        )}
+                        <span className="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold">Activo</span>
+                      </div>
                     </div>
                     <h4 className="font-bold text-sm text-[#1B396A] leading-snug">{curso.nombre}</h4>
                     {curso.departamento && (

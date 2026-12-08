@@ -101,7 +101,21 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
     const semanas = [...new Set(cursosNormalizados.map((c) => c.semanaGrupo))].sort(
       (a, b) => ordenSemana(a) - ordenSemana(b) || a.localeCompare(b)
     )
-    setSemanaActiva((prev) => (prev && semanas.includes(prev) ? prev : semanas[0] || null))
+
+    // Si los periodos regulares ya cerraron o concluyeron en fecha y hay registro
+    // extemporáneo abierto, mostrar primero "Extemporáneo" para que no quede oculto.
+    const tieneVigenteEn = (sem) =>
+      cursosNormalizados.some(
+        (c) =>
+          c.semanaGrupo === sem &&
+          !c.cerrado_manualmente &&
+          (!c.fecha_fin || String(c.fecha_fin).slice(0, 10) >= hoy)
+      )
+    const primeraSemanaVigente =
+      semanas.find((s) => s !== 'Extemporáneo' && tieneVigenteEn(s)) ||
+      (semanas.includes('Extemporáneo') ? 'Extemporáneo' : semanas[0] || null)
+
+    setSemanaActiva((prev) => (prev && semanas.includes(prev) ? prev : primeraSemanaVigente))
 
     setCargando(false)
   }
@@ -128,12 +142,16 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
   }, [cursos])
 
   const cursosDeLaSemana = useMemo(() => {
-    let lista = cursos.filter((c) => (c.semanaGrupo || normalizarSemanaPeriodo(c.semana || '')) === semanaActiva)
     if (busqueda.trim()) {
       const q = busqueda.trim().toLowerCase()
-      lista = lista.filter((c) => c.nombre.toLowerCase().includes(q))
+      return cursos.filter(
+        (c) =>
+          c.nombre?.toLowerCase().includes(q) ||
+          c.folio?.toLowerCase().includes(q) ||
+          c.instructor?.toLowerCase().includes(q)
+      )
     }
-    return lista
+    return cursos.filter((c) => (c.semanaGrupo || normalizarSemanaPeriodo(c.semana || '')) === semanaActiva)
   }, [cursos, semanaActiva, busqueda])
 
   async function liberarCurso(curso) {
@@ -259,15 +277,18 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
       </div>
 
       {/* Selector de semana */}
-      <div className="flex gap-2 mb-6 flex-wrap">
+      <div className="flex gap-2 mb-4 flex-wrap">
         {semanasDisponibles.map(({ semana, fechaInicio, fechaFin }) => {
           const esExt = esPeriodoExtemporaneo(semana)
           return (
             <button
               key={semana}
-              onClick={() => setSemanaActiva(semana)}
-              className={`rounded-lg px-4 py-2 text-sm font-medium border transition-colors ${
-                semana === semanaActiva
+              onClick={() => {
+                setSemanaActiva(semana)
+                setBusqueda('')
+              }}
+              className={`rounded-lg px-4 py-2 text-sm font-medium border transition-colors cursor-pointer ${
+                semana === semanaActiva && !busqueda.trim()
                   ? esExt
                     ? 'bg-purple-800 text-white border-purple-800'
                     : 'bg-itd-navy text-white border-itd-navy'
@@ -277,13 +298,31 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
               }`}
             >
               <div>{esExt ? '📌 Registro Extemporáneo' : etiquetaPeriodoCorto(semana)}</div>
-              <div className={`text-[11px] font-normal ${semana === semanaActiva ? 'text-white/75' : 'text-itd-navyDark/50'}`}>
+              <div className={`text-[11px] font-normal ${semana === semanaActiva && !busqueda.trim() ? 'text-white/75' : 'text-itd-navyDark/50'}`}>
                 {esExt ? 'Cursos dirigidos / fechas especiales' : formatearRangoFechas(fechaInicio, fechaFin)}
               </div>
             </button>
           )
         })}
       </div>
+
+      {!busqueda.trim() &&
+        semanaActiva !== 'Extemporáneo' &&
+        semanasDisponibles.some((s) => s.semana === 'Extemporáneo') && (
+          <div className="mb-4 rounded-xl border border-purple-200 bg-purple-50/80 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-purple-950">
+            <span>
+              📌 Hay <strong>{cursos.filter((c) => c.semanaGrupo === 'Extemporáneo').length}</strong> curso(s) con{' '}
+              <strong>registro extemporáneo abierto</strong>.
+            </span>
+            <button
+              type="button"
+              onClick={() => setSemanaActiva('Extemporáneo')}
+              className="rounded-lg bg-purple-700 hover:bg-purple-800 text-white px-3 py-1 font-semibold cursor-pointer"
+            >
+              Ver registro extemporáneo →
+            </button>
+          </div>
+        )}
 
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {cursosDeLaSemana.map((curso) => {
