@@ -15,6 +15,7 @@ import {
 import { imprimirExpedienteCompletoPDF } from '../lib/expedientePreregistro';
 import AutocompleteInput from './AutocompleteInput';
 import EvaluacionInstructor from './EvaluacionInstructor';
+import ModalExpedientePDF from './ModalExpedientePDF';
 
 const DEPARTAMENTOS = [
   'DEPARTAMENTO DE CIENCIAS BÁSICAS',
@@ -101,11 +102,13 @@ export default function PreregistroCurso({ docente, onSalir }) {
   const [archivos, setArchivos] = useState(archivosVacios());
   const [guardando, setGuardando] = useState(false);
   const [imprimiendoId, setImprimiendoId] = useState(null);
+  const [expedienteModal, setExpedienteModal] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [mensajeExito, setMensajeExito] = useState('');
   const [convocatoria, setConvocatoria] = useState(null);
   const [convocatoriasExtemporaneas, setConvocatoriasExtemporaneas] = useState([]);
   const [alcanceDirigido, setAlcanceDirigido] = useState('MISMO');
+  const [horarioPersonalizado, setHorarioPersonalizado] = useState(false);
   const [formKey, setFormKey] = useState(Date.now());
   const [docentesNombres, setDocentesNombres] = useState([]);
   const formRef = useRef(null);
@@ -169,30 +172,77 @@ export default function PreregistroCurso({ docente, onSalir }) {
     }));
   }
 
-  // Abrir documento cargado del docente
-  async function abrirDocumento(registroId, tipo) {
+  // Abrir documento cargado del docente (abre popup sincrónico o visor integrado en Safari)
+  async function abrirDocumento(registroId, tipo, archivoLocal = null) {
     const nombreArchivo = tipo === 'cvu' ? '1_cvu_instructor.pdf' : '2_ficha_tecnica.pdf';
+    const tituloDoc = tipo === 'cvu' ? 'CVU del Instructor' : 'Ficha Técnica del Curso';
+    const preVentana = window.open('', '_blank');
     try {
+      if (archivoLocal) {
+        const localUrl = URL.createObjectURL(archivoLocal);
+        if (preVentana) {
+          preVentana.location.href = localUrl;
+          setTimeout(() => URL.revokeObjectURL(localUrl), 120000);
+          return;
+        }
+        setExpedienteModal({
+          blobUrl: localUrl,
+          nombreDescarga: archivoLocal.name || nombreArchivo,
+          tituloCurso: tituloDoc,
+          totalIncluidos: 1,
+          totalPaginas: 0,
+          nombresIncluidos: [tituloDoc],
+          omitidos: [],
+        });
+        return;
+      }
+
       const { data, error } = await supabase.storage
         .from('documentos_preregistro')
         .download(`${registroId}/${nombreArchivo}`);
 
-      if (error) {
-        // Intentar con URL pública directa
+      if (error || !data) {
         const { data: pub } = supabase.storage
           .from('documentos_preregistro')
           .getPublicUrl(`${registroId}/${nombreArchivo}`);
         if (pub?.publicUrl) {
-          window.open(pub.publicUrl, '_blank');
+          if (preVentana) {
+            preVentana.location.href = pub.publicUrl;
+            return;
+          }
+          setExpedienteModal({
+            blobUrl: pub.publicUrl,
+            nombreDescarga: nombreArchivo,
+            tituloCurso: tituloDoc,
+            totalIncluidos: 1,
+            totalPaginas: 0,
+            nombresIncluidos: [tituloDoc],
+            omitidos: [],
+            esUrlExterna: true,
+          });
           return;
         }
-        throw error;
+        throw error || new Error('No se encontró el archivo.');
       }
 
       const blobUrl = URL.createObjectURL(data);
-      window.open(blobUrl, '_blank');
+      if (preVentana) {
+        preVentana.location.href = blobUrl;
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 120000);
+        return;
+      }
+      setExpedienteModal({
+        blobUrl,
+        nombreDescarga: nombreArchivo,
+        tituloCurso: tituloDoc,
+        totalIncluidos: 1,
+        totalPaginas: 0,
+        nombresIncluidos: [tituloDoc],
+        omitidos: [],
+      });
     } catch (e) {
-      alert(`No se pudo abrir el archivo (${tipo === 'cvu' ? 'CVU' : 'Ficha Técnica'}): ${e.message}`);
+      if (preVentana && !preVentana.closed) preVentana.close();
+      setErrorMsg(`No se pudo abrir el archivo (${tipo === 'cvu' ? 'CVU' : 'Ficha Técnica'}): ${e.message}`);
     }
   }
 
@@ -317,6 +367,7 @@ export default function PreregistroCurso({ docente, onSalir }) {
     });
     setFormKey(Date.now());
     setAlcanceDirigido('MISMO');
+    setHorarioPersonalizado(false);
     setEditandoItem(null);
     setErrorMsg('');
   }
@@ -325,6 +376,7 @@ export default function PreregistroCurso({ docente, onSalir }) {
     const { fechaInicio, fechaFin } = resolverFechasPreregistro(item, cursoAsociado, convocatoria);
     const esTodoItd = item.dirigido_a === 'INSTITUTO TECNOLÓGICO DE DURANGO';
     const deptoDefault = item.docentes?.departamento || docente?.departamento || DEPARTAMENTOS[0];
+    const horarioInicial = item.horario || '';
 
     setForm({
       curso: item.curso || '',
@@ -333,7 +385,7 @@ export default function PreregistroCurso({ docente, onSalir }) {
       convocatoria_id: item.convocatoria_id || cursoAsociado?.convocatoria_id || '',
       fecha_inicio: fechaInicio ? String(fechaInicio).slice(0, 10) : '',
       fecha_fin: fechaFin ? String(fechaFin).slice(0, 10) : '',
-      horario: item.horario || '',
+      horario: horarioInicial,
       duracion_horas: item.duracion_horas ? String(item.duracion_horas) : '',
       modalidad: item.modalidad || '',
       lugar: item.lugar || '',
@@ -343,6 +395,7 @@ export default function PreregistroCurso({ docente, onSalir }) {
       oficio_no: String(item.oficio_no || '').split('/')[0].replace(/[^0-9]/g, ''),
     });
     setAlcanceDirigido(esTodoItd ? 'TODO_ITD' : 'MISMO');
+    setHorarioPersonalizado(Boolean(horarioInicial) && !HORARIOS.includes(horarioInicial));
     setArchivos(archivosVacios());
     setInfoArchivos({
       cvu: { error: null, peso: null, nombre: null },
@@ -366,21 +419,34 @@ export default function PreregistroCurso({ docente, onSalir }) {
     }, 60);
   }
 
-  async function manejarImprimirTodos(itemParaImprimir, evaluacion, folio = null) {
+  function cerrarExpedienteModal() {
+    if (expedienteModal?.blobUrl && !expedienteModal?.esUrlExterna) {
+      URL.revokeObjectURL(expedienteModal.blobUrl);
+    }
+    setExpedienteModal(null);
+  }
+
+  async function manejarImprimirTodos(itemParaImprimir, evaluacion, folio = null, archivosLocales = null) {
     setImprimiendoId(itemParaImprimir.id);
+    setErrorMsg('');
     try {
+      const todasConvs = [convocatoria, ...convocatoriasExtemporaneas].filter(Boolean);
+      const convDestino =
+        todasConvs.find((c) => c.id === itemParaImprimir.convocatoria_id) || convocatoria;
       const res = await imprimirExpedienteCompletoPDF({
         item: itemParaImprimir,
         evaluacion,
-        convocatoria,
+        convocatoria: convDestino,
         folio,
-        modo: 'abrir',
+        archivosLocales,
+        modo: 'modal',
       });
-      if (res.omitidos.length > 0) {
-        alert(`Se generó el PDF unificado con ${res.totalIncluidos} documento(s): ${res.nombresIncluidos.join(', ')}.\n\nNo incluidos: ${res.omitidos.join(', ')}.`);
+      if (expedienteModal?.blobUrl && !expedienteModal?.esUrlExterna) {
+        URL.revokeObjectURL(expedienteModal.blobUrl);
       }
+      setExpedienteModal(res);
     } catch (e) {
-      alert('No se pudo imprimir el expediente completo: ' + e.message);
+      setErrorMsg('No se pudo preparar el expediente completo: ' + e.message);
     } finally {
       setImprimiendoId(null);
     }
@@ -910,10 +976,49 @@ export default function PreregistroCurso({ docente, onSalir }) {
               </select>
             </div>
 
-            <select required value={form.horario} onChange={(e) => setForm({ ...form, horario: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm">
-              <option value="">Horario…</option>
-              {HORARIOS.map((h) => <option key={h} value={h}>{h}</option>)}
-            </select>
+            {(() => {
+              const esHorarioEstandar = HORARIOS.includes(form.horario);
+              const mostrarCustom = horarioPersonalizado || (Boolean(form.horario) && !esHorarioEstandar);
+              const permitirPersonalizado = esPeriodoExtemporaneo(form.periodo) || mostrarCustom;
+              return (
+                <div className="space-y-1.5">
+                  <select
+                    required={!mostrarCustom}
+                    value={mostrarCustom ? '__OTRO__' : form.horario}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '__OTRO__') {
+                        setHorarioPersonalizado(true);
+                        setForm((prev) => ({
+                          ...prev,
+                          horario: HORARIOS.includes(prev.horario) ? '' : prev.horario,
+                        }));
+                        return;
+                      }
+                      setHorarioPersonalizado(false);
+                      setForm((prev) => ({ ...prev, horario: val }));
+                    }}
+                    className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="">Horario…</option>
+                    {HORARIOS.map((h) => <option key={h} value={h}>{h}</option>)}
+                    {permitirPersonalizado && (
+                      <option value="__OTRO__">Otro horario (personalizado)…</option>
+                    )}
+                  </select>
+                  {mostrarCustom && (
+                    <input
+                      required
+                      type="text"
+                      placeholder="Ej. 17:00 A 19:00 HRS"
+                      value={form.horario}
+                      onChange={(e) => setForm((prev) => ({ ...prev, horario: aMayusculas(e.target.value) }))}
+                      className="w-full rounded-lg border border-purple-300 bg-purple-50/40 px-3 py-2 text-sm uppercase"
+                    />
+                  )}
+                </div>
+              );
+            })()}
 
             {esPeriodoExtemporaneo(form.periodo) && (
               <div className="sm:col-span-2 rounded-xl border border-purple-200 bg-purple-50/80 px-3.5 py-3 text-xs text-purple-950 space-y-2">
@@ -1124,7 +1229,8 @@ export default function PreregistroCurso({ docente, onSalir }) {
                     manejarImprimirTodos(
                       itemEnEdicion,
                       evaluacionesExistentes[editandoItem.id] || null,
-                      editandoItem.folioOriginal
+                      editandoItem.folioOriginal,
+                      archivos
                     );
                   }}
                   className="text-xs font-bold bg-[#1B396A] hover:bg-[#152e55] text-white px-3.5 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
@@ -1172,14 +1278,14 @@ export default function PreregistroCurso({ docente, onSalir }) {
                 )}
                 <button
                   type="button"
-                  onClick={() => abrirDocumento(editandoItem.id, 'cvu')}
+                  onClick={() => abrirDocumento(editandoItem.id, 'cvu', archivos.cvu)}
                   className="text-[11px] font-semibold bg-white border border-emerald-200 text-emerald-700 hover:bg-emerald-50 px-2.5 py-1 rounded-lg cursor-pointer"
                 >
                   📄 3. CVU
                 </button>
                 <button
                   type="button"
-                  onClick={() => abrirDocumento(editandoItem.id, 'fichaTecnica')}
+                  onClick={() => abrirDocumento(editandoItem.id, 'fichaTecnica', archivos.fichaTecnica)}
                   className="text-[11px] font-semibold bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50 px-2.5 py-1 rounded-lg cursor-pointer"
                 >
                   📄 4. Ficha Técnica
@@ -1497,6 +1603,11 @@ export default function PreregistroCurso({ docente, onSalir }) {
           evaluacionExistente={evaluacionesExistentes[preregistroSeleccionado.id] || null}
         />
       )}
+
+      <ModalExpedientePDF
+        expediente={expedienteModal}
+        onCerrar={cerrarExpedienteModal}
+      />
     </div>
   );
 }

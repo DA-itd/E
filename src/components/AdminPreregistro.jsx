@@ -34,6 +34,7 @@ import {
   verificarYEnviarRecordatorios24h,
 } from '../lib/recordatorioPreregistro'
 import AutocompleteInput from './AutocompleteInput'
+import ModalExpedientePDF from './ModalExpedientePDF'
 
 const LIMITE_MB = 3
 const LIMITE_BYTES = LIMITE_MB * 1024 * 1024
@@ -78,6 +79,7 @@ export default function AdminPreregistro({ onAprobar }) {
   const [convDestinoSeleccionada, setConvDestinoSeleccionada] = useState({})
   const [aprobandoId, setAprobandoId] = useState(null)
   const [imprimiendoId, setImprimiendoId] = useState(null)
+  const [expedienteModal, setExpedienteModal] = useState(null)
   const [archivosStorageMap, setArchivosStorageMap] = useState({})
   const [enviandoRecordatorioId, setEnviandoRecordatorioId] = useState(null)
   const [enviandoLote24h, setEnviandoLote24h] = useState(false)
@@ -89,6 +91,7 @@ export default function AdminPreregistro({ onAprobar }) {
   const [editandoItem, setEditandoItem] = useState(null) // { item, cursoAsociado, folioOriginal, cursoIdOriginal }
   const [formEdit, setFormEdit] = useState(null)
   const [alcanceEdit, setAlcanceEdit] = useState('MISMO')
+  const [horarioPersonalizadoEdit, setHorarioPersonalizadoEdit] = useState(false)
   const [archivosEdit, setArchivosEdit] = useState({ cvu: null, fichaTecnica: null })
   const [infoArchivosEdit, setInfoArchivosEdit] = useState({
     cvu: { error: null, peso: null },
@@ -483,6 +486,7 @@ export default function AdminPreregistro({ onAprobar }) {
       oficio_no: String(item.oficio_no || '').split('/')[0].replace(/[^0-9]/g, ''),
     })
     setAlcanceEdit(esTodoItd ? 'TODO_ITD' : 'MISMO')
+    setHorarioPersonalizadoEdit(Boolean(item.horario) && !HORARIOS_PREREGISTRO.includes(item.horario))
     setArchivosEdit({ cvu: null, fichaTecnica: null })
     setInfoArchivosEdit({
       cvu: { error: null, peso: null },
@@ -500,6 +504,7 @@ export default function AdminPreregistro({ onAprobar }) {
   function cerrarEdicionAdmin() {
     setEditandoItem(null)
     setFormEdit(null)
+    setHorarioPersonalizadoEdit(false)
     setErrorEdit('')
   }
 
@@ -651,19 +656,31 @@ export default function AdminPreregistro({ onAprobar }) {
     }
   }
 
-  async function manejarImprimirTodos(itemParaImprimir, evaluacion, folio = null) {
+  function cerrarExpedienteModal() {
+    if (expedienteModal?.blobUrl) {
+      URL.revokeObjectURL(expedienteModal.blobUrl)
+    }
+    setExpedienteModal(null)
+  }
+
+  async function manejarImprimirTodos(itemParaImprimir, evaluacion, folio = null, archivosLocales = null) {
     setImprimiendoId(itemParaImprimir.id)
     try {
+      const convDestino =
+        [convActiva, ...convocatoriasActivas].filter(Boolean).find((c) => c.id === itemParaImprimir.convocatoria_id) ||
+        convActiva
       const res = await imprimirExpedienteCompletoPDF({
         item: itemParaImprimir,
         evaluacion,
-        convocatoria: convActiva,
+        convocatoria: convDestino,
         folio,
-        modo: 'abrir',
+        archivosLocales,
+        modo: 'modal',
       })
-      if (res.omitidos.length > 0) {
-        alert(`Se generó el PDF unificado con ${res.totalIncluidos} documento(s): ${res.nombresIncluidos.join(', ')}.\n\nNo incluidos: ${res.omitidos.join(', ')}.`)
+      if (expedienteModal?.blobUrl) {
+        URL.revokeObjectURL(expedienteModal.blobUrl)
       }
+      setExpedienteModal(res)
     } catch (e) {
       alert('No se pudo imprimir el expediente completo: ' + e.message)
     } finally {
@@ -1458,7 +1475,8 @@ export default function AdminPreregistro({ onAprobar }) {
                     manejarImprimirTodos(
                       itemEnEdicion,
                       evaluaciones[editandoItem.item.id] || null,
-                      editandoItem.folioOriginal
+                      editandoItem.folioOriginal,
+                      archivosEdit
                     )
                   }}
                   className="text-xs font-bold bg-[#1B396A] hover:bg-[#152e55] text-white px-3.5 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
@@ -1572,15 +1590,47 @@ export default function AdminPreregistro({ onAprobar }) {
 
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">Horario *</label>
-                <select
-                  required
-                  value={formEdit.horario}
-                  onChange={(e) => setFormEdit({ ...formEdit, horario: e.target.value })}
-                  className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
-                >
-                  <option value="">Horario…</option>
-                  {HORARIOS_PREREGISTRO.map((h) => <option key={h} value={h}>{h}</option>)}
-                </select>
+                {(() => {
+                  const esHorarioEstandar = HORARIOS_PREREGISTRO.includes(formEdit.horario)
+                  const mostrarCustom =
+                    horarioPersonalizadoEdit || (Boolean(formEdit.horario) && !esHorarioEstandar)
+                  return (
+                    <div className="space-y-1.5">
+                      <select
+                        required={!mostrarCustom}
+                        value={mostrarCustom ? '__OTRO__' : formEdit.horario}
+                        onChange={(e) => {
+                          const val = e.target.value
+                          if (val === '__OTRO__') {
+                            setHorarioPersonalizadoEdit(true)
+                            setFormEdit((prev) => ({
+                              ...prev,
+                              horario: HORARIOS_PREREGISTRO.includes(prev.horario) ? '' : prev.horario,
+                            }))
+                            return
+                          }
+                          setHorarioPersonalizadoEdit(false)
+                          setFormEdit((prev) => ({ ...prev, horario: val }))
+                        }}
+                        className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm bg-white"
+                      >
+                        <option value="">Horario…</option>
+                        {HORARIOS_PREREGISTRO.map((h) => <option key={h} value={h}>{h}</option>)}
+                        <option value="__OTRO__">Otro horario (personalizado)…</option>
+                      </select>
+                      {mostrarCustom && (
+                        <input
+                          required
+                          type="text"
+                          placeholder="Ej. 17:00 A 19:00 HRS"
+                          value={formEdit.horario || ''}
+                          onChange={(e) => setFormEdit((prev) => ({ ...prev, horario: aMayusculas(e.target.value) }))}
+                          className="w-full rounded-lg border border-purple-300 bg-purple-50/40 px-3 py-2 text-sm uppercase"
+                        />
+                      )}
+                    </div>
+                  )
+                })()}
               </div>
 
               <div>
@@ -1752,6 +1802,11 @@ export default function AdminPreregistro({ onAprobar }) {
           </div>
         </div>
       )}
+
+      <ModalExpedientePDF
+        expediente={expedienteModal}
+        onCerrar={cerrarExpedienteModal}
+      />
     </div>
   )
 }

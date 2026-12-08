@@ -127,6 +127,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
   const [migracionExternoPendiente, setMigracionExternoPendiente] = useState(false)
   const [guardandoConfigExterno, setGuardandoConfigExterno] = useState(false)
   const [actualizandoExternoCursoId, setActualizandoExternoCursoId] = useState(null)
+  const [horarioPersonalizadoCurso, setHorarioPersonalizadoCurso] = useState(false)
 
   // Octubre a diciembre se lanza la convocatoria de enero del año siguiente,
   // así que en esos meses hay que poder elegir el año del folio. El resto
@@ -391,6 +392,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
 
     setGuardando(false)
     setFormCurso(null)
+    setHorarioPersonalizadoCurso(false)
     cargarCursos(datos.convocatoria_id)
     cargarDocumentosVinculados()
   }
@@ -1317,6 +1319,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                                 // solo se genera uno nuevo si se crea el curso directo desde aquí.
                                 const folio = datos.folio || (await folioSugeridoPara(anioSugerido))
 
+                                setHorarioPersonalizadoCurso(Boolean(datos.horario) && !HORARIOS.includes(datos.horario))
                                 setFormCurso({ ...datos, folio: folio || datos.folio })
                                 if (prefill) onPrefillConsumido?.()
                               }}
@@ -1486,12 +1489,49 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                       </label>
                       <input required type="number" placeholder="Horas" value={formCurso.horas || ''} onChange={(e) => setFormCurso({ ...formCurso, horas: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm" />
                       <input required type="number" placeholder="Cupo máximo" value={formCurso.cupo_max || ''} onChange={(e) => setFormCurso({ ...formCurso, cupo_max: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm" />
-                      <select required value={formCurso.horario || ''} onChange={(e) => setFormCurso({ ...formCurso, horario: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm">
-                        <option value="">Horario…</option>
-                        {HORARIOS.map((h) => (
-                          <option key={h} value={h}>{h}</option>
-                        ))}
-                      </select>
+                      {(() => {
+                        const esHorarioEstandar = HORARIOS.includes(formCurso.horario || '')
+                        const mostrarCustom =
+                          horarioPersonalizadoCurso || (Boolean(formCurso.horario) && !esHorarioEstandar)
+                        return (
+                          <div className="space-y-1.5">
+                            <select
+                              required={!mostrarCustom}
+                              value={mostrarCustom ? '__OTRO__' : (formCurso.horario || '')}
+                              onChange={(e) => {
+                                const val = e.target.value
+                                if (val === '__OTRO__') {
+                                  setHorarioPersonalizadoCurso(true)
+                                  setFormCurso((prev) => ({
+                                    ...prev,
+                                    horario: HORARIOS.includes(prev.horario || '') ? '' : prev.horario,
+                                  }))
+                                  return
+                                }
+                                setHorarioPersonalizadoCurso(false)
+                                setFormCurso((prev) => ({ ...prev, horario: val }))
+                              }}
+                              className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm bg-white"
+                            >
+                              <option value="">Horario…</option>
+                              {HORARIOS.map((h) => (
+                                <option key={h} value={h}>{h}</option>
+                              ))}
+                              <option value="__OTRO__">Otro horario (personalizado)…</option>
+                            </select>
+                            {mostrarCustom && (
+                              <input
+                                required
+                                type="text"
+                                placeholder="Ej. 17:00 A 19:00 HRS"
+                                value={formCurso.horario || ''}
+                                onChange={(e) => setFormCurso((prev) => ({ ...prev, horario: e.target.value.toUpperCase() }))}
+                                className="w-full rounded-lg border border-purple-300 bg-purple-50/40 px-3 py-2 text-sm uppercase"
+                              />
+                            )}
+                          </div>
+                        )
+                      })()}
                       <select value={formCurso.tipo || 'Docente'} onChange={(e) => setFormCurso({ ...formCurso, tipo: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm sm:col-span-2">
                         {TIPOS_CURSO.map((t) => <option key={t} value={t}>{t}</option>)}
                       </select>
@@ -1502,7 +1542,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                         true
                       )}
                       <div className="sm:col-span-2 flex gap-2 justify-end">
-                        <button type="button" onClick={() => setFormCurso(null)} className="rounded-lg px-4 py-2 text-sm text-itd-navyDark/60">Cancelar</button>
+                        <button type="button" onClick={() => { setFormCurso(null); setHorarioPersonalizadoCurso(false) }} className="rounded-lg px-4 py-2 text-sm text-itd-navyDark/60">Cancelar</button>
                         <button type="submit" disabled={guardando} className="rounded-lg bg-itd-navy text-white px-4 py-2 text-sm font-medium disabled:opacity-50">
                           {guardando ? 'Guardando…' : 'Guardar'}
                         </button>
@@ -1569,17 +1609,21 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                               Inscritos
                             </button>
                             <button 
-                              onClick={() => setFormCurso({
-                                ...curso,
-                                semana: normalizarSemanaPeriodo(curso.semana || ''),
-                                instructor: curso.instructor || '',
-                                departamento: curso.departamento || '',
-                                objetivo: curso.objetivo || '',
-                                fecha_inicio: curso.fecha_inicio || '',
-                                fecha_fin: curso.fecha_fin || '',
-                                horas: curso.horas || '',
-                                horario: curso.horario || ''
-                              })} 
+                              onClick={() => {
+                                const horarioCurso = curso.horario || ''
+                                setHorarioPersonalizadoCurso(Boolean(horarioCurso) && !HORARIOS.includes(horarioCurso))
+                                setFormCurso({
+                                  ...curso,
+                                  semana: normalizarSemanaPeriodo(curso.semana || ''),
+                                  instructor: curso.instructor || '',
+                                  departamento: curso.departamento || '',
+                                  objetivo: curso.objetivo || '',
+                                  fecha_inicio: curso.fecha_inicio || '',
+                                  fecha_fin: curso.fecha_fin || '',
+                                  horas: curso.horas || '',
+                                  horario: horarioCurso
+                                })
+                              }} 
                               className="text-xs rounded-lg border border-itd-navy/20 px-3 py-1.5 hover:bg-itd-sand"
                             >
                               Editar
