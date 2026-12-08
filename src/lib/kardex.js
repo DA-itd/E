@@ -50,8 +50,21 @@ async function cargarImagenBase64(rutas) {
 /**
  * Genera y descarga el Kardex (historial de cursos) en PDF para el docente
  * con ambos logos oficiales (TecNM a la izquierda e ITD a la derecha).
+ *
+ * Opciones opcionales (retrocompatibles):
+ * - titulo: título principal del reporte (ej. 'HISTORIAL DE CURSOS')
+ * - subtitulo: texto descriptivo opcional debajo del docente
+ * - incluirEstatus: boolean — agrega columna "Estatus" (usado por Superadministrador)
+ * - sufijoArchivo: sufijo para el nombre del archivo PDF
  */
-export async function descargarKardexPDF(docente, cursos) {
+export async function descargarKardexPDF(docente, cursos, opciones = {}) {
+  const {
+    titulo = 'HISTORIAL DE CURSOS',
+    subtitulo = '',
+    incluirEstatus = false,
+    sufijoArchivo = '',
+  } = opciones || {}
+
   const doc = new jsPDF('p', 'mm', 'letter')
   const pageWidth = doc.internal.pageSize.getWidth()
 
@@ -94,10 +107,10 @@ export async function descargarKardexPDF(docente, cursos) {
   doc.setTextColor(100)
   doc.text('Coordinación de Actualización Docente', pageWidth / 2, 23, { align: 'center' })
 
-  doc.setFontSize(13)
+  doc.setFontSize(12.5)
   doc.setFont('helvetica', 'bold')
   doc.setTextColor(128, 0, 0)
-  doc.text('HISTORIAL DE CURSOS', pageWidth / 2, 32, { align: 'center' })
+  doc.text(titulo, pageWidth / 2, 32, { align: 'center' })
 
   // Línea divisoria decorativa
   doc.setDrawColor(27, 57, 106)
@@ -118,35 +131,94 @@ export async function descargarKardexPDF(docente, cursos) {
   doc.setFont('helvetica', 'normal')
   doc.text(hoy, 48, 47)
 
+  let startY = 52
+  if (subtitulo) {
+    doc.setFont('helvetica', 'italic')
+    doc.setFontSize(8.5)
+    doc.setTextColor(80)
+    doc.text(subtitulo, 14, 52)
+    startY = 56
+  }
+
   // 6. Tabla de cursos
+  const head = incluirEstatus
+    ? [['Año', 'Folio', 'Curso', 'Fechas', 'Hrs', 'Tipo', 'Depto. Origen', 'Estatus']]
+    : [['Año', 'Folio', 'Curso', 'Fechas', 'Hrs', 'Tipo', 'Depto. Origen']]
+
+  const emptyRow = incluirEstatus
+    ? ['N/A', 'N/A', 'Sin cursos registrados', 'N/A', 'N/A', 'N/A', 'N/A', '—']
+    : ['N/A', 'N/A', 'Sin cursos registrados', 'N/A', 'N/A', 'N/A', 'N/A']
+
   const tableBody =
     cursos.length > 0
-      ? cursos.map((c) => [c.anio || 'N/A', c.folio || 'N/A', c.curso || 'N/A', c.fechas || 'N/A', c.horas || 'N/A', c.tipo || 'N/A', c.departamento || 'N/A'])
-      : [['N/A', 'N/A', 'Sin cursos registrados', 'N/A', 'N/A', 'N/A', 'N/A']]
+      ? cursos.map((c) => {
+          const base = [
+            c.anio || 'N/A',
+            c.folio || 'N/A',
+            c.curso || 'N/A',
+            c.fechas || 'N/A',
+            c.horas || 'N/A',
+            c.tipo || 'N/A',
+            c.departamento || 'N/A',
+          ]
+          if (incluirEstatus) {
+            base.push(c.estatusEtiqueta || (c.estado === 'cancelado' ? 'Cancelado / Baja' : 'Terminó satisfactoriamente'))
+          }
+          return base
+        })
+      : [emptyRow]
+
+  const columnStyles = incluirEstatus
+    ? {
+        0: { cellWidth: 11, halign: 'center', fontStyle: 'bold' },
+        1: { cellWidth: 22, fontStyle: 'bold' },
+        2: { cellWidth: 'auto' },
+        3: { cellWidth: 23 },
+        4: { cellWidth: 9, halign: 'center' },
+        5: { cellWidth: 18, halign: 'center' },
+        6: { cellWidth: 26, halign: 'left' },
+        7: { cellWidth: 28, halign: 'center', fontStyle: 'bold' },
+      }
+    : {
+        0: { cellWidth: 12, halign: 'center', fontStyle: 'bold' },
+        1: { cellWidth: 25, fontStyle: 'bold' },
+        2: { cellWidth: 'auto' },
+        3: { cellWidth: 25 },
+        4: { cellWidth: 10, halign: 'center' },
+        5: { cellWidth: 20, halign: 'center' },
+        6: { cellWidth: 30, halign: 'left' },
+      }
 
   autoTable(doc, {
-    head: [['Año', 'Folio', 'Curso', 'Fechas', 'Hrs', 'Tipo', 'Depto. Origen']],
+    head,
     body: tableBody,
-    startY: 52,
+    startY,
     theme: 'striped',
     headStyles: { fillColor: [27, 57, 106], textColor: 255, fontSize: 8, halign: 'center' },
     styles: { fontSize: 7, cellPadding: 1.8, overflow: 'linebreak' },
-    columnStyles: {
-      0: { cellWidth: 12, halign: 'center', fontStyle: 'bold' },
-      1: { cellWidth: 25, fontStyle: 'bold' },
-      2: { cellWidth: 'auto' },
-      3: { cellWidth: 25 },
-      4: { cellWidth: 10, halign: 'center' },
-      5: { cellWidth: 20, halign: 'center' },
-      6: { cellWidth: 30, halign: 'left' },
+    columnStyles,
+    didParseCell(data) {
+      if (!incluirEstatus || data.section !== 'body' || data.column.index !== 7) return
+      const txt = String(data.cell.raw || '').toLowerCase()
+      if (txt.includes('satisfactoriamente')) {
+        data.cell.styles.textColor = [22, 101, 52] // verde oscuro
+      } else if (txt.includes('cancelado') || txt.includes('no terminó') || txt.includes('sin acreditar')) {
+        data.cell.styles.textColor = [153, 27, 27] // rojo/guinda
+      } else if (txt.includes('en curso') || txt.includes('pendiente')) {
+        data.cell.styles.textColor = [146, 64, 14] // ámbar
+      }
     },
   })
 
-  // Pie de página
+  // Pie de página en todas las páginas
   const pageCount = doc.internal.getNumberOfPages()
-  doc.setFontSize(8)
-  doc.setTextColor(150)
-  doc.text(`Página 1 de ${pageCount}`, pageWidth / 2, doc.internal.pageSize.getHeight() - 10, { align: 'center' })
+  for (let p = 1; p <= pageCount; p += 1) {
+    doc.setPage(p)
+    doc.setFontSize(8)
+    doc.setTextColor(150)
+    doc.text(`Página ${p} de ${pageCount}`, pageWidth / 2, doc.internal.pageSize.getHeight() - 10, { align: 'center' })
+  }
 
-  doc.save(`Kardex_${(docente.nombre_completo || 'docente').replace(/\s+/g, '_')}.pdf`)
+  const nombreSanitizado = (docente.nombre_completo || 'docente').replace(/\s+/g, '_')
+  doc.save(`Kardex_${nombreSanitizado}${sufijoArchivo}.pdf`)
 }

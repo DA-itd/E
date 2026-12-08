@@ -510,7 +510,7 @@ export default function App() {
             {subTabAdmin === 'convocatorias' && (
               <AdminConvocatorias prefill={prefillCurso} onPrefillConsumido={() => setPrefillCurso(null)} />
             )}
-            {subTabAdmin === 'buscar-docente' && <AdminBuscarDocente />}
+            {subTabAdmin === 'buscar-docente' && <AdminBuscarDocente esSuperAdmin={esSuperAdmin} />}
             {subTabAdmin === 'constancias' && <AdminConstancias />}
             {subTabAdmin === 'respaldo' && <AdminRespaldo />}
             {subTabAdmin === 'reportes' && <AdminReportes />}
