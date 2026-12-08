@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useState } from 'react'
 import { VERSION, VERSION_COMPLETA } from '../lib/version'
 import { supabase, DOMINIO_PERMITIDO } from '../lib/supabaseClient'
 import { formatearRangoFechas, formatearHora } from '../lib/formatoFechas'
@@ -7,10 +7,6 @@ import {
   esPeriodoExtemporaneo,
   seleccionarConvocatoriaPrincipal,
 } from '../lib/preregistroCursoMatch'
-import {
-  DEPARTAMENTOS_ITD,
-  coincideDepartamento,
-} from './proydoce/AdminProyectosDocencia'
 import { obtenerEstadoRegistroExternoPublico } from '../lib/registroExterno'
 import AvisosBanner from './AvisosBanner'
 import CintilloMes from './CintilloMes'
@@ -32,12 +28,11 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
   const [convocatoriaActiva, setConvocatoriaActiva] = useState(null)
   const [cursosPublicos, setCursosPublicos] = useState([])
   const [cargandoCursos, setCargandoCursos] = useState(true)
-  const [busquedaCurso, setBusquedaCurso] = useState('')
-  const [deptoSeleccionado, setDeptoSeleccionado] = useState('todos')
 
   // Registro para participantes externos (otros estados / fuera del ITD)
   const [registroExterno, setRegistroExterno] = useState({ habilitado: false, cursos: [] })
   const [modalExternoAbierto, setModalExternoAbierto] = useState(false)
+  const [cursoExternoPreseleccionado, setCursoExternoPreseleccionado] = useState('')
 
   useEffect(() => {
     cargarOfertaCursos()
@@ -136,22 +131,10 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
     }
   }
 
-  const cursosFiltrados = useMemo(() => {
-    return cursosPublicos.filter((c) => {
-      if (deptoSeleccionado !== 'todos') {
-        if (!coincideDepartamento(c.departamento, deptoSeleccionado)) return false
-      }
-      if (busquedaCurso.trim() !== '') {
-        const q = busquedaCurso.toLowerCase().trim()
-        const matchNombre = c.nombre?.toLowerCase().includes(q)
-        const matchFolio = c.folio?.toLowerCase().includes(q)
-        const matchInstructor = c.instructor?.toLowerCase().includes(q)
-        const matchDepto = c.departamento?.toLowerCase().includes(q)
-        if (!matchNombre && !matchFolio && !matchInstructor && !matchDepto) return false
-      }
-      return true
-    })
-  }, [cursosPublicos, deptoSeleccionado, busquedaCurso])
+  function abrirModalExterno(cursoId = '') {
+    setCursoExternoPreseleccionado(cursoId)
+    setModalExternoAbierto(true)
+  }
 
   return (
     <div className="min-h-screen bg-[#F4F6F9] text-slate-800 flex flex-col justify-between selection:bg-itd-gold selection:text-itd-navy font-sans">
@@ -337,7 +320,7 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
                     <button
                       id="btn-registro-externo"
                       type="button"
-                      onClick={() => setModalExternoAbierto(true)}
+                      onClick={() => abrirModalExterno('')}
                       className="w-full flex items-center justify-center gap-2 rounded-xl border-2 border-[#1B396A] bg-[#F0F5FA] hover:bg-[#E1ECF7] text-[#1B396A] py-2.5 px-4 text-xs sm:text-sm font-bold shadow-2xs transition-colors cursor-pointer"
                     >
                       <span>🌐</span>
@@ -466,69 +449,57 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs">
-              <div className="sm:col-span-5">
-                <label className="block font-semibold text-slate-600 mb-1">Departamento</label>
-                <select
-                  value={deptoSeleccionado}
-                  onChange={(e) => setDeptoSeleccionado(e.target.value)}
-                  className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white"
-                >
-                  <option value="todos">🏢 Todos los departamentos</option>
-                  {DEPARTAMENTOS_ITD.map((depto) => (
-                    <option key={depto} value={depto}>{depto}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="sm:col-span-7">
-                <label className="block font-semibold text-slate-600 mb-1">Buscar curso</label>
-                <input
-                  type="text"
-                  value={busquedaCurso}
-                  onChange={(e) => setBusquedaCurso(e.target.value)}
-                  placeholder="Nombre o instructor..."
-                  className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white"
-                />
-              </div>
-            </div>
-
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {cursosFiltrados.map((curso) => (
-                <div key={curso.id} className="rounded-xl border border-slate-200 p-4 bg-white flex flex-col justify-between hover:border-blue-400 transition-all">
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2 text-[10px]">
-                      <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded font-bold text-slate-700">{curso.folio || 'CURSO'}</span>
-                      <div className="flex items-center gap-1.5">
-                        {curso.esExtemporaneo && (
-                          <span className="bg-purple-100 text-purple-800 border border-purple-200 px-2 py-0.5 rounded-full font-bold">
-                            📌 Extemporáneo
-                          </span>
-                        )}
-                        <span className="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold">Activo</span>
+              {cursosPublicos.map((curso) => {
+                const permiteExterno =
+                  registroExterno.habilitado &&
+                  registroExterno.cursos.some((ce) => ce.id === curso.id)
+                return (
+                  <div key={curso.id} className="rounded-xl border border-slate-200 p-4 bg-white flex flex-col justify-between hover:border-blue-400 transition-all">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded font-bold text-slate-700">{curso.folio || 'CURSO'}</span>
+                        <div className="flex items-center gap-1.5">
+                          {curso.esExtemporaneo && (
+                            <span className="bg-purple-100 text-purple-800 border border-purple-200 px-2 py-0.5 rounded-full font-bold">
+                              📌 Extemporáneo
+                            </span>
+                          )}
+                          <span className="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold">Activo</span>
+                        </div>
+                      </div>
+                      <h4 className="font-bold text-sm text-[#1B396A] leading-snug">{curso.nombre}</h4>
+                      {curso.departamento && (
+                        <p className="text-[11px] text-amber-900 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">{curso.departamento}</p>
+                      )}
+                      <div className="text-[11px] text-slate-500 space-y-0.5 pt-1">
+                        {curso.instructor && <p>👨‍🏫 <strong>{curso.instructor}</strong></p>}
+                        {curso.fecha_inicio && <p>📅 {formatearRangoFechas(curso.fecha_inicio, curso.fecha_fin)}</p>}
+                        {curso.horario && <p>⏰ {curso.horario}</p>}
                       </div>
                     </div>
-                    <h4 className="font-bold text-sm text-[#1B396A] leading-snug">{curso.nombre}</h4>
-                    {curso.departamento && (
-                      <p className="text-[11px] text-amber-900 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">{curso.departamento}</p>
-                    )}
-                    <div className="text-[11px] text-slate-500 space-y-0.5 pt-1">
-                      {curso.instructor && <p>👨‍🏫 <strong>{curso.instructor}</strong></p>}
-                      {curso.fecha_inicio && <p>📅 {formatearRangoFechas(curso.fecha_inicio, curso.fecha_fin)}</p>}
-                      {curso.horario && <p>⏰ {curso.horario}</p>}
+
+                    <div className="pt-3 mt-3 border-t border-slate-100 space-y-2">
+                      <button
+                        type="button"
+                        onClick={scrollHaciaLogin}
+                        className="w-full py-1.5 px-3 rounded-lg bg-[#1B396A] hover:bg-[#122748] text-white text-xs font-bold transition cursor-pointer"
+                      >
+                        {permiteExterno ? 'Inscribirme (Personal ITD) →' : 'Inscribirme a este curso →'}
+                      </button>
+                      {permiteExterno && (
+                        <button
+                          type="button"
+                          onClick={() => abrirModalExterno(curso.id)}
+                          className="w-full py-1.5 px-3 rounded-lg border border-cyan-600 bg-cyan-50 hover:bg-cyan-100 text-cyan-900 text-xs font-bold transition cursor-pointer"
+                        >
+                          🌐 Soy externo (sin cuenta ITD)
+                        </button>
+                      )}
                     </div>
                   </div>
-
-                  <div className="pt-3 mt-3 border-t border-slate-100">
-                    <button
-                      onClick={scrollHaciaLogin}
-                      className="w-full py-1.5 px-3 rounded-lg bg-[#1B396A] hover:bg-[#122748] text-white text-xs font-bold transition cursor-pointer"
-                    >
-                      Inscribirme a este curso →
-                    </button>
-                  </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </div>
         </section>
@@ -577,7 +548,11 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
       <RegistroExternoModal
         abierto={modalExternoAbierto}
         cursos={registroExterno.cursos}
-        onCerrar={() => setModalExternoAbierto(false)}
+        cursoInicialId={cursoExternoPreseleccionado}
+        onCerrar={() => {
+          setModalExternoAbierto(false)
+          setCursoExternoPreseleccionado('')
+        }}
         onRegistroCompletado={cargarEstadoRegistroExterno}
       />
 

@@ -13,6 +13,7 @@ import {
 export default function RegistroExternoModal({
   abierto,
   cursos = [],
+  cursoInicialId = '',
   onCerrar,
   onRegistroCompletado,
 }) {
@@ -33,14 +34,16 @@ export default function RegistroExternoModal({
     if (!abierto) return
     setError('')
     setConfirmacion(null)
-    if (cursos.length === 1) {
+    if (cursoInicialId && cursos.some((c) => c.id === cursoInicialId)) {
+      setCursoId(cursoInicialId)
+    } else if (cursos.length === 1) {
       setCursoId(cursos[0].id)
     } else if (cursos.length > 1) {
       setCursoId((prev) => (cursos.some((c) => c.id === prev) ? prev : ''))
     } else {
       setCursoId('')
     }
-  }, [abierto, cursos])
+  }, [abierto, cursos, cursoInicialId])
 
   if (!abierto) return null
 
