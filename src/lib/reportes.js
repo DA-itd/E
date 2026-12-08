@@ -227,7 +227,7 @@ export async function calcularReporte(periodo) {
   // Mapa email -> nivel agrupado (para clasificar también los históricos).
   let docentesData = []
   try {
-    const res = await supabase.from('docentes').select('email, nivel, genero, activo')
+    const res = await supabase.from('docentes').select('email, nivel, genero, activo, departamento')
     docentesData = res.data || []
   } catch (e) {
     console.warn('Docentes no disponibles desde Supabase:', e)
@@ -237,11 +237,12 @@ export async function calcularReporte(periodo) {
     docentesData.map((d) => [(d.email || '').toLowerCase(), nivelAgrupado(d.nivel)])
   )
 
-  // Total de plantilla (activos) por género
+  // Total de plantilla (activos internos ITD) por género
   const totalPlantillaPorGenero = { Hombre: 0, Mujer: 0 }
   let totalPlantilla = 0
   for (const d of docentesData) {
     if (d.activo === false) continue
+    if (String(d.departamento || '').toUpperCase().startsWith('EXTERNO')) continue
     totalPlantilla++
     if (d.genero === 'Hombre' || d.genero === 'Mujer') totalPlantillaPorGenero[d.genero]++
   }

@@ -85,6 +85,7 @@ export const GUIA_COMPLETA_APP_ITD = `CONOCIMIENTO COMPLETO DE LA APLICACIÓN "A
 1. ACCESO E INICIO DE SESIÓN:
    - Solo se permite el acceso con correo institucional @itdurango.edu.mx.
    - Si el correo inicia sesión pero no aparece dado de alta en el catálogo de docentes, el usuario debe contactar a la Coordinación de Actualización Docente para ser registrado en "Gestión de Docentes".
+   - REGISTRO PARA PARTICIPANTES EXTERNOS (OTROS ESTADOS / FUERA DEL ITD): Cuando la Coordinación habilita el registro externo en "Convocatorias y Cursos" y activa al menos un curso específico, aparece un botón debajo del acceso con Google ("Registro participantes externos (fuera del ITD)") que permite inscribirse sin autenticarse, capturando sus datos completos e institución/estado de procedencia; rechaza estrictamente cualquier correo @itdurango.edu.mx.
    - En la pantalla de inicio de sesión existe el botón público "Validar constancia" para verificar autenticidad por folio o QR sin iniciar sesión.
 
 2. MENÚ PRINCIPAL:

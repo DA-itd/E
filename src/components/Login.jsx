@@ -11,8 +11,10 @@ import {
   DEPARTAMENTOS_ITD,
   coincideDepartamento,
 } from './proydoce/AdminProyectosDocencia'
+import { obtenerEstadoRegistroExternoPublico } from '../lib/registroExterno'
 import AvisosBanner from './AvisosBanner'
 import CintilloMes from './CintilloMes'
+import RegistroExternoModal from './RegistroExternoModal'
 
 const BASE = import.meta.env.BASE_URL?.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL || '.'}/`
 const LOGO_TECNM_LOCAL = `${BASE}logos/logo-tecnm.jpg`
@@ -33,9 +35,19 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
   const [busquedaCurso, setBusquedaCurso] = useState('')
   const [deptoSeleccionado, setDeptoSeleccionado] = useState('todos')
 
+  // Registro para participantes externos (otros estados / fuera del ITD)
+  const [registroExterno, setRegistroExterno] = useState({ habilitado: false, cursos: [] })
+  const [modalExternoAbierto, setModalExternoAbierto] = useState(false)
+
   useEffect(() => {
     cargarOfertaCursos()
+    cargarEstadoRegistroExterno()
   }, [])
+
+  async function cargarEstadoRegistroExterno() {
+    const estado = await obtenerEstadoRegistroExternoPublico()
+    setRegistroExterno(estado)
+  }
 
   async function cargarOfertaCursos() {
     setCargandoCursos(true)
@@ -298,6 +310,33 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
                   Solo cuentas <strong className="text-slate-700">@{DOMINIO_PERMITIDO}</strong>
                 </p>
 
+                {registroExterno.habilitado && registroExterno.cursos.length > 0 && (
+                  <div className="mt-4 pt-4 border-t border-slate-200/80 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-[#1B396A]">
+                          ¿Participas desde otro estado o fuera del ITD?
+                        </p>
+                        <p className="text-[11px] text-slate-500 leading-snug mt-0.5">
+                          Registro especial sin cuenta institucional para los{' '}
+                          {registroExterno.cursos.length === 1
+                            ? `curso «${registroExterno.cursos[0].nombre}»`
+                            : `${registroExterno.cursos.length} cursos habilitados`}
+                          . No permite correos @{DOMINIO_PERMITIDO}.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      id="btn-registro-externo"
+                      type="button"
+                      onClick={() => setModalExternoAbierto(true)}
+                      className="w-full flex items-center justify-center gap-2 rounded-xl border-2 border-[#1B396A] bg-[#F0F5FA] hover:bg-[#E1ECF7] text-[#1B396A] py-2.5 px-4 text-xs sm:text-sm font-bold shadow-2xs transition-colors cursor-pointer"
+                    >
+                      <span>🌐</span>
+                      <span>Registro participantes externos (fuera del ITD)</span>
+                    </button>
+                  </div>
+                )}
 
               </div>
 
@@ -519,6 +558,13 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
           </div>
         </div>
       </footer>
+
+      <RegistroExternoModal
+        abierto={modalExternoAbierto}
+        cursos={registroExterno.cursos}
+        onCerrar={() => setModalExternoAbierto(false)}
+        onRegistroCompletado={cargarEstadoRegistroExterno}
+      />
 
     </div>
   )

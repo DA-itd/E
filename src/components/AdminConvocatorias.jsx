@@ -16,7 +16,14 @@ import { formatearRangoFechas } from '../lib/formatoFechas'
 import { descargarOficioRegistro } from '../lib/oficio'
 import { descargarCriteriosInstructor } from '../lib/criteriosInstructor'
 import { imprimirExpedienteCompletoPDF } from '../lib/expedientePreregistro'
+import {
+  alternarCursoExternoAdmin,
+  esErrorMigracionRegistroExterno,
+  guardarConfigRegistroExternoAdmin,
+  obtenerConfigRegistroExternoAdmin,
+} from '../lib/registroExterno'
 import GestionInscritosCurso from './GestionInscritosCurso'
+import ModalExpedientePDF from './ModalExpedientePDF'
 
 const STORAGE_UNDO_KEY = 'itd_ultimo_curso_eliminado'
 
@@ -108,6 +115,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
   const [todosLosCursos, setTodosLosCursos] = useState([])
   const [evaluacionesPorPreregistro, setEvaluacionesPorPreregistro] = useState({})
   const [imprimiendoCursoId, setImprimiendoCursoId] = useState(null)
+  const [expedienteModal, setExpedienteModal] = useState(null)
   const [ultimoCursoEliminado, setUltimoCursoEliminado] = useState(() => leerUndoGuardado())
   const [recuperandoCurso, setRecuperandoCurso] = useState(false)
   const [guardando, setGuardando] = useState(false)
@@ -115,6 +123,10 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
   const [avisoMsg, setAvisoMsg] = useState('')
   const [anioFolio, setAnioFolio] = useState(new Date().getFullYear())
   const [mostrarAnioFolio, setMostrarAnioFolio] = useState(false)
+  const [registroExternoHabilitado, setRegistroExternoHabilitado] = useState(false)
+  const [migracionExternoPendiente, setMigracionExternoPendiente] = useState(false)
+  const [guardandoConfigExterno, setGuardandoConfigExterno] = useState(false)
+  const [actualizandoExternoCursoId, setActualizandoExternoCursoId] = useState(null)
 
   // Octubre a diciembre se lanza la convocatoria de enero del año siguiente,
   // así que en esos meses hay que poder elegir el año del folio. El resto
@@ -133,7 +145,14 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
   useEffect(() => {
     cargarConvocatorias()
     cargarDocumentosVinculados()
+    cargarConfigExterno()
   }, [])
+
+  async function cargarConfigExterno() {
+    const cfg = await obtenerConfigRegistroExternoAdmin()
+    setRegistroExternoHabilitado(cfg.habilitado)
+    setMigracionExternoPendiente(cfg.migracionPendiente)
+  }
 
   async function cargarDocumentosVinculados() {
     const [{ data: preregData }, { data: evalData }, { data: cursosData }] = await Promise.all([
@@ -144,7 +163,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
       supabase.from('evaluaciones_instructores').select('*'),
       supabase
         .from('cursos')
-        .select('id, folio, nombre, instructor, convocatoria_id')
+        .select('*')
         .limit(2000),
     ])
     setPreregistrosLista(preregData || [])
@@ -163,21 +182,30 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
     return data.publicUrl
   }
 
+  function cerrarExpedienteModal() {
+    if (expedienteModal?.blobUrl) {
+      URL.revokeObjectURL(expedienteModal.blobUrl)
+    }
+    setExpedienteModal(null)
+  }
+
   async function manejarImprimirTodosCurso(cursoId, itemParaOficio, evaluacion, folio) {
     setImprimiendoCursoId(cursoId)
+    setErrorMsg('')
     try {
       const res = await imprimirExpedienteCompletoPDF({
         item: itemParaOficio,
         evaluacion,
         convocatoria: convocatorias.find((c) => c.id === itemParaOficio.convocatoria_id) || null,
         folio,
-        modo: 'abrir',
+        modo: 'modal',
       })
-      if (res.omitidos.length > 0) {
-        alert(`Se generó el PDF unificado con ${res.totalIncluidos} documento(s): ${res.nombresIncluidos.join(', ')}.\n\nNo incluidos: ${res.omitidos.join(', ')}.`)
+      if (expedienteModal?.blobUrl) {
+        URL.revokeObjectURL(expedienteModal.blobUrl)
       }
+      setExpedienteModal(res)
     } catch (e) {
-      alert('No se pudo imprimir el expediente completo: ' + e.message)
+      setErrorMsg('No se pudo imprimir el expediente completo: ' + e.message)
     } finally {
       setImprimiendoCursoId(null)
     }
@@ -760,6 +788,59 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
     cargarCursos(curso.convocatoria_id)
   }
 
+  async function alternarBotonExternoGlobal() {
+    setErrorMsg('')
+    setAvisoMsg('')
+    setGuardandoConfigExterno(true)
+    const nuevoValor = !registroExternoHabilitado
+    const { error } = await guardarConfigRegistroExternoAdmin(nuevoValor)
+    setGuardandoConfigExterno(false)
+
+    if (error) {
+      if (esErrorMigracionRegistroExterno(error)) {
+        setMigracionExternoPendiente(true)
+        setErrorMsg('Falta ejecutar la migración SQL supabase/registro_externo.sql en Supabase SQL Editor para activar el registro externo.')
+      } else {
+        setErrorMsg('No se pudo actualizar el botón de registro externo: ' + error.message)
+      }
+      return
+    }
+
+    setRegistroExternoHabilitado(nuevoValor)
+    setMigracionExternoPendiente(false)
+    setAvisoMsg(
+      nuevoValor
+        ? '🌐 Botón de registro externo HABILITADO en Login. Solo mostrará los cursos donde actives "Reg. externo".'
+        : '🔒 Botón de registro externo DESHABILITADO en la pantalla de Login.'
+    )
+  }
+
+  async function alternarRegistroExternoCurso(curso) {
+    setErrorMsg('')
+    setAvisoMsg('')
+    const nuevoValor = !Boolean(curso.registro_externo_activo)
+    setActualizandoExternoCursoId(curso.id)
+    const { error } = await alternarCursoExternoAdmin(curso.id, nuevoValor)
+    setActualizandoExternoCursoId(null)
+
+    if (error) {
+      if (esErrorMigracionRegistroExterno(error)) {
+        setMigracionExternoPendiente(true)
+        setErrorMsg('Falta ejecutar la migración SQL supabase/registro_externo.sql en Supabase SQL Editor.')
+      } else {
+        setErrorMsg('No se pudo actualizar el registro externo del curso: ' + error.message)
+      }
+      return
+    }
+
+    setAvisoMsg(
+      nuevoValor
+        ? `🌐 Registro externo ACTIVADO únicamente para "${curso.nombre}".`
+        : `🔒 Registro externo desactivado para "${curso.nombre}".`
+    )
+    await Promise.all([cargarCursos(curso.convocatoria_id), cargarDocumentosVinculados()])
+  }
+
   if (cargando) return <p className="text-center text-itd-navyDark/50 py-12">Cargando…</p>
 
   return (
@@ -802,6 +883,91 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
             <button type="button" onClick={() => setAvisoMsg('')} className="text-emerald-700 font-bold px-2 cursor-pointer">✕</button>
           </div>
         )}
+
+        {/* Control maestro para registro de participantes externos (fuera del ITD) */}
+        {(() => {
+          const cursosExternosActivos = todosLosCursos.filter((c) => Boolean(c.registro_externo_activo))
+          return (
+            <div className="rounded-xl border border-cyan-200 bg-cyan-50/60 p-4 mb-5 space-y-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-bold text-[#1B396A]">
+                      🌐 Registro para Participantes Externos (Otros Estados / Fuera del ITD)
+                    </span>
+                    <span
+                      className={`text-[11px] font-bold px-2 py-0.5 rounded border ${
+                        registroExternoHabilitado
+                          ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                          : 'bg-slate-100 text-slate-600 border-slate-300'
+                      }`}
+                    >
+                      {registroExternoHabilitado ? 'Botón visible en Login' : 'Botón deshabilitado'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    Permite registrarse sin cuenta <span className="font-mono">@itdurango.edu.mx</span> (y bloquea correos del ITD). El botón en Login solo aparece cuando está habilitado aquí <strong>y</strong> activas al menos un curso específico con <strong>«🌐 Activar reg. externo»</strong>.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={guardandoConfigExterno || migracionExternoPendiente}
+                  onClick={alternarBotonExternoGlobal}
+                  className={`shrink-0 rounded-xl px-4 py-2 text-xs font-bold shadow-2xs transition cursor-pointer disabled:opacity-50 ${
+                    registroExternoHabilitado
+                      ? 'bg-slate-800 hover:bg-slate-900 text-white'
+                      : 'bg-cyan-700 hover:bg-cyan-800 text-white'
+                  }`}
+                >
+                  {guardandoConfigExterno
+                    ? 'Guardando…'
+                    : registroExternoHabilitado
+                      ? '🔒 Deshabilitar botón en Login'
+                      : '✅ Habilitar botón en Login'}
+                </button>
+              </div>
+
+              {migracionExternoPendiente && (
+                <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+                  ⚠️ <strong>Migración pendiente en Supabase:</strong> ejecuta una sola vez el archivo{' '}
+                  <span className="font-mono font-bold">supabase/registro_externo.sql</span> en el SQL Editor de Supabase para habilitar esta función.
+                </div>
+              )}
+
+              {!migracionExternoPendiente && (
+                <div className="text-xs text-slate-700 pt-1 border-t border-cyan-200/70 flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-slate-600">
+                    Cursos con registro externo activo ({cursosExternosActivos.length}):
+                  </span>
+                  {cursosExternosActivos.length === 0 ? (
+                    <span className="text-slate-500 italic">
+                      Ninguno todavía. Expande una convocatoria y presiona «🌐 Activar reg. externo» en el curso deseado.
+                    </span>
+                  ) : (
+                    cursosExternosActivos.map((ce) => (
+                      <span
+                        key={ce.id}
+                        className="inline-flex items-center gap-1.5 bg-white border border-cyan-300 text-cyan-950 px-2.5 py-0.5 rounded-lg font-medium"
+                      >
+                        <span className="font-mono text-[11px] text-slate-500">{ce.folio}</span>
+                        <span>{ce.nombre}</span>
+                        <button
+                          type="button"
+                          onClick={() => alternarRegistroExternoCurso(ce)}
+                          title="Desactivar registro externo de este curso"
+                          className="text-rose-600 hover:text-rose-800 font-bold ml-1 cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      </span>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          )
+        })()}
 
         {ultimoCursoEliminado && (
           <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 mb-5 space-y-2.5">
@@ -1368,6 +1534,11 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                                   🟢 Registro extemporáneo abierto
                                 </span>
                               ) : null}
+                              {Boolean(curso.registro_externo_activo) && (
+                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-cyan-100 text-cyan-900 border border-cyan-300">
+                                  🌐 Reg. externo activo
+                                </span>
+                              )}
                               {curso.cerrado_manualmente && <span className="text-xs text-itd-guinda">(inscripciones cerradas)</span>}
                             </p>
                             <p className="text-xs text-itd-navyDark/60 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -1414,6 +1585,23 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                               Editar
                             </button>
                             <button
+                              type="button"
+                              disabled={actualizandoExternoCursoId === curso.id}
+                              onClick={() => alternarRegistroExternoCurso(curso)}
+                              className={`text-xs rounded-lg px-3 py-1.5 font-medium cursor-pointer disabled:opacity-50 ${
+                                curso.registro_externo_activo
+                                  ? 'bg-cyan-700 text-white hover:bg-cyan-800'
+                                  : 'border border-cyan-300 bg-cyan-50 text-cyan-900 hover:bg-cyan-100'
+                              }`}
+                              title="Permite o bloquea que personas externas al ITD se registren a ESTE curso desde la pantalla de Login sin requerir correo @itdurango.edu.mx"
+                            >
+                              {actualizandoExternoCursoId === curso.id
+                                ? 'Guardando…'
+                                : curso.registro_externo_activo
+                                  ? '🌐 Reg. externo ON'
+                                  : '🌐 Activar reg. externo'}
+                            </button>
+                            <button
                               onClick={() => alternarPublicacion(curso)}
                               className={`text-xs rounded-lg px-3 py-1.5 font-medium cursor-pointer ${
                                 curso.status === 'activo'
@@ -1457,6 +1645,11 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
           ))}
         </div>
       </div>
+
+      <ModalExpedientePDF
+        expediente={expedienteModal}
+        onCerrar={cerrarExpedienteModal}
+      />
     </div>
   )
 }

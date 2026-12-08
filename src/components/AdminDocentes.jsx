@@ -138,9 +138,12 @@ export default function AdminDocentes() {
               </div>
 
               <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-gray-500 mb-1">Departamento</label>
+                <label className="block text-xs font-semibold text-gray-500 mb-1">Departamento / Procedencia</label>
                 <select required value={docenteEditando.departamento || ''} onChange={e => setDocenteEditando({...docenteEditando, departamento: e.target.value})} className="w-full border rounded-lg px-3 py-2">
                   <option value="">Seleccione un departamento...</option>
+                  {docenteEditando.departamento && !DEPARTAMENTOS.includes(docenteEditando.departamento) && (
+                    <option value={docenteEditando.departamento}>{docenteEditando.departamento}</option>
+                  )}
                   {DEPARTAMENTOS.map(d => <option key={d} value={d}>{d}</option>)}
                 </select>
               </div>
