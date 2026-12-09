@@ -110,14 +110,17 @@ export async function obtenerEstadoRegistroExternoPublico() {
       return { habilitado: false, cursos: [], migracionPendiente: false }
     }
 
-    const { data: cursosRaw, error: errCursos } = await supabase
-      .from('cursos')
-      .select(
-        'id, folio, nombre, instructor, departamento, fecha_inicio, fecha_fin, hora_inicio, hora_fin, horario, lugar, modalidad, tipo, horas, cupo_max, semana, cerrado_manualmente, convocatorias!inner(nombre, activo)'
-      )
-      .eq('registro_externo_activo', true)
-      .eq('convocatorias.activo', true)
-      .order('fecha_inicio', { ascending: true })
+    const [{ data: cursosRaw, error: errCursos }, { data: cuposRaw }] = await Promise.all([
+      supabase
+        .from('cursos')
+        .select(
+          'id, folio, nombre, instructor, departamento, fecha_inicio, fecha_fin, hora_inicio, hora_fin, horario, lugar, tipo, horas, cupo_max, semana, cerrado_manualmente, convocatorias!inner(nombre, activo)'
+        )
+        .eq('registro_externo_activo', true)
+        .eq('convocatorias.activo', true)
+        .order('fecha_inicio', { ascending: true }),
+      supabase.from('vista_cupo_cursos').select('curso_id, disponibles'),
+    ])
 
     if (errCursos) {
       return {
@@ -127,12 +130,17 @@ export async function obtenerEstadoRegistroExternoPublico() {
       }
     }
 
+    const mapaCupo = {}
+    ;(cuposRaw || []).forEach((v) => {
+      mapaCupo[v.curso_id] = v.disponibles
+    })
+
     const cursosActivos = (cursosRaw || [])
       .filter((c) => !c.cerrado_manualmente)
       .map((c) => ({
         ...c,
         convocatoria_nombre: c.convocatorias?.nombre || '',
-        cupo_disponible: c.cupo_max ?? 30,
+        cupo_disponible: mapaCupo[c.id] ?? c.cupo_max ?? 30,
       }))
 
     return {
@@ -207,7 +215,7 @@ const MENSAJES_RPC_EXTERNO = {
     'El CURP no tiene un formato válido (18 caracteres). Verifica fecha de nacimiento, sexo, estado y homoclave.',
   NOMBRE_INVALIDO: 'Ingresa tu nombre completo tal como aparecerá en tu constancia.',
   PROCEDENCIA_INVALIDA: 'Indica tu institución o Tecnológico de procedencia y el estado.',
-  TELEFONO_INVALIDO: 'Ingresa un número de teléfono WhatsApp válido de 10 dígitos.',
+  TELEFONO_INVALIDO: 'Si ingresas teléfono WhatsApp, debe tener 10 dígitos (o déjalo vacío).',
   GENERO_INVALIDO: 'Selecciona tu género.',
   NIVEL_INVALIDO: 'Selecciona al menos un nivel académico.',
   CURSO_NO_HABILITADO_EXTERNO:

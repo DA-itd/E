@@ -132,6 +132,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
   const [horarioPersonalizadoCurso, setHorarioPersonalizadoCurso] = useState(false)
   const [modalExternoPreviewAbierto, setModalExternoPreviewAbierto] = useState(false)
   const [enlaceExternoCopiado, setEnlaceExternoCopiado] = useState(false)
+  const [editandoCupoExterno, setEditandoCupoExterno] = useState(null)
 
   // Octubre a diciembre se lanza la convocatoria de enero del año siguiente,
   // así que en esos meses hay que poder elegir el año del folio. El resto
@@ -970,6 +971,32 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
     await Promise.all([cargarCursos(curso.convocatoria_id), cargarDocumentosVinculados()])
   }
 
+  async function actualizarCupoCurso(curso, nuevoCupo) {
+    const cupoNum = Number(nuevoCupo)
+    if (!Number.isFinite(cupoNum) || cupoNum < 1) return
+    setErrorMsg('')
+    setAvisoMsg('')
+    const { error } = await supabase
+      .from('cursos')
+      .update({ cupo_max: cupoNum })
+      .eq('id', curso.id)
+    if (error) {
+      setErrorMsg('No se pudo actualizar el cupo del curso: ' + error.message)
+      return
+    }
+    setTodosLosCursos((prev) =>
+      prev.map((c) => (c.id === curso.id ? { ...c, cupo_max: cupoNum } : c))
+    )
+    setCursosPorConvocatoria((prev) => ({
+      ...prev,
+      [curso.convocatoria_id]: (prev[curso.convocatoria_id] || []).map((c) =>
+        c.id === curso.id ? { ...c, cupo_max: cupoNum } : c
+      ),
+    }))
+    setEditandoCupoExterno(null)
+    setAvisoMsg(`✅ Cupo de "${curso.nombre}" actualizado a ${cupoNum} lugares.`)
+  }
+
   if (cargando) return <p className="text-center text-itd-navyDark/50 py-12">Cargando…</p>
 
   return (
@@ -1137,12 +1164,71 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                     </span>
                   ) : (
                     cursosExternosActivos.map((ce) => (
-                      <span
+                      <div
                         key={ce.id}
-                        className="inline-flex items-center gap-1.5 bg-white border border-cyan-300 text-cyan-950 px-2.5 py-0.5 rounded-lg font-medium"
+                        className="inline-flex flex-wrap items-center gap-1.5 bg-white border border-cyan-300 text-cyan-950 px-2.5 py-1 rounded-lg font-medium"
                       >
                         <span className="font-mono text-[11px] text-slate-500">{ce.folio}</span>
                         <span>{ce.nombre}</span>
+                        <span className="text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 px-1.5 py-0.5 rounded">
+                          Cupo: {ce.cupo_max ?? 30}
+                        </span>
+                        <div className="inline-flex items-center gap-1">
+                          {[50, 100, 200].map((val) => (
+                            <button
+                              key={val}
+                              type="button"
+                              onClick={() => actualizarCupoCurso(ce, val)}
+                              title={`Ampliar cupo máximo de este curso a ${val} lugares`}
+                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded border cursor-pointer ${
+                                Number(ce.cupo_max) === val
+                                  ? 'bg-[#1B396A] text-white border-[#1B396A]'
+                                  : 'bg-slate-50 hover:bg-cyan-100 text-slate-700 border-slate-300'
+                              }`}
+                            >
+                              {val}
+                            </button>
+                          ))}
+                          {editandoCupoExterno?.id === ce.id ? (
+                            <span className="inline-flex items-center gap-1">
+                              <input
+                                type="number"
+                                min={1}
+                                value={editandoCupoExterno.valor}
+                                onChange={(e) => setEditandoCupoExterno({ id: ce.id, valor: e.target.value })}
+                                className="w-16 rounded border border-cyan-400 px-1.5 py-0.5 text-[11px] bg-white"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => actualizarCupoCurso(ce, editandoCupoExterno.valor)}
+                                className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#1B396A] text-white cursor-pointer"
+                              >
+                                OK
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditandoCupoExterno(null)}
+                                className="text-[10px] font-bold px-1 text-slate-500 cursor-pointer"
+                              >
+                                ✕
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditandoCupoExterno({
+                                  id: ce.id,
+                                  valor: String((Number(ce.cupo_max) || 30) < 50 ? 60 : Number(ce.cupo_max) + 20),
+                                })
+                              }
+                              title="Escribir cualquier cupo personalizado mayor a 30"
+                              className="text-[10px] font-bold px-1.5 py-0.5 rounded border border-cyan-300 bg-cyan-50 hover:bg-cyan-100 text-cyan-900 cursor-pointer"
+                            >
+                              + Otro
+                            </button>
+                          )}
+                        </div>
                         <button
                           type="button"
                           onClick={() => alternarRegistroExternoCurso(ce)}
@@ -1151,7 +1237,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                         >
                           ✕
                         </button>
-                      </span>
+                      </div>
                     ))
                   )}
                 </div>
@@ -1691,7 +1777,34 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                         />
                       </label>
                       <input required type="number" placeholder="Horas" value={formCurso.horas || ''} onChange={(e) => setFormCurso({ ...formCurso, horas: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm" />
-                      <input required type="number" placeholder="Cupo máximo" value={formCurso.cupo_max || ''} onChange={(e) => setFormCurso({ ...formCurso, cupo_max: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm" />
+                      <div className="space-y-1">
+                        <input
+                          required
+                          type="number"
+                          min={1}
+                          placeholder="Cupo máximo (puede ser > 30)"
+                          value={formCurso.cupo_max || ''}
+                          onChange={(e) => setFormCurso({ ...formCurso, cupo_max: e.target.value })}
+                          className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
+                        />
+                        <div className="flex flex-wrap items-center gap-1 text-[11px] text-slate-500">
+                          <span>Cupo rápido:</span>
+                          {[30, 50, 100, 200].map((cVal) => (
+                            <button
+                              key={cVal}
+                              type="button"
+                              onClick={() => setFormCurso({ ...formCurso, cupo_max: cVal })}
+                              className={`px-1.5 py-0.5 rounded border font-semibold cursor-pointer ${
+                                Number(formCurso.cupo_max) === cVal
+                                  ? 'bg-[#1B396A] text-white border-[#1B396A]'
+                                  : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
+                              }`}
+                            >
+                              {cVal}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                       {(() => {
                         const esHorarioEstandar = HORARIOS.includes(formCurso.horario || '')
                         const mostrarCustom =

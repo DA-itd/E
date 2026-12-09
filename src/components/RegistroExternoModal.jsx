@@ -98,8 +98,8 @@ export default function RegistroExternoModal({
       )
     }
     const telDigitos = telefono.replace(/\D/g, '')
-    if (telDigitos.length < 10) {
-      return setError('Ingresa tu teléfono WhatsApp completo a 10 dígitos.')
+    if (telDigitos.length > 0 && telDigitos.length < 10) {
+      return setError('Si ingresas teléfono WhatsApp, debe tener 10 dígitos (o déjalo vacío).')
     }
     if (institucion.trim().length < 2) {
       return setError('Indica tu Tecnológico, institución o dependencia de procedencia.')
@@ -381,15 +381,14 @@ export default function RegistroExternoModal({
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Teléfono WhatsApp (10 dígitos) *
+                      Teléfono WhatsApp (opcional, 10 dígitos)
                     </label>
                     <input
-                      required
                       type="tel"
                       maxLength={15}
                       value={telefono}
                       onChange={(e) => setTelefono(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                      placeholder="10 dígitos sin espacios"
+                      placeholder="Opcional · 10 dígitos sin espacios"
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#1B396A] focus:outline-hidden"
                     />
                   </div>
