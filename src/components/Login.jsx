@@ -33,6 +33,7 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
   const [registroExterno, setRegistroExterno] = useState({ habilitado: false, cursos: [] })
   const [modalExternoAbierto, setModalExternoAbierto] = useState(false)
   const [cursoExternoPreseleccionado, setCursoExternoPreseleccionado] = useState('')
+  const [avisoRegistroExterno, setAvisoRegistroExterno] = useState('')
   const [cursoDestino, setCursoDestino] = useState(null)
 
   useEffect(() => {
@@ -156,6 +157,7 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
   }
 
   function abrirModalExterno(cursoId = '') {
+    setAvisoRegistroExterno('')
     setCursoExternoPreseleccionado(cursoId)
     setModalExternoAbierto(true)
   }
@@ -311,6 +313,20 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
                         🌐 Soy participante externo (sin cuenta ITD): abrir formulario →
                       </button>
                     )}
+                </div>
+              )}
+
+              {/* Confirmación visible al regresar tras registro externo */}
+              {avisoRegistroExterno && (
+                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-start justify-between gap-2">
+                  <span>{avisoRegistroExterno}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAvisoRegistroExterno('')}
+                    className="text-emerald-700 hover:text-emerald-950 font-bold px-1 cursor-pointer shrink-0"
+                  >
+                    ✕
+                  </button>
                 </div>
               )}
 
@@ -600,7 +616,18 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
           setModalExternoAbierto(false)
           setCursoExternoPreseleccionado('')
         }}
-        onRegistroCompletado={cargarEstadoRegistroExterno}
+        onRegistroCompletado={(resultado, cursoReg, nombreParticipante) => {
+          cargarEstadoRegistroExterno()
+          if (resultado?.ok) {
+            const nombreCurso = resultado.curso_nombre || cursoReg?.nombre || 'el curso'
+            const folioTxt = resultado.folio_personal ? ` · Folio: ${resultado.folio_personal}` : ''
+            setAvisoRegistroExterno(
+              resultado.ya_inscrito
+                ? `✅ ${nombreParticipante || 'El participante'} ya contaba con registro activo en «${nombreCurso}»${folioTxt}.`
+                : `✅ Registro confirmado para ${nombreParticipante || 'participante externo'} en «${nombreCurso}»${folioTxt}.`
+            )
+          }
+        }}
       />
 
     </div>

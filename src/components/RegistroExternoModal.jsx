@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { DOMINIO_PERMITIDO } from '../lib/supabaseClient'
 import { formatearRangoFechas, formatearHora } from '../lib/formatoFechas'
 import {
@@ -30,19 +30,52 @@ export default function RegistroExternoModal({
   const [error, setError] = useState('')
   const [confirmacion, setConfirmacion] = useState(null)
 
-  useEffect(() => {
-    if (!abierto) return
+  const prevAbiertoRef = useRef(false)
+  const scrollContainerRef = useRef(null)
+
+  function limpiarCamposFormulario() {
+    setNombreCompleto('')
+    setCurp('')
+    setEmail('')
+    setTelefono('')
+    setInstitucion('')
+    setEstado('')
+    setGenero('')
+    setNiveles([])
     setError('')
+  }
+
+  // Solo reiniciar confirmación y limpiar campos cuando el modal pasa de cerrado a abierto
+  useEffect(() => {
+    const recienAbierto = abierto && !prevAbiertoRef.current
+    prevAbiertoRef.current = abierto
+    if (!recienAbierto) return
+
+    limpiarCamposFormulario()
     setConfirmacion(null)
     if (cursoInicialId && cursos.some((c) => c.id === cursoInicialId)) {
       setCursoId(cursoInicialId)
     } else if (cursos.length === 1) {
       setCursoId(cursos[0].id)
-    } else if (cursos.length > 1) {
-      setCursoId((prev) => (cursos.some((c) => c.id === prev) ? prev : ''))
     } else {
       setCursoId('')
     }
+    setTimeout(() => {
+      scrollContainerRef.current?.scrollTo({ top: 0 })
+    }, 0)
+  }, [abierto, cursos, cursoInicialId])
+
+  // Mantener sincronizado el curso seleccionado si la lista cambia en segundo plano, sin borrar la confirmación
+  useEffect(() => {
+    if (!abierto) return
+    setCursoId((prev) => {
+      if (cursoInicialId && cursos.some((c) => c.id === cursoInicialId)) {
+        return prev || cursoInicialId
+      }
+      if (prev && cursos.some((c) => c.id === prev)) return prev
+      if (cursos.length === 1) return cursos[0].id
+      return ''
+    })
   }, [abierto, cursos, cursoInicialId])
 
   if (!abierto) return null
@@ -59,16 +92,11 @@ export default function RegistroExternoModal({
   }
 
   function reiniciarFormularioParaOtro() {
-    setNombreCompleto('')
-    setCurp('')
-    setEmail('')
-    setTelefono('')
-    setInstitucion('')
-    setEstado('')
-    setGenero('')
-    setNiveles([])
-    setError('')
+    limpiarCamposFormulario()
     setConfirmacion(null)
+    setTimeout(() => {
+      scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+    }, 0)
   }
 
   async function manejarEnvio(e) {
@@ -133,14 +161,22 @@ export default function RegistroExternoModal({
       return
     }
 
+    const nombreMayus = nombreCompleto.trim().toUpperCase()
+    const emailLimpio = email.trim().toLowerCase()
+    const procedenciaTexto = `${institucion.trim().toUpperCase()} (${estado})`
+
     setConfirmacion({
       ...resp.resultado,
-      participanteNombre: nombreCompleto.trim().toUpperCase(),
-      participanteEmail: email.trim().toLowerCase(),
-      procedencia: `${institucion.trim().toUpperCase()} (${estado})`,
+      participanteNombre: nombreMayus,
+      participanteEmail: emailLimpio,
+      procedencia: procedenciaTexto,
       curso: cursoSeleccionado,
     })
-    onRegistroCompletado?.()
+    limpiarCamposFormulario()
+    setTimeout(() => {
+      scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+    }, 30)
+    onRegistroCompletado?.(resp.resultado, cursoSeleccionado, nombreMayus)
   }
 
   return (
@@ -171,7 +207,7 @@ export default function RegistroExternoModal({
           </button>
         </div>
 
-        <div className="p-5 sm:p-6 overflow-y-auto space-y-5">
+        <div ref={scrollContainerRef} className="p-5 sm:p-6 overflow-y-auto space-y-5">
           {confirmacion ? (
             <div className="space-y-5">
               <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-center space-y-2">
@@ -248,7 +284,7 @@ export default function RegistroExternoModal({
                   onClick={onCerrar}
                   className="rounded-xl bg-[#1B396A] hover:bg-[#122748] text-white px-5 py-2.5 text-xs sm:text-sm font-bold cursor-pointer"
                 >
-                  Listo, cerrar ventana
+                  Regresar a la pantalla principal
                 </button>
               </div>
             </div>
