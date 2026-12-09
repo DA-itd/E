@@ -43,6 +43,24 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
   async function cargarEstadoRegistroExterno() {
     const estado = await obtenerEstadoRegistroExternoPublico()
     setRegistroExterno(estado)
+
+    try {
+      const params = new URLSearchParams(window.location.search)
+      const pideExterno = params.get('externo') === '1' || window.location.hash === '#externo'
+      const cursoParam = params.get('curso') || ''
+      if (pideExterno) {
+        if (estado.habilitado && estado.cursos.length > 0) {
+          if (cursoParam && estado.cursos.some((c) => c.id === cursoParam)) {
+            setCursoExternoPreseleccionado(cursoParam)
+          }
+          setModalExternoAbierto(true)
+        } else {
+          setError(
+            'El registro para participantes externos aún no está habilitado en este momento o no tiene cursos activos asignados en Administración.'
+          )
+        }
+      }
+    } catch {}
   }
 
   async function cargarOfertaCursos() {
