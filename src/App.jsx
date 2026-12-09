@@ -501,6 +501,7 @@ export default function App() {
             {subTabAdmin === 'asistencia-historial' && <AdminAsistenciaHistorial />}
             {subTabAdmin === 'preregistro' && (
               <AdminPreregistro
+                esSuperAdmin={esSuperAdmin}
                 onAprobar={(datos) => {
                   setPrefillCurso(datos)
                   setSubTabAdmin('convocatorias')

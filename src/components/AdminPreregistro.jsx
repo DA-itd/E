@@ -63,7 +63,7 @@ function validarLugar(lugar, modalidad) {
   return PREFIJOS_LUGAR_PREREGISTRO.some((prefijo) => l.startsWith(prefijo))
 }
 
-export default function AdminPreregistro({ onAprobar }) {
+export default function AdminPreregistro({ onAprobar, esSuperAdmin = false }) {
   const [lista, setLista] = useState(null)
   const [cursosAsociados, setCursosAsociados] = useState({})
   const [todosLosCursos, setTodosLosCursos] = useState([])
@@ -81,6 +81,8 @@ export default function AdminPreregistro({ onAprobar }) {
   const [imprimiendoId, setImprimiendoId] = useState(null)
   const [expedienteModal, setExpedienteModal] = useState(null)
   const [archivosStorageMap, setArchivosStorageMap] = useState({})
+  const [subiendoDocAdmin, setSubiendoDocAdmin] = useState(null) // { id, tipo }
+  const [errorSubidaStorage, setErrorSubidaStorage] = useState('')
   const [enviandoRecordatorioId, setEnviandoRecordatorioId] = useState(null)
   const [enviandoLote24h, setEnviandoLote24h] = useState(false)
   const [autoRecordatorio24h, setAutoRecordatorio24h] = useState(() => estaAutoRecordatorioActivo())
@@ -623,23 +625,11 @@ export default function AdminPreregistro({ onAprobar }) {
       }
 
       // Reemplazar o subir PDFs solo si se seleccionaron nuevos
-      const bucket = 'documentos_preregistro'
-      const subirArchivoAdmin = async (ruta, archivo) => {
-        const resp = await supabase.storage.from(bucket).upload(ruta, archivo, { cacheControl: '3600', upsert: true })
-        if (resp.error) {
-          const msgLower = String(resp.error.message || '').toLowerCase()
-          if (msgLower.includes('row-level security') || msgLower.includes('policy') || resp.error.statusCode === '403') {
-            const retry = await supabase.storage.from(bucket).upload(ruta, archivo, { cacheControl: '3600', upsert: false })
-            if (!retry.error) return
-          }
-          throw resp.error
-        }
-      }
       if (archivosEdit.cvu) {
-        await subirArchivoAdmin(`${item.id}/1_cvu_instructor.pdf`, archivosEdit.cvu)
+        await subirPdfPreregistroAdmin(item.id, '1_cvu_instructor.pdf', archivosEdit.cvu)
       }
       if (archivosEdit.fichaTecnica) {
-        await subirArchivoAdmin(`${item.id}/2_ficha_tecnica.pdf`, archivosEdit.fichaTecnica)
+        await subirPdfPreregistroAdmin(item.id, '2_ficha_tecnica.pdf', archivosEdit.fichaTecnica)
       }
 
       // Sincronizar nombre del curso en evaluación si existe
@@ -871,6 +861,85 @@ export default function AdminPreregistro({ onAprobar }) {
     return data.publicUrl
   }
 
+  async function subirPdfPreregistroAdmin(registroId, nombreArchivo, archivo) {
+    const bucket = 'documentos_preregistro'
+    const ruta = `${registroId}/${nombreArchivo}`
+    const resp = await supabase.storage.from(bucket).upload(ruta, archivo, {
+      cacheControl: '3600',
+      upsert: true,
+    })
+    if (resp.error) {
+      const msgLower = String(resp.error.message || '').toLowerCase()
+      const esRls =
+        msgLower.includes('row-level security') ||
+        msgLower.includes('policy') ||
+        String(resp.error.statusCode) === '403'
+      if (esRls) {
+        const retry = await supabase.storage.from(bucket).upload(ruta, archivo, {
+          cacheControl: '3600',
+          upsert: false,
+        })
+        if (!retry.error) return
+        throw new Error(
+          'Permisos insuficientes en Supabase Storage (RLS). Ejecuta una vez el script `supabase/storage_superadmin_permisos.sql` en Supabase -> SQL Editor para habilitar la carga de PDFs al Superadministrador y docentes.'
+        )
+      }
+      throw resp.error
+    }
+  }
+
+  async function manejarSubidaDirectaAdmin(item, tipo, file, inputEl = null) {
+    if (!file) return
+    const etiqueta = tipo === 'cvu' ? 'CVU del Instructor' : 'Ficha Técnica'
+    const nombreArchivo = tipo === 'cvu' ? '1_cvu_instructor.pdf' : '2_ficha_tecnica.pdf'
+
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      if (inputEl) inputEl.value = ''
+      setErrorSubidaStorage(`El archivo para "${etiqueta}" debe ser formato PDF.`)
+      return
+    }
+    if (file.size > LIMITE_BYTES) {
+      if (inputEl) inputEl.value = ''
+      setErrorSubidaStorage(
+        `El archivo para "${etiqueta}" pesa ${(file.size / (1024 * 1024)).toFixed(2)} MB y supera el límite de ${LIMITE_MB} MB.`
+      )
+      return
+    }
+
+    setErrorSubidaStorage('')
+    setAvisoExito('')
+    setSubiendoDocAdmin({ id: item.id, tipo })
+    try {
+      await subirPdfPreregistroAdmin(item.id, nombreArchivo, file)
+      const { data: filesList } = await supabase.storage
+        .from('documentos_preregistro')
+        .list(item.id)
+      if (Array.isArray(filesList)) {
+        setArchivosStorageMap((prev) => ({
+          ...prev,
+          [item.id]: filesList.map((f) => f.name),
+        }))
+      } else {
+        setArchivosStorageMap((prev) => {
+          const actuales = Array.isArray(prev[item.id]) ? prev[item.id] : []
+          return {
+            ...prev,
+            [item.id]: actuales.includes(nombreArchivo) ? actuales : [...actuales, nombreArchivo],
+          }
+        })
+      }
+      setAvisoExito(`✅ ${etiqueta} subida correctamente para "${item.curso}".`)
+    } catch (err) {
+      console.error('Error al subir PDF desde Administración:', err)
+      setErrorSubidaStorage(
+        `No se pudo subir "${etiqueta}" para "${item.curso}": ${err?.message || 'Error de permisos'}`
+      )
+    } finally {
+      if (inputEl) inputEl.value = ''
+      setSubiendoDocAdmin(null)
+    }
+  }
+
   const pendientes = lista ? lista.filter((i) => i.estado !== 'aprobado') : []
   const aprobados = lista ? lista.filter((i) => i.estado === 'aprobado') : []
 
@@ -892,7 +961,7 @@ export default function AdminPreregistro({ onAprobar }) {
           </button>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {item.oficio_no && convActiva && (
             <button
               type="button"
@@ -921,25 +990,100 @@ export default function AdminPreregistro({ onAprobar }) {
             const listaStorage = archivosStorageMap[item.id]
             const faltaCvu = Array.isArray(listaStorage) && !listaStorage.includes('1_cvu_instructor.pdf')
             const faltaFicha = Array.isArray(listaStorage) && !listaStorage.includes('2_ficha_tecnica.pdf')
+            const subiendoCvu = subiendoDocAdmin?.id === item.id && subiendoDocAdmin?.tipo === 'cvu'
+            const subiendoFicha = subiendoDocAdmin?.id === item.id && subiendoDocAdmin?.tipo === 'fichaTecnica'
             return (
               <>
                 {faltaCvu ? (
-                  <span className="text-xs text-rose-700 font-medium px-2.5 py-1.5 bg-rose-50 rounded-lg border border-rose-200">
-                    ⚠️ 3. Falta CVU (PDF no subido)
-                  </span>
+                  <label
+                    className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border transition cursor-pointer ${
+                      subiendoCvu
+                        ? 'bg-rose-200 text-rose-900 border-rose-300 opacity-70 pointer-events-none'
+                        : 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700 shadow-2xs'
+                    }`}
+                    title="Subir CVU del Instructor (PDF) directamente al expediente"
+                  >
+                    <span>{subiendoCvu ? 'Subiendo CVU…' : '⚠️ 3. Falta CVU · ⬆️ Subir PDF'}</span>
+                    <input
+                      type="file"
+                      accept="application/pdf"
+                      disabled={subiendoCvu}
+                      className="hidden"
+                      onChange={(e) => manejarSubidaDirectaAdmin(item, 'cvu', e.target.files?.[0], e.target)}
+                    />
+                  </label>
                 ) : (
-                  <a href={obtenerUrlArchivo(item.id, '1_cvu_instructor.pdf')} target="_blank" rel="noreferrer" className="text-xs text-blue-600 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg hover:bg-blue-100 transition">
-                    📄 3. Ver CVU (PDF)
-                  </a>
+                  <div className="inline-flex items-center rounded-lg border border-blue-200 bg-blue-50 overflow-hidden">
+                    <a
+                      href={obtenerUrlArchivo(item.id, '1_cvu_instructor.pdf')}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-xs text-blue-600 px-3 py-1.5 hover:bg-blue-100 transition"
+                    >
+                      📄 3. Ver CVU (PDF)
+                    </a>
+                    <label
+                      className={`text-[11px] font-semibold text-blue-800 border-l border-blue-200 px-2 py-1.5 hover:bg-blue-100 transition cursor-pointer ${
+                        subiendoCvu ? 'opacity-60 pointer-events-none' : ''
+                      }`}
+                      title="Reemplazar CVU (PDF)"
+                    >
+                      {subiendoCvu ? '…' : '🔄'}
+                      <input
+                        type="file"
+                        accept="application/pdf"
+                        disabled={subiendoCvu}
+                        className="hidden"
+                        onChange={(e) => manejarSubidaDirectaAdmin(item, 'cvu', e.target.files?.[0], e.target)}
+                      />
+                    </label>
+                  </div>
                 )}
+
                 {faltaFicha ? (
-                  <span className="text-xs text-rose-700 font-medium px-2.5 py-1.5 bg-rose-50 rounded-lg border border-rose-200">
-                    ⚠️ 4. Falta Ficha Técnica (PDF no subido)
-                  </span>
+                  <label
+                    className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border transition cursor-pointer ${
+                      subiendoFicha
+                        ? 'bg-rose-200 text-rose-900 border-rose-300 opacity-70 pointer-events-none'
+                        : 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700 shadow-2xs'
+                    }`}
+                    title="Subir Ficha Técnica del Curso (PDF) directamente al expediente"
+                  >
+                    <span>{subiendoFicha ? 'Subiendo Ficha…' : '⚠️ 4. Falta Ficha Técnica · ⬆️ Subir PDF'}</span>
+                    <input
+                      type="file"
+                      accept="application/pdf"
+                      disabled={subiendoFicha}
+                      className="hidden"
+                      onChange={(e) => manejarSubidaDirectaAdmin(item, 'fichaTecnica', e.target.files?.[0], e.target)}
+                    />
+                  </label>
                 ) : (
-                  <a href={obtenerUrlArchivo(item.id, '2_ficha_tecnica.pdf')} target="_blank" rel="noreferrer" className="text-xs text-blue-600 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg hover:bg-blue-100 transition">
-                    📄 4. Ver Ficha Técnica (PDF)
-                  </a>
+                  <div className="inline-flex items-center rounded-lg border border-blue-200 bg-blue-50 overflow-hidden">
+                    <a
+                      href={obtenerUrlArchivo(item.id, '2_ficha_tecnica.pdf')}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-xs text-blue-600 px-3 py-1.5 hover:bg-blue-100 transition"
+                    >
+                      📄 4. Ver Ficha Técnica (PDF)
+                    </a>
+                    <label
+                      className={`text-[11px] font-semibold text-blue-800 border-l border-blue-200 px-2 py-1.5 hover:bg-blue-100 transition cursor-pointer ${
+                        subiendoFicha ? 'opacity-60 pointer-events-none' : ''
+                      }`}
+                      title="Reemplazar Ficha Técnica (PDF)"
+                    >
+                      {subiendoFicha ? '…' : '🔄'}
+                      <input
+                        type="file"
+                        accept="application/pdf"
+                        disabled={subiendoFicha}
+                        className="hidden"
+                        onChange={(e) => manejarSubidaDirectaAdmin(item, 'fichaTecnica', e.target.files?.[0], e.target)}
+                      />
+                    </label>
+                  </div>
                 )}
               </>
             )
@@ -951,9 +1095,16 @@ export default function AdminPreregistro({ onAprobar }) {
 
   return (
     <div className="bg-white rounded-2xl border border-itd-navy/10 shadow-sm p-6 sm:p-8">
-      <h2 className="font-display text-xl font-semibold text-itd-navy mb-1">Revisión de Propuestas (Preregistros)</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+        <h2 className="font-display text-xl font-semibold text-itd-navy">Revisión de Propuestas (Preregistros)</h2>
+        {esSuperAdmin && (
+          <span className="text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200 px-2.5 py-0.5 rounded-full">
+            🛡️ Superadministrador · Carga directa de PDFs habilitada
+          </span>
+        )}
+      </div>
       <p className="text-sm text-itd-navyDark/60 mb-6">
-        Revisa los 4 documentos de cada curso, edita cualquier oficio si requiere ajuste de fechas o datos (conservando su folio asignado), imprime el expediente completo o aprueba el curso.
+        Revisa los 4 documentos de cada curso, sube o reemplaza cualquier PDF faltante, edita el oficio conservando su folio, imprime el expediente completo o aprueba el curso.
       </p>
 
       {avisoExito && (
@@ -963,6 +1114,19 @@ export default function AdminPreregistro({ onAprobar }) {
             type="button"
             onClick={() => setAvisoExito('')}
             className="text-emerald-700 hover:text-emerald-950 font-bold text-xs px-2 py-0.5 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {errorSubidaStorage && (
+        <div className="mb-5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs sm:text-sm font-medium flex items-start justify-between gap-3">
+          <span>⚠️ {errorSubidaStorage}</span>
+          <button
+            type="button"
+            onClick={() => setErrorSubidaStorage('')}
+            className="text-rose-700 hover:text-rose-950 font-bold text-xs px-2 py-0.5 cursor-pointer shrink-0"
           >
             ✕
           </button>
