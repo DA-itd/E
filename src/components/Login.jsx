@@ -33,7 +33,7 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
   const [registroExterno, setRegistroExterno] = useState({ habilitado: false, cursos: [] })
   const [modalExternoAbierto, setModalExternoAbierto] = useState(false)
   const [cursoExternoPreseleccionado, setCursoExternoPreseleccionado] = useState('')
-  const [cursoDestinoNombre, setCursoDestinoNombre] = useState('')
+  const [cursoDestino, setCursoDestino] = useState(null)
 
   useEffect(() => {
     cargarOfertaCursos()
@@ -143,8 +143,12 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
     }
   }
 
-  function scrollHaciaLogin(nombreCurso = '') {
-    if (nombreCurso) setCursoDestinoNombre(nombreCurso)
+  function scrollHaciaLogin(curso = null) {
+    if (curso && typeof curso === 'object') {
+      setCursoDestino({ id: curso.id, nombre: curso.nombre })
+    } else if (typeof curso === 'string' && curso) {
+      setCursoDestino({ id: '', nombre: curso })
+    }
     const el = document.getElementById('seccion-login-card')
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -290,14 +294,23 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
                 </div>
               </div>
 
-              {cursoDestinoNombre && (
-                <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-950 text-xs leading-relaxed">
-                  <strong>📌 Para inscribirte a «{cursoDestinoNombre}»:</strong>{' '}
-                  si eres docente o personal del ITD, inicia sesión abajo con tu cuenta{' '}
-                  <span className="font-mono font-semibold">@{DOMINIO_PERMITIDO}</span>.
-                  {registroExterno.habilitado && registroExterno.cursos.length > 0 && (
-                    <> Si vienes de otra institución o estado (externo), utiliza el botón de <strong>Registro participantes externos</strong>.</>
-                  )}
+              {cursoDestino && (
+                <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-950 text-xs leading-relaxed space-y-2">
+                  <p>
+                    <strong>📌 Para inscribirte a «{cursoDestino.nombre}»:</strong>{' '}
+                    si eres docente o personal del ITD, inicia sesión abajo con tu cuenta{' '}
+                    <span className="font-mono font-semibold">@{DOMINIO_PERMITIDO}</span>.
+                  </p>
+                  {registroExterno.habilitado &&
+                    registroExterno.cursos.some((ce) => !cursoDestino.id || ce.id === cursoDestino.id) && (
+                      <button
+                        type="button"
+                        onClick={() => abrirModalExterno(cursoDestino.id || '')}
+                        className="w-full py-2 px-3 rounded-lg bg-cyan-700 hover:bg-cyan-800 text-white font-bold text-xs shadow-2xs transition cursor-pointer"
+                      >
+                        🌐 Soy participante externo (sin cuenta ITD): abrir formulario →
+                      </button>
+                    )}
                 </div>
               )}
 
@@ -516,7 +529,7 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
                     <div className="pt-3 mt-3 border-t border-slate-100 space-y-2">
                       <button
                         type="button"
-                        onClick={() => scrollHaciaLogin(curso.nombre)}
+                        onClick={() => scrollHaciaLogin(curso)}
                         className="w-full py-1.5 px-3 rounded-lg bg-[#1B396A] hover:bg-[#122748] text-white text-xs font-bold transition cursor-pointer"
                       >
                         {permiteExterno ? 'Inscribirme (Personal ITD) →' : 'Inscribirme a este curso →'}
@@ -527,7 +540,7 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
                           onClick={() => abrirModalExterno(curso.id)}
                           className="w-full py-1.5 px-3 rounded-lg border border-cyan-600 bg-cyan-50 hover:bg-cyan-100 text-cyan-900 text-xs font-bold transition cursor-pointer"
                         >
-                          🌐 Soy externo (sin cuenta ITD)
+                          🌐 Inscribirme como externo (sin cuenta ITD) →
                         </button>
                       )}
                     </div>

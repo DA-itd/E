@@ -599,12 +599,16 @@ export default function AdminPreregistro({ onAprobar }) {
 
       // Si el curso ya estaba aprobado y tiene un curso vinculado en `cursos`, actualizarlo también conservando su folio
       if (item.estado === 'aprobado' && cursoIdOriginal) {
+        const evEdit = evaluaciones[item.id]
         const { error: errCursoSync } = await supabase
           .from('cursos')
           .update({
             semana: periodoNorm || '',
             nombre: formEdit.curso,
             objetivo: formEdit.objetivo || '',
+            ...(evEdit?.instructor_nombre?.trim()
+              ? { instructor: evEdit.instructor_nombre.trim() }
+              : {}),
             departamento: dirigidoAFinal || item.docentes?.departamento || '',
             fecha_inicio: formEdit.fecha_inicio || null,
             fecha_fin: formEdit.fecha_fin || null,
@@ -765,6 +769,13 @@ export default function AdminPreregistro({ onAprobar }) {
         fechaFinPeriodo ||
         null
 
+      const evAprobar = evaluaciones[item.id]
+      const instructorOficial =
+        evAprobar?.instructor_nombre?.trim() ||
+        cursoDestino?.instructor ||
+        item.docentes?.nombre_completo ||
+        ''
+
       if (cursoDestinoId) {
         const { error: errorUpdateCurso } = await supabase
           .from('cursos')
@@ -774,7 +785,7 @@ export default function AdminPreregistro({ onAprobar }) {
             semana: periodoNorm || '',
             nombre: item.curso,
             objetivo: item.objetivo || '',
-            instructor: item.docentes?.nombre_completo || cursoDestino?.instructor || '',
+            instructor: instructorOficial,
             departamento: item.dirigido_a || item.docentes?.departamento || '',
             fecha_inicio: fechaInicio,
             fecha_fin: fechaFin,
@@ -797,7 +808,7 @@ export default function AdminPreregistro({ onAprobar }) {
             semana: periodoNorm || '',
             nombre: item.curso,
             objetivo: item.objetivo || '',
-            instructor: item.docentes?.nombre_completo || '',
+            instructor: instructorOficial,
             departamento: item.dirigido_a || item.docentes?.departamento || '',
             fecha_inicio: fechaInicio,
             fecha_fin: fechaFin,

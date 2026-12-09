@@ -132,6 +132,21 @@ export default function EvaluacionInstructor({
 
       if (dbError) throw dbError;
 
+      // Sincronizar el nombre real del instructor en `cursos` si el preregistro ya generó un curso
+      try {
+        if (preregistro?.curso_id) {
+          await supabase
+            .from('cursos')
+            .update({ instructor: dataToSave.instructor_nombre })
+            .eq('id', preregistro.curso_id);
+        } else if (preregistro?.folio_asignado) {
+          await supabase
+            .from('cursos')
+            .update({ instructor: dataToSave.instructor_nombre })
+            .eq('folio', preregistro.folio_asignado);
+        }
+      } catch {}
+
       setGuardadoOk(dataToSave);
       if (onEvaluacionGuardada) onEvaluacionGuardada(saved);
     } catch (err) {

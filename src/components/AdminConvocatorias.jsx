@@ -178,6 +178,45 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
       mapaEval[ev.preregistro_id] = ev
     })
     setEvaluacionesPorPreregistro(mapaEval)
+
+    // Sincronizar automáticamente el instructor real desde Criterios de Evaluación
+    // cuando un curso aún tiene vacío el campo o conserva el nombre de quien registró el oficio
+    const correcciones = []
+    for (const c of cursosData || []) {
+      const prereg = buscarPreregistroPorCurso(c, preregData || [])
+      const ev = prereg ? mapaEval[prereg.id] : null
+      const instructorEvaluacion = (ev?.instructor_nombre || '').trim()
+      if (!instructorEvaluacion) continue
+      const instructorActual = (c.instructor || '').trim().toUpperCase()
+      const quienDioDeAlta = (prereg?.docentes?.nombre_completo || '').trim().toUpperCase()
+      if (
+        instructorEvaluacion.toUpperCase() !== instructorActual &&
+        (!instructorActual || (quienDioDeAlta && instructorActual === quienDioDeAlta))
+      ) {
+        correcciones.push({ id: c.id, instructor: instructorEvaluacion })
+      }
+    }
+
+    if (correcciones.length > 0) {
+      await Promise.all(
+        correcciones.map((item) =>
+          supabase.from('cursos').update({ instructor: item.instructor }).eq('id', item.id)
+        )
+      )
+      const mapaCorr = Object.fromEntries(correcciones.map((i) => [i.id, i.instructor]))
+      setTodosLosCursos((prev) =>
+        prev.map((c) => (mapaCorr[c.id] ? { ...c, instructor: mapaCorr[c.id] } : c))
+      )
+      setCursosPorConvocatoria((prev) => {
+        const next = { ...prev }
+        for (const convId of Object.keys(next)) {
+          next[convId] = (next[convId] || []).map((c) =>
+            mapaCorr[c.id] ? { ...c, instructor: mapaCorr[c.id] } : c
+          )
+        }
+        return next
+      })
+    }
   }
 
   function obtenerUrlArchivo(registroId, nombreArchivo) {
@@ -695,6 +734,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
       const folioNuevo = await obtenerFolioNuevoParaAnio(anioDestino)
       const { fechaInicio, fechaFin } = resolverFechasPreregistro(p, null, convDestino)
 
+      const evRestaurar = evaluacionesPorPreregistro[p.id]
       const { data: cursoCreado, error: errCurso } = await supabase
         .from('cursos')
         .insert({
@@ -703,7 +743,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
           semana: normalizarSemanaPeriodo(p.periodo || ''),
           nombre: p.curso,
           objetivo: p.objetivo || '',
-          instructor: p.docentes?.nombre_completo || '',
+          instructor: evRestaurar?.instructor_nombre?.trim() || p.docentes?.nombre_completo || '',
           departamento: p.dirigido_a || p.docentes?.departamento || '',
           fecha_inicio: fechaInicio,
           fecha_fin: fechaFin,
@@ -739,10 +779,41 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
     }
   }
 
+  function resolverInstructorEvaluado(curso) {
+    const prereg = buscarPreregistroPorCurso(curso, preregistrosLista)
+    const ev = prereg ? evaluacionesPorPreregistro[prereg.id] : null
+    const instructorEv = (ev?.instructor_nombre || '').trim()
+    if (!instructorEv) return null
+    const actual = (curso.instructor || '').trim().toUpperCase()
+    const quienDioDeAlta = (prereg?.docentes?.nombre_completo || '').trim().toUpperCase()
+    if (!actual || (quienDioDeAlta && actual === quienDioDeAlta)) {
+      return instructorEv
+    }
+    return null
+  }
+
+  async function aplicarInstructorEvaluacion(curso, nombreInstructor) {
+    setErrorMsg('')
+    const limpio = String(nombreInstructor || '').trim()
+    if (!limpio) return
+    const { error } = await supabase.from('cursos').update({ instructor: limpio }).eq('id', curso.id)
+    if (error) {
+      setErrorMsg('No se pudo actualizar el instructor: ' + error.message)
+      return
+    }
+    setAvisoMsg(`👨‍🏫 Instructor actualizado a "${limpio}" en "${curso.nombre}".`)
+    await Promise.all([cargarCursos(curso.convocatoria_id), cargarDocumentosVinculados()])
+  }
+
   async function alternarPublicacion(curso) {
     setErrorMsg('')
     const nuevoStatus = curso.status === 'activo' ? 'borrador' : 'activo'
-    const { error } = await supabase.from('cursos').update({ status: nuevoStatus }).eq('id', curso.id)
+    const instructorCorregido = nuevoStatus === 'activo' ? resolverInstructorEvaluado(curso) : null
+    const payload = {
+      status: nuevoStatus,
+      ...(instructorCorregido ? { instructor: instructorCorregido } : {}),
+    }
+    const { error } = await supabase.from('cursos').update(payload).eq('id', curso.id)
     if (error) {
       setErrorMsg('No se pudo actualizar la publicación: ' + error.message)
       return
@@ -789,12 +860,26 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
       return
     }
 
+    if (nuevoStatus === 'activo') {
+      const sincronizaciones = objetivos
+        .map((c) => ({ id: c.id, instructor: resolverInstructorEvaluado(c) }))
+        .filter((x) => x.instructor)
+      if (sincronizaciones.length > 0) {
+        await Promise.all(
+          sincronizaciones.map((s) =>
+            supabase.from('cursos').update({ instructor: s.instructor }).eq('id', s.id)
+          )
+        )
+      }
+    }
+
     setAvisoMsg(
       nuevoStatus === 'activo'
         ? `📢 Se publicaron ${objetivos.length} curso(s) de Periodo 1 y 2.${extemporaneosCount > 0 ? ` Se omitieron ${extemporaneosCount} curso(s) extemporáneo(s) para mantenerlos privados.` : ''}`
         : `🙈 Se ocultaron ${objetivos.length} curso(s) de Periodo 1 y 2.`
     )
     cargarCursos(conv.id)
+    cargarDocumentosVinculados()
   }
 
   async function alternarCierreCurso(curso) {
@@ -864,6 +949,16 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
         habilitadoEnLogin = true
       }
     }
+
+    setTodosLosCursos((prev) =>
+      prev.map((c) => (c.id === curso.id ? { ...c, registro_externo_activo: nuevoValor } : c))
+    )
+    setCursosPorConvocatoria((prev) => ({
+      ...prev,
+      [curso.convocatoria_id]: (prev[curso.convocatoria_id] || []).map((c) =>
+        c.id === curso.id ? { ...c, registro_externo_activo: nuevoValor } : c
+      ),
+    }))
 
     setAvisoMsg(
       nuevoValor
@@ -1674,9 +1769,9 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                       ? formatearRangoFechas(curso.fecha_inicio, curso.fecha_fin)
                       : null
                     return (
-                      <div key={curso.id} className={`rounded-lg border p-3 flex flex-col gap-2 ${esExtemporaneo ? 'border-purple-200 bg-purple-50/20' : 'border-itd-navy/10 bg-white'}`}>
-                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                          <div>
+                      <div key={curso.id} className={`rounded-lg border p-3.5 flex flex-col gap-2 ${esExtemporaneo ? 'border-purple-200 bg-purple-50/20' : 'border-itd-navy/10 bg-white'}`}>
+                        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                          <div className="min-w-0 flex-1">
                             <p className="text-sm font-medium text-itd-navyDark flex flex-wrap items-center gap-2">
                               <span>{curso.nombre}</span>
                               {esExtemporaneo && (
@@ -1713,15 +1808,30 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                               <span>Folio {curso.folio}</span>
                               {!esExtemporaneo && curso.semana && <span>· {etiquetaPeriodoCorto(curso.semana)}</span>}
                               {rangoCurso && <span className="font-medium text-slate-700">· 📅 {rangoCurso}</span>}
+                              {curso.instructor && <span className="font-medium text-slate-700">· 👨‍🏫 {curso.instructor}</span>}
                               <span>· {curso.tipo} · {curso.horas} hrs · {curso.horario || 'sin horario'} · cupo <strong className="text-itd-navy">{curso.cupo_max}</strong></span>
                             </p>
+                            {(() => {
+                              const evCurso = preregistroVinculado ? evaluacionesPorPreregistro[preregistroVinculado.id] : null
+                              const instructorEv = (evCurso?.instructor_nombre || '').trim()
+                              if (!instructorEv || instructorEv.toUpperCase() === (curso.instructor || '').trim().toUpperCase()) return null
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => aplicarInstructorEvaluacion(curso, instructorEv)}
+                                  className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 cursor-pointer"
+                                >
+                                  ⚠️ En Criterios figura como instructor: <strong>{instructorEv}</strong> (clic para corregir)
+                                </button>
+                              )
+                            })()}
                           </div>
-                          <div className="flex flex-wrap gap-2 shrink-0">
+                          <div className="flex flex-col gap-1.5 w-full sm:w-48 shrink-0">
                             {preregistroVinculado && (
                               <button
                                 type="button"
                                 onClick={() => setDocumentosCursoId(documentosCursoId === curso.id ? null : curso.id)}
-                                className={`text-xs rounded-lg px-3 py-1.5 font-medium cursor-pointer ${
+                                className={`w-full text-center text-xs rounded-lg px-3 py-1.5 font-medium cursor-pointer ${
                                   documentosCursoId === curso.id
                                     ? 'bg-blue-50 text-blue-800 border border-blue-300'
                                     : 'border border-blue-200 text-blue-700 hover:bg-blue-50'
@@ -1730,13 +1840,15 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                                 📄 Documentos
                               </button>
                             )}
-                            <button 
-                              onClick={() => setGestionInscritosCursoId(gestionInscritosCursoId === curso.id ? null : curso.id)} 
-                              className={`text-xs rounded-lg px-3 py-1.5 font-medium ${gestionInscritosCursoId === curso.id ? 'bg-itd-sand border border-itd-navy/20' : 'border border-itd-navy/20 hover:bg-itd-sand'}`}
+                            <button
+                              type="button"
+                              onClick={() => setGestionInscritosCursoId(gestionInscritosCursoId === curso.id ? null : curso.id)}
+                              className={`w-full text-center text-xs rounded-lg px-3 py-1.5 font-medium cursor-pointer ${gestionInscritosCursoId === curso.id ? 'bg-itd-sand border border-itd-navy/20' : 'border border-itd-navy/20 hover:bg-itd-sand'}`}
                             >
                               Inscritos
                             </button>
-                            <button 
+                            <button
+                              type="button"
                               onClick={() => {
                                 const horarioCurso = curso.horario || ''
                                 setHorarioPersonalizadoCurso(Boolean(horarioCurso) && !HORARIOS.includes(horarioCurso))
@@ -1751,8 +1863,8 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                                   horas: curso.horas || '',
                                   horario: horarioCurso
                                 })
-                              }} 
-                              className="text-xs rounded-lg border border-itd-navy/20 px-3 py-1.5 hover:bg-itd-sand"
+                              }}
+                              className="w-full text-center text-xs rounded-lg border border-itd-navy/20 px-3 py-1.5 hover:bg-itd-sand cursor-pointer"
                             >
                               Editar
                             </button>
@@ -1760,7 +1872,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                               type="button"
                               disabled={actualizandoExternoCursoId === curso.id}
                               onClick={() => alternarRegistroExternoCurso(curso)}
-                              className={`text-xs rounded-lg px-3 py-1.5 font-medium cursor-pointer disabled:opacity-50 ${
+                              className={`w-full text-center text-xs rounded-lg px-3 py-1.5 font-medium cursor-pointer disabled:opacity-50 ${
                                 curso.registro_externo_activo
                                   ? 'bg-cyan-700 text-white hover:bg-cyan-800'
                                   : 'border border-cyan-300 bg-cyan-50 text-cyan-900 hover:bg-cyan-100'
@@ -1774,8 +1886,9 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                                   : '🌐 Activar reg. externo'}
                             </button>
                             <button
+                              type="button"
                               onClick={() => alternarPublicacion(curso)}
-                              className={`text-xs rounded-lg px-3 py-1.5 font-medium cursor-pointer ${
+                              className={`w-full text-center text-xs rounded-lg px-3 py-1.5 font-medium cursor-pointer ${
                                 curso.status === 'activo'
                                   ? 'border border-itd-navy/20 hover:bg-itd-sand'
                                   : esExtemporaneo
@@ -1790,10 +1903,20 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                                 ? (esExtemporaneo ? '🔒 Ocultar registro' : 'Ocultar')
                                 : (esExtemporaneo ? '🗓️ Abrir registro' : 'Publicar →')}
                             </button>
-                            <button onClick={() => alternarCierreCurso(curso)} className="text-xs rounded-lg border border-itd-navy/20 px-3 py-1.5 hover:bg-itd-sand">
+                            <button
+                              type="button"
+                              onClick={() => alternarCierreCurso(curso)}
+                              className="w-full text-center text-xs rounded-lg border border-itd-navy/20 px-3 py-1.5 hover:bg-itd-sand cursor-pointer"
+                            >
                               {curso.cerrado_manualmente ? 'Reabrir' : 'Cerrar inscripciones'}
                             </button>
-                            <button onClick={() => eliminarCurso(curso)} className="text-xs rounded-lg border border-itd-guinda/30 text-itd-guinda px-3 py-1.5 hover:bg-itd-guinda/5">Eliminar</button>
+                            <button
+                              type="button"
+                              onClick={() => eliminarCurso(curso)}
+                              className="w-full text-center text-xs rounded-lg border border-itd-guinda/30 text-itd-guinda px-3 py-1.5 hover:bg-itd-guinda/5 cursor-pointer"
+                            >
+                              Eliminar
+                            </button>
                           </div>
                         </div>
 
