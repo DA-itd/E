@@ -122,6 +122,11 @@ export default function PreregistroCurso({ docente, onSalir }) {
   const [formatosDescargables, setFormatosDescargables] = useState([]);
   const [mostrarFormatos, setMostrarFormatos] = useState(false);
 
+  // Estado real de PDFs existentes en Storage por preregistro_id y estado de subida rápida en tarjeta
+  const [archivosPorPreregistro, setArchivosPorPreregistro] = useState({});
+  const [subiendoDocCard, setSubiendoDocCard] = useState(null); // { id, tipo }
+  const [feedbackCard, setFeedbackCard] = useState(null); // { id, ok, texto }
+
   // Información de validación de archivos (peso, error, confirmación)
   const [infoArchivos, setInfoArchivos] = useState({
     cvu: { error: null, peso: null, nombre: null },
@@ -172,10 +177,97 @@ export default function PreregistroCurso({ docente, onSalir }) {
     }));
   }
 
+  async function subirPdfPreregistro(registroId, nombreArchivo, file) {
+    const bucket = 'documentos_preregistro';
+    const path = `${registroId}/${nombreArchivo}`;
+    let resp = await supabase.storage.from(bucket).upload(path, file, {
+      cacheControl: '3600',
+      upsert: true,
+    });
+    if (resp.error) {
+      const msgLower = String(resp.error.message || '').toLowerCase();
+      if (msgLower.includes('row-level security') || msgLower.includes('policy') || resp.error.statusCode === '403') {
+        const retry = await supabase.storage.from(bucket).upload(path, file, {
+          cacheControl: '3600',
+          upsert: false,
+        });
+        if (!retry.error) return retry.data;
+      }
+      throw resp.error;
+    }
+    return resp.data;
+  }
+
+  async function manejarSubidaRapidaCard(item, tipo, file, inputEl = null) {
+    if (!file) return;
+    const etiqueta = tipo === 'cvu' ? 'CVU del Instructor' : 'Ficha Técnica del Curso';
+    const nombreArchivo = tipo === 'cvu' ? '1_cvu_instructor.pdf' : '2_ficha_tecnica.pdf';
+
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      if (inputEl) inputEl.value = '';
+      const msg = `El archivo para "${etiqueta}" debe estar en formato PDF.`;
+      setErrorMsg(msg);
+      setFeedbackCard({ id: item.id, ok: false, texto: msg });
+      return;
+    }
+    if (file.size > LIMITE_BYTES) {
+      if (inputEl) inputEl.value = '';
+      const msg = `⚠️ El archivo seleccionado para ${etiqueta} pesa ${formatearPeso(file.size)} y supera el límite de ${LIMITE_MB} MB. Comprímelo antes de subirlo.`;
+      setErrorMsg(msg);
+      setFeedbackCard({ id: item.id, ok: false, texto: msg });
+      return;
+    }
+
+    setErrorMsg('');
+    setMensajeExito('');
+    setFeedbackCard(null);
+    setSubiendoDocCard({ id: item.id, tipo });
+    try {
+      await subirPdfPreregistro(item.id, nombreArchivo, file);
+      const { data: filesList } = await supabase.storage.from('documentos_preregistro').list(item.id);
+      if (Array.isArray(filesList)) {
+        setArchivosPorPreregistro((prev) => ({
+          ...prev,
+          [item.id]: filesList.map((f) => f.name),
+        }));
+      } else {
+        setArchivosPorPreregistro((prev) => {
+          const actuales = Array.isArray(prev[item.id]) ? prev[item.id] : [];
+          return {
+            ...prev,
+            [item.id]: actuales.includes(nombreArchivo) ? actuales : [...actuales, nombreArchivo],
+          };
+        });
+      }
+      const okMsg = `✅ ${etiqueta} subida correctamente para "${item.curso}".`;
+      setMensajeExito(okMsg);
+      setFeedbackCard({ id: item.id, ok: true, texto: `✅ ${etiqueta} guardada correctamente en el expediente.` });
+    } catch (err) {
+      console.error('Error en subida rápida:', err);
+      const errMsg = `No se pudo subir ${etiqueta}: ${err?.message || 'Error de conexión o permisos'}. Intenta de nuevo.`;
+      setErrorMsg(errMsg);
+      setFeedbackCard({ id: item.id, ok: false, texto: errMsg });
+    } finally {
+      if (inputEl) inputEl.value = '';
+      setSubiendoDocCard(null);
+    }
+  }
+
   // Abrir documento cargado del docente (abre popup sincrónico o visor integrado en Safari)
   async function abrirDocumento(registroId, tipo, archivoLocal = null) {
     const nombreArchivo = tipo === 'cvu' ? '1_cvu_instructor.pdf' : '2_ficha_tecnica.pdf';
     const tituloDoc = tipo === 'cvu' ? 'CVU del Instructor' : 'Ficha Técnica del Curso';
+
+    if (!archivoLocal) {
+      const lista = archivosPorPreregistro[registroId];
+      if (Array.isArray(lista) && !lista.includes(nombreArchivo)) {
+        const msg = `⚠️ El archivo "${tituloDoc}" aún no se encuentra guardado en el sistema. Usa el botón "⬆️ Subir PDF" en la tarjeta de la propuesta para cargarlo nuevamente.`;
+        setErrorMsg(msg);
+        setFeedbackCard({ id: registroId, ok: false, texto: msg });
+        return;
+      }
+    }
+
     const preVentana = window.open('', '_blank');
     try {
       if (archivoLocal) {
@@ -202,27 +294,15 @@ export default function PreregistroCurso({ docente, onSalir }) {
         .download(`${registroId}/${nombreArchivo}`);
 
       if (error || !data) {
-        const { data: pub } = supabase.storage
-          .from('documentos_preregistro')
-          .getPublicUrl(`${registroId}/${nombreArchivo}`);
-        if (pub?.publicUrl) {
-          if (preVentana) {
-            preVentana.location.href = pub.publicUrl;
-            return;
-          }
-          setExpedienteModal({
-            blobUrl: pub.publicUrl,
-            nombreDescarga: nombreArchivo,
-            tituloCurso: tituloDoc,
-            totalIncluidos: 1,
-            totalPaginas: 0,
-            nombresIncluidos: [tituloDoc],
-            omitidos: [],
-            esUrlExterna: true,
-          });
-          return;
-        }
-        throw error || new Error('No se encontró el archivo.');
+        if (preVentana && !preVentana.closed) preVentana.close();
+        setArchivosPorPreregistro((prev) => {
+          const actuales = Array.isArray(prev[registroId]) ? prev[registroId] : [];
+          return { ...prev, [registroId]: actuales.filter((n) => n !== nombreArchivo) };
+        });
+        const msg = `⚠️ No se encontró "${tituloDoc}" en el servidor (pudo fallar la subida anterior). Sube el PDF nuevamente usando el botón en tu tarjeta.`;
+        setErrorMsg(msg);
+        setFeedbackCard({ id: registroId, ok: false, texto: msg });
+        return;
       }
 
       const blobUrl = URL.createObjectURL(data);
@@ -301,6 +381,23 @@ export default function PreregistroCurso({ docente, onSalir }) {
 
     if (data && data.length > 0) {
       cargarEvaluaciones(data.map(item => item.id));
+      Promise.all(
+        data.map(async (item) => {
+          try {
+            const { data: files, error } = await supabase.storage
+              .from('documentos_preregistro')
+              .list(item.id);
+            if (!error && Array.isArray(files)) {
+              return [item.id, files.map((f) => f.name)];
+            }
+          } catch {}
+          return [item.id, null];
+        })
+      ).then((entries) => {
+        setArchivosPorPreregistro(Object.fromEntries(entries));
+      });
+    } else {
+      setArchivosPorPreregistro({});
     }
   }
 
@@ -554,34 +651,19 @@ export default function PreregistroCurso({ docente, onSalir }) {
 
       // Reemplazar PDFs solo si el usuario seleccionó archivos nuevos
       try {
-        const bucket = 'documentos_preregistro';
-        const subidas = [];
         if (archivos.cvu) {
-          subidas.push(
-            supabase.storage.from(bucket).upload(`${editandoItem.id}/1_cvu_instructor.pdf`, archivos.cvu, {
-              cacheControl: '3600',
-              upsert: true,
-            })
-          );
+          await subirPdfPreregistro(editandoItem.id, '1_cvu_instructor.pdf', archivos.cvu);
         }
         if (archivos.fichaTecnica) {
-          subidas.push(
-            supabase.storage.from(bucket).upload(`${editandoItem.id}/2_ficha_tecnica.pdf`, archivos.fichaTecnica, {
-              cacheControl: '3600',
-              upsert: true,
-            })
-          );
-        }
-        if (subidas.length > 0) {
-          const resultados = await Promise.all(subidas);
-          for (const res of resultados) {
-            if (res.error) throw res.error;
-          }
+          await subirPdfPreregistro(editandoItem.id, '2_ficha_tecnica.pdf', archivos.fichaTecnica);
         }
       } catch (uploadError) {
         console.error('Error al reemplazar archivos:', uploadError);
-        setErrorMsg('Los datos del oficio se actualizaron, pero hubo un error al subir los nuevos archivos PDF.');
+        setErrorMsg(
+          `Los datos del oficio se actualizaron, pero falló la subida del PDF (${uploadError?.message || 'error'}). Puedes subir el archivo faltante directamente desde la tarjeta de la propuesta.`
+        );
         setGuardando(false);
+        cargar();
         return;
       }
 
@@ -660,27 +742,41 @@ export default function PreregistroCurso({ docente, onSalir }) {
     }
 
     try {
-      const bucket = 'documentos_preregistro';
-      const subidas = [
-        supabase.storage.from(bucket).upload(`${registroId}/1_cvu_instructor.pdf`, archivos.cvu, {
-          cacheControl: '3600',
-          upsert: false
-        }),
-        supabase.storage.from(bucket).upload(`${registroId}/2_ficha_tecnica.pdf`, archivos.fichaTecnica, {
-          cacheControl: '3600',
-          upsert: false
-        })
-      ];
-      const resultados = await Promise.all(subidas);
-      
-      for (const res of resultados) {
-        if (res.error) throw res.error;
+      const resultados = await Promise.allSettled([
+        subirPdfPreregistro(registroId, '1_cvu_instructor.pdf', archivos.cvu),
+        subirPdfPreregistro(registroId, '2_ficha_tecnica.pdf', archivos.fichaTecnica),
+      ]);
+
+      const falloCvu = resultados[0].status === 'rejected' ? resultados[0].reason : null;
+      const falloFicha = resultados[1].status === 'rejected' ? resultados[1].reason : null;
+
+      if (falloCvu || falloFicha) {
+        const faltantesUpload = [
+          falloCvu ? `CVU (${falloCvu?.message || 'error'})` : null,
+          falloFicha ? `Ficha Técnica (${falloFicha?.message || 'error'})` : null,
+        ].filter(Boolean);
+
+        // Convertir el formulario actual a modo edición del registro recién creado para no duplicarlo al reintentar
+        setEditandoItem({
+          id: registroId,
+          estadoOriginal: 'pendiente',
+          folioOriginal: null,
+          cursoIdOriginal: null,
+          createdAtOriginal: respNuevo.data?.created_at || new Date().toISOString(),
+          docentesOriginal: { nombre_completo: docente?.nombre_completo },
+        });
+        setErrorMsg(
+          `El oficio se guardó en el sistema, pero falló la subida de: ${faltantesUpload.join(' y ')}. Vuelve a seleccionar el archivo faltante y presiona "Guardar cambios", o súbelo directo en tu tarjeta de "Mis propuestas".`
+        );
+        setGuardando(false);
+        cargar();
+        return;
       }
-      
     } catch (uploadError) {
       console.error('Error al subir los archivos:', uploadError);
-      setErrorMsg('El registro se guardó, pero hubo un error al subir los archivos PDF.');
+      setErrorMsg(`El registro se guardó, pero hubo un error al subir los archivos PDF: ${uploadError?.message || ''}`);
       setGuardando(false);
+      cargar();
       return;
     }
 
@@ -842,6 +938,19 @@ export default function PreregistroCurso({ docente, onSalir }) {
             type="button"
             onClick={() => setMensajeExito('')}
             className="text-emerald-700 hover:text-emerald-950 font-bold text-xs px-2 py-0.5 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {!formAbierto && errorMsg && (
+        <div className="mb-5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm font-medium flex items-center justify-between gap-3">
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMsg('')}
+            className="text-rose-700 hover:text-rose-950 font-bold text-xs px-2 py-0.5 cursor-pointer"
           >
             ✕
           </button>
@@ -1147,21 +1256,36 @@ export default function PreregistroCurso({ docente, onSalir }) {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {/* 1. CVU */}
               <div>
-                <label className="block text-xs font-medium text-itd-navyDark/70 mb-1">
-                  1. CVU - Currículum del Instructor {editandoItem ? '(Opcional: reemplazar PDF)' : '*'}
-                </label>
-                <input 
-                  type="file" 
-                  accept="application/pdf" 
-                  required={!editandoItem}
-                  onChange={(e) => manejarCambioArchivo(e, 'cvu', 'CVU')} 
-                  className="text-xs w-full file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-itd-navy file:text-white cursor-pointer" 
-                />
-                {editandoItem && !infoArchivos.cvu.peso && !infoArchivos.cvu.error && (
-                  <p className="mt-1.5 text-[11px] text-slate-500">
-                    ✓ Se conservará el CVU cargado anteriormente si no subes uno nuevo.
-                  </p>
-                )}
+                {(() => {
+                  const listaEdit = editandoItem ? archivosPorPreregistro[editandoItem.id] : null;
+                  const faltaCvuEdit = editandoItem && Array.isArray(listaEdit) && !listaEdit.includes('1_cvu_instructor.pdf');
+                  return (
+                    <>
+                      <label className="block text-xs font-medium text-itd-navyDark/70 mb-1">
+                        1. CVU - Currículum del Instructor{' '}
+                        {editandoItem ? (faltaCvuEdit ? '(Falta PDF — subir ahora)' : '(Opcional: reemplazar PDF)') : '*'}
+                      </label>
+                      <input 
+                        type="file" 
+                        accept="application/pdf" 
+                        required={!editandoItem}
+                        onChange={(e) => manejarCambioArchivo(e, 'cvu', 'CVU')} 
+                        className="text-xs w-full file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-itd-navy file:text-white cursor-pointer" 
+                      />
+                      {editandoItem && !infoArchivos.cvu.peso && !infoArchivos.cvu.error && (
+                        faltaCvuEdit ? (
+                          <p className="mt-1.5 text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-1 rounded">
+                            ⚠️ Este oficio aún no tiene CVU guardado en el servidor. Selecciónalo arriba para subirlo.
+                          </p>
+                        ) : (
+                          <p className="mt-1.5 text-[11px] text-slate-500">
+                            ✓ Se conservará el CVU cargado anteriormente si no subes uno nuevo.
+                          </p>
+                        )
+                      )}
+                    </>
+                  );
+                })()}
                 {infoArchivos.cvu.error && (
                   <p className="mt-1.5 text-xs text-rose-700 font-semibold bg-rose-50 border border-rose-200 p-2 rounded-lg leading-relaxed">
                     {infoArchivos.cvu.error}
@@ -1177,21 +1301,36 @@ export default function PreregistroCurso({ docente, onSalir }) {
 
               {/* 2. Ficha Técnica */}
               <div>
-                <label className="block text-xs font-medium text-itd-navyDark/70 mb-1">
-                  2. Ficha Técnica del Curso {editandoItem ? '(Opcional: reemplazar PDF)' : '*'}
-                </label>
-                <input 
-                  type="file" 
-                  accept="application/pdf" 
-                  required={!editandoItem}
-                  onChange={(e) => manejarCambioArchivo(e, 'fichaTecnica', 'Ficha Técnica')} 
-                  className="text-xs w-full file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-itd-navy file:text-white cursor-pointer" 
-                />
-                {editandoItem && !infoArchivos.fichaTecnica.peso && !infoArchivos.fichaTecnica.error && (
-                  <p className="mt-1.5 text-[11px] text-slate-500">
-                    ✓ Se conservará la Ficha Técnica cargada anteriormente si no subes una nueva.
-                  </p>
-                )}
+                {(() => {
+                  const listaEdit = editandoItem ? archivosPorPreregistro[editandoItem.id] : null;
+                  const faltaFichaEdit = editandoItem && Array.isArray(listaEdit) && !listaEdit.includes('2_ficha_tecnica.pdf');
+                  return (
+                    <>
+                      <label className="block text-xs font-medium text-itd-navyDark/70 mb-1">
+                        2. Ficha Técnica del Curso{' '}
+                        {editandoItem ? (faltaFichaEdit ? '(Falta PDF — subir ahora)' : '(Opcional: reemplazar PDF)') : '*'}
+                      </label>
+                      <input 
+                        type="file" 
+                        accept="application/pdf" 
+                        required={!editandoItem}
+                        onChange={(e) => manejarCambioArchivo(e, 'fichaTecnica', 'Ficha Técnica')} 
+                        className="text-xs w-full file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-itd-navy file:text-white cursor-pointer" 
+                      />
+                      {editandoItem && !infoArchivos.fichaTecnica.peso && !infoArchivos.fichaTecnica.error && (
+                        faltaFichaEdit ? (
+                          <p className="mt-1.5 text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-1 rounded">
+                            ⚠️ Este oficio aún no tiene Ficha Técnica guardada en el servidor. Selecciónala arriba para subirla.
+                          </p>
+                        ) : (
+                          <p className="mt-1.5 text-[11px] text-slate-500">
+                            ✓ Se conservará la Ficha Técnica cargada anteriormente si no subes una nueva.
+                          </p>
+                        )
+                      )}
+                    </>
+                  );
+                })()}
                 {infoArchivos.fichaTecnica.error && (
                   <p className="mt-1.5 text-xs text-rose-700 font-semibold bg-rose-50 border border-rose-200 p-2 rounded-lg leading-relaxed">
                     {infoArchivos.fichaTecnica.error}
@@ -1369,11 +1508,11 @@ export default function PreregistroCurso({ docente, onSalir }) {
                         <button
                           type="button"
                           onClick={() => iniciarEdicion(item, cursoAsociado)}
-                          disabled={!convocatoria}
+                          disabled={!convocatoria && convocatoriasExtemporaneas.length === 0}
                           className="text-xs font-semibold text-itd-navy bg-slate-100 hover:bg-blue-50 hover:text-blue-800 border border-slate-300 hover:border-blue-300 px-3 py-1 rounded-lg transition-colors cursor-pointer disabled:opacity-40"
-                          title="Editar oficio, fechas o datos del curso conservando su folio asignado"
+                          title="Editar oficio, fechas, archivos PDF o datos del curso conservando su folio asignado"
                         >
-                          ✏️ Editar oficio
+                          ✏️ Editar oficio / archivos
                         </button>
                         <span className={`shrink-0 text-xs font-medium px-2.5 py-1 rounded-full ${estado.clase}`}>
                           {estado.texto}
@@ -1409,6 +1548,24 @@ export default function PreregistroCurso({ docente, onSalir }) {
                     </div>
                   )}
 
+                  {/* Alerta si falta algún PDF en el servidor (p. ej. si falló la subida inicial) */}
+                  {Array.isArray(archivosPorPreregistro[item.id]) &&
+                    (!archivosPorPreregistro[item.id].includes('1_cvu_instructor.pdf') ||
+                      !archivosPorPreregistro[item.id].includes('2_ficha_tecnica.pdf')) && (
+                      <div className="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-200 flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-bold text-rose-800">
+                          ⚠️ Archivo(s) faltante(s) en el expediente:{' '}
+                          {[
+                            !archivosPorPreregistro[item.id].includes('1_cvu_instructor.pdf') ? 'CVU (PDF)' : null,
+                            !archivosPorPreregistro[item.id].includes('2_ficha_tecnica.pdf') ? 'Ficha Técnica (PDF)' : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' y ')}
+                          . Súbelo de nuevo en la tarjeta 3 o 4 de abajo, o entra a «✏️ Editar oficio / archivos».
+                        </p>
+                      </div>
+                    )}
+
                   {/* ============================================================= */}
                   {/* EXPEDIENTE DEL CURSO: 4 DOCUMENTOS ENUMERADOS VISUALMENTE     */}
                   {/* ============================================================= */}
@@ -1429,6 +1586,25 @@ export default function PreregistroCurso({ docente, onSalir }) {
                         <span>{imprimiendoId === item.id ? 'Preparando PDF…' : 'Imprimir todos (4 docs)'}</span>
                       </button>
                     </div>
+
+                    {feedbackCard?.id === item.id && (
+                      <div
+                        className={`p-2.5 rounded-lg border text-xs font-medium flex items-center justify-between gap-2 ${
+                          feedbackCard.ok
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                            : 'bg-rose-50 border-rose-200 text-rose-800'
+                        }`}
+                      >
+                        <span>{feedbackCard.texto}</span>
+                        <button
+                          type="button"
+                          onClick={() => setFeedbackCard(null)}
+                          className="font-bold px-1.5 cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                       
@@ -1529,61 +1705,151 @@ export default function PreregistroCurso({ docente, onSalir }) {
                         </div>
                       )}
 
-                      {/* 3. CVU DEL INSTRUCTOR (Subido) */}
-                      <button
-                        type="button"
-                        onClick={() => abrirDocumento(item.id, 'cvu')}
-                        className="group flex flex-col justify-between p-3 rounded-xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50/70 via-white to-emerald-50/30 hover:border-emerald-400 hover:shadow-xs text-left transition-all cursor-pointer"
-                      >
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className="w-6 h-6 rounded-lg bg-emerald-600 text-white flex items-center justify-center text-xs font-black shadow-2xs">
-                            3
-                          </span>
-                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100/80 px-1.5 py-0.5 rounded">
-                            PDF Cargado
-                          </span>
-                        </div>
-                        <div>
-                          <p className="font-bold text-xs text-slate-800 group-hover:text-emerald-700 transition-colors">
-                            CVU del Instructor
-                          </p>
-                          <p className="text-[10px] text-slate-500 mt-0.5">
-                            Currículum adjunto
-                          </p>
-                        </div>
-                        <div className="mt-2.5 pt-1.5 border-t border-emerald-100 flex items-center justify-between text-[11px] font-semibold text-emerald-700">
-                          <span>Ver mi CVU</span>
-                          <span className="text-xs group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform">↗</span>
-                        </div>
-                      </button>
+                      {/* 3. CVU DEL INSTRUCTOR (Subido o pendiente) */}
+                      {(() => {
+                        const listaDocs = archivosPorPreregistro[item.id];
+                        const cvuExiste = !Array.isArray(listaDocs) || listaDocs.includes('1_cvu_instructor.pdf');
+                        const subiendoEste = subiendoDocCard?.id === item.id && subiendoDocCard?.tipo === 'cvu';
+                        return (
+                          <div
+                            className={`flex flex-col justify-between p-3 rounded-xl border text-left transition-all ${
+                              cvuExiste
+                                ? 'border-emerald-200/80 bg-gradient-to-br from-emerald-50/70 via-white to-emerald-50/30'
+                                : 'border-2 border-dashed border-rose-300 bg-rose-50/60'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between mb-1.5">
+                              <span
+                                className={`w-6 h-6 rounded-lg text-white flex items-center justify-center text-xs font-black shadow-2xs ${
+                                  cvuExiste ? 'bg-emerald-600' : 'bg-rose-600'
+                                }`}
+                              >
+                                3
+                              </span>
+                              <span
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                  cvuExiste
+                                    ? 'text-emerald-700 bg-emerald-100/80'
+                                    : 'text-rose-800 bg-rose-100 border border-rose-200'
+                                }`}
+                              >
+                                {cvuExiste ? 'PDF Cargado' : '⚠️ Falta PDF'}
+                              </span>
+                            </div>
+                            <div>
+                              <p className="font-bold text-xs text-slate-800">CVU del Instructor</p>
+                              <p className="text-[10px] text-slate-500 mt-0.5">
+                                {cvuExiste ? 'Currículum adjunto' : 'No se guardó — súbelo aquí'}
+                              </p>
+                            </div>
+                            <div className="mt-2.5 pt-1.5 border-t border-slate-200/70 flex flex-col gap-1.5">
+                              {cvuExiste && (
+                                <button
+                                  type="button"
+                                  onClick={() => abrirDocumento(item.id, 'cvu')}
+                                  className="w-full flex items-center justify-between text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 cursor-pointer"
+                                >
+                                  <span>Ver mi CVU</span>
+                                  <span>↗</span>
+                                </button>
+                              )}
+                              <label
+                                className={`w-full text-center rounded-lg px-2 py-1 text-[11px] font-bold cursor-pointer transition ${
+                                  cvuExiste
+                                    ? 'bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-50'
+                                    : 'bg-rose-600 text-white hover:bg-rose-700 shadow-2xs'
+                                } ${subiendoEste ? 'opacity-60 pointer-events-none' : ''}`}
+                              >
+                                {subiendoEste
+                                  ? 'Subiendo PDF…'
+                                  : cvuExiste
+                                    ? '🔄 Reemplazar PDF'
+                                    : '⬆️ Subir CVU (PDF)'}
+                                <input
+                                  type="file"
+                                  accept="application/pdf"
+                                  disabled={subiendoEste}
+                                  className="hidden"
+                                  onChange={(e) => manejarSubidaRapidaCard(item, 'cvu', e.target.files?.[0], e.target)}
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        );
+                      })()}
 
-                      {/* 4. FICHA TÉCNICA (Subida) */}
-                      <button
-                        type="button"
-                        onClick={() => abrirDocumento(item.id, 'fichaTecnica')}
-                        className="group flex flex-col justify-between p-3 rounded-xl border border-indigo-200/80 bg-gradient-to-br from-indigo-50/70 via-white to-indigo-50/30 hover:border-indigo-400 hover:shadow-xs text-left transition-all cursor-pointer"
-                      >
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className="w-6 h-6 rounded-lg bg-indigo-600 text-white flex items-center justify-center text-xs font-black shadow-2xs">
-                            4
-                          </span>
-                          <span className="text-[10px] font-bold text-indigo-700 bg-indigo-100/80 px-1.5 py-0.5 rounded">
-                            PDF Cargado
-                          </span>
-                        </div>
-                        <div>
-                          <p className="font-bold text-xs text-slate-800 group-hover:text-indigo-700 transition-colors">
-                            Ficha Técnica
-                          </p>
-                          <p className="text-[10px] text-slate-500 mt-0.5">
-                            Contenido del curso
-                          </p>
-                        </div>
-                        <div className="mt-2.5 pt-1.5 border-t border-indigo-100 flex items-center justify-between text-[11px] font-semibold text-indigo-700">
-                          <span>Ver Ficha Técnica</span>
-                          <span className="text-xs group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform">↗</span>
-                        </div>
-                      </button>
+                      {/* 4. FICHA TÉCNICA (Subida o pendiente) */}
+                      {(() => {
+                        const listaDocs = archivosPorPreregistro[item.id];
+                        const fichaExiste = !Array.isArray(listaDocs) || listaDocs.includes('2_ficha_tecnica.pdf');
+                        const subiendoEste = subiendoDocCard?.id === item.id && subiendoDocCard?.tipo === 'fichaTecnica';
+                        return (
+                          <div
+                            className={`flex flex-col justify-between p-3 rounded-xl border text-left transition-all ${
+                              fichaExiste
+                                ? 'border-indigo-200/80 bg-gradient-to-br from-indigo-50/70 via-white to-indigo-50/30'
+                                : 'border-2 border-dashed border-rose-300 bg-rose-50/60'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between mb-1.5">
+                              <span
+                                className={`w-6 h-6 rounded-lg text-white flex items-center justify-center text-xs font-black shadow-2xs ${
+                                  fichaExiste ? 'bg-indigo-600' : 'bg-rose-600'
+                                }`}
+                              >
+                                4
+                              </span>
+                              <span
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                  fichaExiste
+                                    ? 'text-indigo-700 bg-indigo-100/80'
+                                    : 'text-rose-800 bg-rose-100 border border-rose-200'
+                                }`}
+                              >
+                                {fichaExiste ? 'PDF Cargado' : '⚠️ Falta PDF'}
+                              </span>
+                            </div>
+                            <div>
+                              <p className="font-bold text-xs text-slate-800">Ficha Técnica</p>
+                              <p className="text-[10px] text-slate-500 mt-0.5">
+                                {fichaExiste ? 'Contenido del curso' : 'No se guardó — súbela aquí'}
+                              </p>
+                            </div>
+                            <div className="mt-2.5 pt-1.5 border-t border-slate-200/70 flex flex-col gap-1.5">
+                              {fichaExiste && (
+                                <button
+                                  type="button"
+                                  onClick={() => abrirDocumento(item.id, 'fichaTecnica')}
+                                  className="w-full flex items-center justify-between text-[11px] font-semibold text-indigo-700 hover:text-indigo-900 cursor-pointer"
+                                >
+                                  <span>Ver Ficha Técnica</span>
+                                  <span>↗</span>
+                                </button>
+                              )}
+                              <label
+                                className={`w-full text-center rounded-lg px-2 py-1 text-[11px] font-bold cursor-pointer transition ${
+                                  fichaExiste
+                                    ? 'bg-white border border-indigo-300 text-indigo-800 hover:bg-indigo-50'
+                                    : 'bg-rose-600 text-white hover:bg-rose-700 shadow-2xs'
+                                } ${subiendoEste ? 'opacity-60 pointer-events-none' : ''}`}
+                              >
+                                {subiendoEste
+                                  ? 'Subiendo PDF…'
+                                  : fichaExiste
+                                    ? '🔄 Reemplazar PDF'
+                                    : '⬆️ Subir Ficha Técnica (PDF)'}
+                                <input
+                                  type="file"
+                                  accept="application/pdf"
+                                  disabled={subiendoEste}
+                                  className="hidden"
+                                  onChange={(e) => manejarSubidaRapidaCard(item, 'fichaTecnica', e.target.files?.[0], e.target)}
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                     </div>
                   </div>

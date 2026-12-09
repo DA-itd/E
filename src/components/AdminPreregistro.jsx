@@ -622,20 +622,24 @@ export default function AdminPreregistro({ onAprobar }) {
         }
       }
 
-      // Reemplazar PDFs solo si se seleccionaron nuevos
+      // Reemplazar o subir PDFs solo si se seleccionaron nuevos
       const bucket = 'documentos_preregistro'
-      const subidas = []
+      const subirArchivoAdmin = async (ruta, archivo) => {
+        const resp = await supabase.storage.from(bucket).upload(ruta, archivo, { cacheControl: '3600', upsert: true })
+        if (resp.error) {
+          const msgLower = String(resp.error.message || '').toLowerCase()
+          if (msgLower.includes('row-level security') || msgLower.includes('policy') || resp.error.statusCode === '403') {
+            const retry = await supabase.storage.from(bucket).upload(ruta, archivo, { cacheControl: '3600', upsert: false })
+            if (!retry.error) return
+          }
+          throw resp.error
+        }
+      }
       if (archivosEdit.cvu) {
-        subidas.push(supabase.storage.from(bucket).upload(`${item.id}/1_cvu_instructor.pdf`, archivosEdit.cvu, { cacheControl: '3600', upsert: true }))
+        await subirArchivoAdmin(`${item.id}/1_cvu_instructor.pdf`, archivosEdit.cvu)
       }
       if (archivosEdit.fichaTecnica) {
-        subidas.push(supabase.storage.from(bucket).upload(`${item.id}/2_ficha_tecnica.pdf`, archivosEdit.fichaTecnica, { cacheControl: '3600', upsert: true }))
-      }
-      if (subidas.length > 0) {
-        const results = await Promise.all(subidas)
-        for (const r of results) {
-          if (r.error) throw r.error
-        }
+        await subirArchivoAdmin(`${item.id}/2_ficha_tecnica.pdf`, archivosEdit.fichaTecnica)
       }
 
       // Sincronizar nombre del curso en evaluación si existe
@@ -913,12 +917,33 @@ export default function AdminPreregistro({ onAprobar }) {
             </span>
           )}
 
-          <a href={obtenerUrlArchivo(item.id, '1_cvu_instructor.pdf')} target="_blank" rel="noreferrer" className="text-xs text-blue-600 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg hover:bg-blue-100 transition">
-            📄 3. Ver CVU (PDF)
-          </a>
-          <a href={obtenerUrlArchivo(item.id, '2_ficha_tecnica.pdf')} target="_blank" rel="noreferrer" className="text-xs text-blue-600 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg hover:bg-blue-100 transition">
-            📄 4. Ver Ficha Técnica (PDF)
-          </a>
+          {(() => {
+            const listaStorage = archivosStorageMap[item.id]
+            const faltaCvu = Array.isArray(listaStorage) && !listaStorage.includes('1_cvu_instructor.pdf')
+            const faltaFicha = Array.isArray(listaStorage) && !listaStorage.includes('2_ficha_tecnica.pdf')
+            return (
+              <>
+                {faltaCvu ? (
+                  <span className="text-xs text-rose-700 font-medium px-2.5 py-1.5 bg-rose-50 rounded-lg border border-rose-200">
+                    ⚠️ 3. Falta CVU (PDF no subido)
+                  </span>
+                ) : (
+                  <a href={obtenerUrlArchivo(item.id, '1_cvu_instructor.pdf')} target="_blank" rel="noreferrer" className="text-xs text-blue-600 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg hover:bg-blue-100 transition">
+                    📄 3. Ver CVU (PDF)
+                  </a>
+                )}
+                {faltaFicha ? (
+                  <span className="text-xs text-rose-700 font-medium px-2.5 py-1.5 bg-rose-50 rounded-lg border border-rose-200">
+                    ⚠️ 4. Falta Ficha Técnica (PDF no subido)
+                  </span>
+                ) : (
+                  <a href={obtenerUrlArchivo(item.id, '2_ficha_tecnica.pdf')} target="_blank" rel="noreferrer" className="text-xs text-blue-600 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg hover:bg-blue-100 transition">
+                    📄 4. Ver Ficha Técnica (PDF)
+                  </a>
+                )}
+              </>
+            )
+          })()}
         </div>
       </div>
     )
@@ -1532,22 +1557,43 @@ export default function AdminPreregistro({ onAprobar }) {
                     📄 2. Criterios Evaluados
                   </button>
                 )}
-                <a
-                  href={obtenerUrlArchivo(editandoItem.item.id, '1_cvu_instructor.pdf')}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-[11px] font-semibold bg-white border border-blue-200 text-blue-700 hover:bg-blue-50 px-2.5 py-1 rounded-lg"
-                >
-                  📄 3. Ver CVU
-                </a>
-                <a
-                  href={obtenerUrlArchivo(editandoItem.item.id, '2_ficha_tecnica.pdf')}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-[11px] font-semibold bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50 px-2.5 py-1 rounded-lg"
-                >
-                  📄 4. Ver Ficha Técnica
-                </a>
+                {(() => {
+                  const listaStorageEdit = archivosStorageMap[editandoItem.item.id]
+                  const faltaCvuEdit = Array.isArray(listaStorageEdit) && !listaStorageEdit.includes('1_cvu_instructor.pdf')
+                  const faltaFichaEdit = Array.isArray(listaStorageEdit) && !listaStorageEdit.includes('2_ficha_tecnica.pdf')
+                  return (
+                    <>
+                      {faltaCvuEdit ? (
+                        <span className="text-[11px] font-medium text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-lg">
+                          ⚠️ 3. Falta CVU (PDF no subido)
+                        </span>
+                      ) : (
+                        <a
+                          href={obtenerUrlArchivo(editandoItem.item.id, '1_cvu_instructor.pdf')}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[11px] font-semibold bg-white border border-blue-200 text-blue-700 hover:bg-blue-50 px-2.5 py-1 rounded-lg"
+                        >
+                          📄 3. Ver CVU
+                        </a>
+                      )}
+                      {faltaFichaEdit ? (
+                        <span className="text-[11px] font-medium text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-lg">
+                          ⚠️ 4. Falta Ficha Técnica (PDF no subido)
+                        </span>
+                      ) : (
+                        <a
+                          href={obtenerUrlArchivo(editandoItem.item.id, '2_ficha_tecnica.pdf')}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[11px] font-semibold bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50 px-2.5 py-1 rounded-lg"
+                        >
+                          📄 4. Ver Ficha Técnica
+                        </a>
+                      )}
+                    </>
+                  )
+                })()}
               </div>
             </div>
 
@@ -1779,18 +1825,31 @@ export default function AdminPreregistro({ onAprobar }) {
               </div>
 
               <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 rounded-xl p-3 border border-slate-200">
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Reemplazar CVU (Opcional PDF)</label>
-                  <input type="file" accept="application/pdf" onChange={(e) => manejarArchivoEdit(e, 'cvu', 'CVU')} className="text-xs w-full" />
-                  {infoArchivosEdit.cvu.error && <p className="text-xs text-rose-600 mt-1">{infoArchivosEdit.cvu.error}</p>}
-                  {infoArchivosEdit.cvu.peso && <p className="text-xs text-emerald-700 mt-1">✅ Listo ({infoArchivosEdit.cvu.peso})</p>}
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Reemplazar Ficha Técnica (Opcional PDF)</label>
-                  <input type="file" accept="application/pdf" onChange={(e) => manejarArchivoEdit(e, 'fichaTecnica', 'Ficha Técnica')} className="text-xs w-full" />
-                  {infoArchivosEdit.fichaTecnica.error && <p className="text-xs text-rose-600 mt-1">{infoArchivosEdit.fichaTecnica.error}</p>}
-                  {infoArchivosEdit.fichaTecnica.peso && <p className="text-xs text-emerald-700 mt-1">✅ Listo ({infoArchivosEdit.fichaTecnica.peso})</p>}
-                </div>
+                {(() => {
+                  const listaStorageEdit = archivosStorageMap[editandoItem.item.id]
+                  const faltaCvuEdit = Array.isArray(listaStorageEdit) && !listaStorageEdit.includes('1_cvu_instructor.pdf')
+                  const faltaFichaEdit = Array.isArray(listaStorageEdit) && !listaStorageEdit.includes('2_ficha_tecnica.pdf')
+                  return (
+                    <>
+                      <div>
+                        <label className={`block text-xs font-medium mb-1 ${faltaCvuEdit ? 'text-rose-700 font-bold' : 'text-slate-600'}`}>
+                          {faltaCvuEdit ? '⚠️ Subir CVU faltante (PDF)' : 'Reemplazar CVU (Opcional PDF)'}
+                        </label>
+                        <input type="file" accept="application/pdf" onChange={(e) => manejarArchivoEdit(e, 'cvu', 'CVU')} className="text-xs w-full" />
+                        {infoArchivosEdit.cvu.error && <p className="text-xs text-rose-600 mt-1">{infoArchivosEdit.cvu.error}</p>}
+                        {infoArchivosEdit.cvu.peso && <p className="text-xs text-emerald-700 mt-1">✅ Listo ({infoArchivosEdit.cvu.peso})</p>}
+                      </div>
+                      <div>
+                        <label className={`block text-xs font-medium mb-1 ${faltaFichaEdit ? 'text-rose-700 font-bold' : 'text-slate-600'}`}>
+                          {faltaFichaEdit ? '⚠️ Subir Ficha Técnica faltante (PDF)' : 'Reemplazar Ficha Técnica (Opcional PDF)'}
+                        </label>
+                        <input type="file" accept="application/pdf" onChange={(e) => manejarArchivoEdit(e, 'fichaTecnica', 'Ficha Técnica')} className="text-xs w-full" />
+                        {infoArchivosEdit.fichaTecnica.error && <p className="text-xs text-rose-600 mt-1">{infoArchivosEdit.fichaTecnica.error}</p>}
+                        {infoArchivosEdit.fichaTecnica.peso && <p className="text-xs text-emerald-700 mt-1">✅ Listo ({infoArchivosEdit.fichaTecnica.peso})</p>}
+                      </div>
+                    </>
+                  )
+                })()}
               </div>
 
               <div className="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-200">
