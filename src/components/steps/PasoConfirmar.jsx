@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { supabase } from '../../lib/supabaseClient'
 import { formatearRangoFechas, formatearHora } from '../../lib/formatoFechas'
 import { etiquetaPeriodoCorto } from '../../lib/preregistroCursoMatch'
+import { enviarCorreoConfirmacionCursos } from '../../lib/registroExterno'
 
 const MENSAJES_ERROR = {
   CUPO_LLENO: 'Este curso ya alcanzó su cupo máximo justo antes de tu confirmación.',
@@ -44,22 +45,20 @@ export default function PasoConfirmar({ docente, cursosSeleccionados, todosCurso
       }
     }
 
-    setConfirmando(false)
     setErroresPorCurso(errores)
 
     if (Object.keys(errores).length === 0) {
-      // Enviar correo de confirmación (si falla el envío, no se bloquea la
-      // inscripción -- ya quedó guardada, solo no llegaría el correo).
       const cursosParaCorreo = exitosos.map((id) => {
-        const c = detalle.find((c) => c.id === id)
+        const c = detalle.find((item) => item.id === id)
         return {
+          curso_id: c.id,
           nombre: c.nombre,
-          folio_personal: null, // se completa abajo tras recargar
+          folio_personal: null,
           fechas: formatearRangoFechas(c.fecha_inicio, c.fecha_fin),
           horario: c.hora_inicio && c.hora_fin
             ? `${formatearHora(c.hora_inicio)} a ${formatearHora(c.hora_fin)} hrs`
-            : (c.horario || ''),
-          lugar: c.lugar,
+            : (c.horario || 'Por confirmar'),
+          lugar: c.lugar || 'Por confirmar',
         }
       })
 
@@ -70,19 +69,22 @@ export default function PasoConfirmar({ docente, cursosSeleccionados, todosCurso
         .in('curso_id', exitosos)
 
       const cursosConFolio = cursosParaCorreo.map((c) => {
-        const original = detalle.find((d) => d.nombre === c.nombre)
-        const ins = insertadas?.find((i) => i.curso_id === original?.id)
-        return { ...c, folio_personal: ins?.folio_personal }
+        const ins = insertadas?.find((i) => i.curso_id === c.curso_id)
+        return { ...c, folio_personal: ins?.folio_personal || null }
       })
 
-      supabase.functions
-        .invoke('send-email', {
-          body: { tipo: 'confirmacion', email: docente.email, nombre: docente.nombre_completo, cursos: cursosConFolio },
-        })
-        .catch(() => {}) // no bloquear la UI si el correo falla
+      const emailStatus = await enviarCorreoConfirmacionCursos({
+        email: docente.email,
+        nombre: docente.nombre_completo,
+        cursos: cursosConFolio,
+      })
 
-      onFinalizado({ exitosos, errores: {} })
+      setConfirmando(false)
+      onFinalizado({ exitosos, errores: {}, cursosConFolio, emailStatus })
+      return
     }
+
+    setConfirmando(false)
     // Si hubo errores, se quedan mostrados en pantalla para que el docente
     // decida (los que sí se pudieron inscribir ya quedaron guardados).
   }

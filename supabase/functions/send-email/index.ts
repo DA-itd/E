@@ -1,17 +1,17 @@
 // Supabase Edge Function: send-email
-// Envía correos de confirmación o cancelación de inscripción, con el mismo
-// estilo visual que usaba el sistema anterior (Apps Script + MailApp).
+// Envía correos de confirmación, cancelación, recordatorio e informes PDF.
 //
-// Usa SendGrid con "Single Sender Verification" (se verifica una sola
-// dirección de correo dando clic a un enlace -- no requiere acceso al DNS
-// del dominio, a diferencia de Resend).
-//
-// Requiere una variable de entorno (secret) SENDGRID_API_KEY configurada en
-// Supabase -> Project Settings -> Edge Functions -> Secrets.
-// Regístrate gratis en https://sendgrid.com y verifica tu remitente en
-// Settings -> Sender Authentication -> Single Sender Verification.
+// Proveedores soportados (en orden de prioridad):
+// 1. Google Apps Script (RECOMENDADO - gratuito con tu cuenta Google Workspace / Gmail):
+//    Requiere configurar en Supabase -> Project Settings -> Edge Functions -> Secrets:
+//      - APPS_SCRIPT_WEBHOOK_URL : URL /exec de la Aplicación web (ver supabase/apps-script-correo.gs)
+//      - APPS_SCRIPT_TOKEN       : Mismo token secreto guardado en Propiedades del Script
+// 2. SendGrid (respaldo si no hay APPS_SCRIPT_WEBHOOK_URL):
+//      - SENDGRID_API_KEY
 
-const SENDGRID_API_KEY = Deno.env.get('SENDGRID_API_KEY')
+const APPS_SCRIPT_WEBHOOK_URL = Deno.env.get('APPS_SCRIPT_WEBHOOK_URL') || ''
+const APPS_SCRIPT_TOKEN = Deno.env.get('APPS_SCRIPT_TOKEN') || ''
+const SENDGRID_API_KEY = Deno.env.get('SENDGRID_API_KEY') || ''
 const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'coord_actualizaciondocente@itdurango.edu.mx'
 const FROM_NAME = 'Actualización Docente ITD (no responder este correo)'
 const LOGO_URL = 'https://raw.githubusercontent.com/DA-itd/web/main/logo_itdurango.png'
@@ -21,14 +21,212 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 }
 
-function tarjetaCurso(curso, esCancelacion) {
+function escapeHtml(valor: unknown): string {
+  return String(valor ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function validarUrlAppsScript(rawUrl: string): URL {
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl.trim())
+  } catch {
+    throw new Error('La URL configurada en APPS_SCRIPT_WEBHOOK_URL no es válida.')
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('APPS_SCRIPT_WEBHOOK_URL debe usar protocolo HTTPS.')
+  }
+  const hostsPermitidos = ['script.google.com', 'script.googleusercontent.com']
+  if (!hostsPermitidos.includes(parsed.hostname.toLowerCase())) {
+    throw new Error('APPS_SCRIPT_WEBHOOK_URL debe apuntar a script.google.com.')
+  }
+  if (!parsed.pathname.startsWith('/macros/')) {
+    throw new Error('APPS_SCRIPT_WEBHOOK_URL debe ser una URL /macros/ de Aplicación web.')
+  }
+  return parsed
+}
+
+function esEmailValido(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+}
+
+interface AdjuntoCorreo {
+  content: string
+  filename: string
+  type: string
+  disposition?: string
+}
+
+async function enviarViaAppsScript({
+  to,
+  bcc = [],
+  subject,
+  html,
+  attachments = [],
+}: {
+  to: string
+  bcc?: string[]
+  subject: string
+  html: string
+  attachments?: AdjuntoCorreo[]
+}) {
+  const url = validarUrlAppsScript(APPS_SCRIPT_WEBHOOK_URL)
+  if (!APPS_SCRIPT_TOKEN.trim()) {
+    throw new Error('Falta configurar el secret APPS_SCRIPT_TOKEN en Supabase.')
+  }
+
+  const resp = await fetch(url.toString(), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    redirect: 'follow',
+    body: JSON.stringify({
+      token: APPS_SCRIPT_TOKEN.trim(),
+      to,
+      bcc,
+      subject,
+      htmlBody: html,
+      fromName: FROM_NAME,
+      attachments: attachments.map((a) => ({
+        content: a.content,
+        filename: a.filename,
+        type: a.type,
+      })),
+    }),
+  })
+
+  const rawText = await resp.text()
+  const trimmed = rawText.trim()
+
+  if (
+    trimmed.startsWith('<') ||
+    trimmed.includes('accounts.google.com') ||
+    trimmed.includes('ServiceLogin')
+  ) {
+    throw new Error(
+      'Google Apps Script devolvió una pantalla de acceso en lugar de JSON. Verifica que la implementación web tenga "Quién tiene acceso: Cualquier usuario".'
+    )
+  }
+
+  let parsed: { success?: boolean; message?: string; error?: string } | null = null
+  try {
+    parsed = JSON.parse(trimmed)
+  } catch {
+    if (!resp.ok) {
+      throw new Error(`Error al conectar con Google Apps Script (HTTP ${resp.status}).`)
+    }
+    throw new Error('Respuesta inesperada de Google Apps Script (no es JSON).')
+  }
+
+  if (!resp.ok || parsed?.success === false) {
+    throw new Error(
+      parsed?.message ||
+        parsed?.error ||
+        `Error al enviar correo con Google Apps Script (HTTP ${resp.status}).`
+    )
+  }
+
+  return parsed
+}
+
+async function enviarViaSendGrid({
+  to,
+  bcc = [],
+  subject,
+  html,
+  attachments = [],
+}: {
+  to: string
+  bcc?: string[]
+  subject: string
+  html: string
+  attachments?: AdjuntoCorreo[]
+}) {
+  const personalization: Record<string, unknown> = {
+    to: [{ email: to }],
+  }
+  if (bcc.length > 0) {
+    personalization.bcc = bcc.map((email) => ({ email }))
+  }
+
+  const payload: Record<string, unknown> = {
+    personalizations: [personalization],
+    from: { email: FROM_EMAIL, name: FROM_NAME },
+    subject,
+    content: [{ type: 'text/html', value: html }],
+  }
+  if (attachments.length > 0) {
+    payload.attachments = attachments
+  }
+
+  const resp = await fetch('https://api.sendgrid.com/v3/mail/send', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${SENDGRID_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  })
+
+  if (!resp.ok) {
+    let mensaje = `Error al enviar el correo con SendGrid (status ${resp.status}).`
+    try {
+      const data = await resp.json()
+      if (data?.errors?.length) {
+        mensaje = data.errors.map((e: { message: string }) => e.message).join('; ')
+      }
+    } catch {
+      // el cuerpo no era JSON
+    }
+    throw new Error(mensaje)
+  }
+}
+
+async function despacharCorreo(params: {
+  to: string
+  bcc?: string[]
+  subject: string
+  html: string
+  attachments?: AdjuntoCorreo[]
+}) {
+  if (APPS_SCRIPT_WEBHOOK_URL.trim()) {
+    await enviarViaAppsScript(params)
+    return 'google-apps-script'
+  }
+  if (SENDGRID_API_KEY.trim()) {
+    await enviarViaSendGrid(params)
+    return 'sendgrid'
+  }
+  throw new Error(
+    'Falta configurar el proveedor de correo en Supabase (APPS_SCRIPT_WEBHOOK_URL o SENDGRID_API_KEY).'
+  )
+}
+
+interface CursoCorreo {
+  nombre?: string
+  folio_personal?: string | null
+  fechas?: string
+  horario?: string
+  lugar?: string
+}
+
+function tarjetaCurso(curso: CursoCorreo, esCancelacion: boolean) {
+  const nombreCurso = escapeHtml(curso.nombre)
+  const folioPersonal = escapeHtml(curso.folio_personal || '')
+  const fechas = escapeHtml(curso.fechas || '')
+  const horario = escapeHtml(curso.horario || '')
+  const lugar = escapeHtml(curso.lugar || '')
+
   if (esCancelacion) {
     return `
       <div style="background-color:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:16px;margin-bottom:12px;">
-        <h3 style="color:#991b1b;margin-top:0;margin-bottom:8px;font-size:16px;text-transform:uppercase;">${curso.nombre}</h3>
+        <h3 style="color:#991b1b;margin-top:0;margin-bottom:8px;font-size:16px;text-transform:uppercase;">${nombreCurso}</h3>
         <div style="margin-bottom:8px;">
           <span style="font-weight:bold;color:#7f1d1d;">Folio Cancelado:</span>
-          <span style="background-color:#fee2e2;color:#991b1b;padding:4px 8px;border-radius:4px;font-family:monospace;text-decoration:line-through;border:1px solid #fca5a5;">${curso.folio_personal || ''}</span>
+          <span style="background-color:#fee2e2;color:#991b1b;padding:4px 8px;border-radius:4px;font-family:monospace;text-decoration:line-through;border:1px solid #fca5a5;">${folioPersonal}</span>
         </div>
         <div style="font-size:12px;font-weight:bold;color:#dc2626;display:inline-block;padding:4px 8px;border-radius:12px;border:1px solid #fecaca;">
           BAJA PROCESADA
@@ -37,20 +235,28 @@ function tarjetaCurso(curso, esCancelacion) {
   }
   return `
     <div style="background-color:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:16px;margin-bottom:12px;font-family:'Segoe UI',sans-serif;">
-      <h3 style="color:#0369a1;margin-top:0;margin-bottom:8px;font-size:16px;text-transform:uppercase;">${curso.nombre}</h3>
+      <h3 style="color:#0369a1;margin-top:0;margin-bottom:8px;font-size:16px;text-transform:uppercase;">${nombreCurso}</h3>
       <div style="margin-bottom:8px;">
         <span style="font-weight:bold;color:#0c4a6e;">Folio de Registro:</span>
-        <span style="background-color:#e0f2fe;color:#0284c7;padding:4px 8px;border-radius:4px;font-family:monospace;font-weight:bold;font-size:14px;border:1px solid #7dd3fc;">${curso.folio_personal || ''}</span>
+        <span style="background-color:#e0f2fe;color:#0284c7;padding:4px 8px;border-radius:4px;font-family:monospace;font-weight:bold;font-size:14px;border:1px solid #7dd3fc;">${folioPersonal}</span>
       </div>
       <div style="font-size:13px;color:#4b5563;">
-        <p style="margin:2px 0;">Fechas: ${curso.fechas}</p>
-        <p style="margin:2px 0;">Horario: ${curso.horario}</p>
-        <p style="margin:2px 0;">Lugar: ${curso.lugar}</p>
+        <p style="margin:2px 0;">Fechas: ${fechas}</p>
+        <p style="margin:2px 0;">Horario: ${horario}</p>
+        <p style="margin:2px 0;">Lugar: ${lugar}</p>
       </div>
     </div>`
 }
 
-function construirCorreo({ tipo, nombre, cursos }) {
+function construirCorreo({
+  tipo,
+  nombre,
+  cursos,
+}: {
+  tipo: string
+  nombre: string
+  cursos: CursoCorreo[]
+}) {
   const esCancelacion = tipo === 'cancelacion'
   const colorHeader = esCancelacion ? '#9D2449' : '#1B396A'
   const colorTexto = esCancelacion ? '#fecaca' : '#bfdbfe'
@@ -73,7 +279,7 @@ function construirCorreo({ tipo, nombre, cursos }) {
             <p style="color:${colorTexto};margin:5px 0 0;font-size:14px;">Coordinación de Actualización Docente</p>
           </div>
           <div style="padding:40px 30px;">
-            <p style="font-size:16px;color:#1f2937;margin-bottom:20px;">Hola <strong>${nombre}</strong>,</p>
+            <p style="font-size:16px;color:#1f2937;margin-bottom:20px;">Hola <strong>${escapeHtml(nombre)}</strong>,</p>
             <p style="font-size:15px;color:#4b5563;line-height:1.6;margin-bottom:25px;">${mensaje}</p>
             ${tarjetas}
             <div style="margin-top:30px;padding-top:20px;border-top:1px solid #e5e7eb;">
@@ -100,10 +306,6 @@ Deno.serve(async (req) => {
   }
 
   try {
-    if (!SENDGRID_API_KEY) {
-      throw new Error('Falta configurar el secret SENDGRID_API_KEY en Supabase.')
-    }
-
     const body = await req.json()
     const { tipo } = body
 
@@ -112,19 +314,27 @@ Deno.serve(async (req) => {
     // -------------------------------------------------------------------------
     if (tipo === 'informe_ejecutivo') {
       const { emails, asunto, mensaje, html, adjuntoBase64, nombreArchivo } = body
-      const listaDestinatarios = Array.isArray(emails) ? emails : [body.email].filter(Boolean)
+      const listaDestinatarios = (Array.isArray(emails) ? emails : [body.email])
+        .map((e: unknown) => String(e || '').trim())
+        .filter((e: string) => esEmailValido(e))
 
       if (listaDestinatarios.length === 0) {
-        throw new Error('Faltan correos destinatarios.')
+        throw new Error('Faltan correos destinatarios válidos.')
       }
 
-      const asuntoCorreo = asunto || 'Informe Ejecutivo de Actualización Docente ITD'
-      const htmlCorreo = html || `<!DOCTYPE html>
+      const asuntoCorreo = String(
+        asunto || 'Informe Ejecutivo de Actualización Docente ITD'
+      ).trim()
+      const archivoSeguro = escapeHtml(nombreArchivo || 'Informe_Ejecutivo.pdf')
+      const mensajeSeguro = escapeHtml(mensaje || '')
+      const htmlCorreo =
+        html ||
+        `<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>${asuntoCorreo}</title>
+<title>${escapeHtml(asuntoCorreo)}</title>
 </head>
 <body style="margin:0;padding:0;background-color:#f4f4f4;font-family:Arial,Helvetica,sans-serif;">
   <table width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f4f4f4;padding:20px 0;">
@@ -143,10 +353,10 @@ Deno.serve(async (req) => {
           </tr>
           <tr>
             <td style="padding:35px;color:#333333;font-size:15px;line-height:1.7;">
-              <div style="white-space:pre-wrap;">${mensaje || ''}</div>
+              <div style="white-space:pre-wrap;">${mensajeSeguro}</div>
               <div style="margin-top:24px;padding:14px;background-color:#f8fafc;border-left:4px solid #005A9C;border-radius:6px;font-size:13px;color:#475569;">
                 <p style="margin:0;font-weight:bold;color:#005A9C;">📎 Archivo PDF Adjunto Oficial:</p>
-                <p style="margin:4px 0 0;color:#64748b;">${nombreArchivo || 'Informe_Ejecutivo.pdf'} (Incluye resumen ejecutivo, gráficas de ubicación departamental y evolución acumulada multianual 2022-2026).</p>
+                <p style="margin:4px 0 0;color:#64748b;">${archivoSeguro} (Incluye resumen ejecutivo, gráficas de ubicación departamental y evolución acumulada multianual 2022-2026).</p>
               </div>
               <br>
               <p style="margin-bottom:0;">
@@ -170,51 +380,31 @@ Deno.serve(async (req) => {
 </body>
 </html>`
 
-      const attachments = adjuntoBase64
+      const attachments: AdjuntoCorreo[] = adjuntoBase64
         ? [
             {
-              content: adjuntoBase64,
-              filename: nombreArchivo || 'Informe_Ejecutivo.pdf',
+              content: String(adjuntoBase64),
+              filename: String(nombreArchivo || 'Informe_Ejecutivo.pdf'),
               type: 'application/pdf',
               disposition: 'attachment',
             },
           ]
         : []
 
-      const sendGridPayload = {
-        personalizations: [
-          {
-            to: [{ email: FROM_EMAIL, name: FROM_NAME }],
-            bcc: listaDestinatarios.map((e: string) => ({ email: e.trim() })),
-          },
-        ],
-        from: { email: FROM_EMAIL, name: FROM_NAME },
+      const provider = await despacharCorreo({
+        to: FROM_EMAIL,
+        bcc: listaDestinatarios,
         subject: asuntoCorreo,
-        content: [{ type: 'text/html', value: htmlCorreo }],
+        html: htmlCorreo,
         attachments,
-      }
-
-      const resp = await fetch('https://api.sendgrid.com/v3/mail/send', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${SENDGRID_API_KEY}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(sendGridPayload),
       })
 
-      if (!resp.ok) {
-        let mensajeErr = `Error al enviar correo con SendGrid (${resp.status})`
-        try {
-          const errData = await resp.json()
-          if (errData?.errors?.length) mensajeErr = errData.errors.map((e: any) => e.message).join('; ')
-        } catch {}
-        throw new Error(mensajeErr)
-      }
-
-      return new Response(JSON.stringify({ success: true, count: listaDestinatarios.length }), {
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      })
+      return new Response(
+        JSON.stringify({ success: true, count: listaDestinatarios.length, provider }),
+        {
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        }
+      )
     }
 
     // -------------------------------------------------------------------------
@@ -222,49 +412,50 @@ Deno.serve(async (req) => {
     // -------------------------------------------------------------------------
     if (tipo === 'recordatorio_preregistro') {
       const { email, nombre, curso, asunto, html, mensaje } = body
-      if (!email) {
-        throw new Error('Falta el correo destinatario para el recordatorio.')
+      const emailLimpio = String(email || '').trim()
+      if (!esEmailValido(emailLimpio)) {
+        throw new Error('Falta un correo destinatario válido para el recordatorio.')
       }
-      const asuntoCorreo =
+
+      const asuntoCorreo = String(
         asunto || `Recordatorio: Documentación pendiente de tu preregistro "${curso || 'Curso'}" - ITD`
+      ).trim()
       const htmlCorreo =
         html ||
-        `<div style="font-family:Arial,sans-serif;padding:20px;"><p>Hola <strong>${nombre || 'Docente'}</strong>,</p><pre style="white-space:pre-wrap;font-family:inherit;">${mensaje || ''}</pre></div>`
+        `<div style="font-family:Arial,sans-serif;padding:20px;"><p>Hola <strong>${escapeHtml(
+          nombre || 'Docente'
+        )}</strong>,</p><pre style="white-space:pre-wrap;font-family:inherit;">${escapeHtml(
+          mensaje || ''
+        )}</pre></div>`
 
-      const resp = await fetch('https://api.sendgrid.com/v3/mail/send', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${SENDGRID_API_KEY}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          personalizations: [{ to: [{ email: String(email).trim() }] }],
-          from: { email: FROM_EMAIL, name: FROM_NAME },
-          subject: asuntoCorreo,
-          content: [{ type: 'text/html', value: htmlCorreo }],
+      const provider = await despacharCorreo({
+        to: emailLimpio,
+        subject: asuntoCorreo,
+        html: htmlCorreo,
+      })
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          tipo: 'recordatorio_preregistro',
+          enviado_a: emailLimpio,
+          curso: curso || '',
+          asunto: asuntoCorreo,
+          provider,
         }),
-      })
-
-      if (!resp.ok) {
-        let mensajeErr = `Error al enviar recordatorio con SendGrid (${resp.status})`
-        try {
-          const errData = await resp.json()
-          if (errData?.errors?.length) mensajeErr = errData.errors.map((e: any) => e.message).join('; ')
-        } catch {}
-        throw new Error(mensajeErr)
-      }
-
-      return new Response(JSON.stringify({ success: true }), {
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      })
+        {
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        }
+      )
     }
 
     // -------------------------------------------------------------------------
     // CASO 2: CONFIRMACIÓN O CANCELACIÓN DE INSCRIPCIÓN A CURSOS
     // -------------------------------------------------------------------------
     const { email, nombre, cursos } = body
+    const emailLimpio = String(email || '').trim()
 
-    if (!email || !nombre || !Array.isArray(cursos) || cursos.length === 0) {
+    if (!esEmailValido(emailLimpio) || !nombre || !Array.isArray(cursos) || cursos.length === 0) {
       throw new Error('Faltan datos (email, nombre o cursos).')
     }
 
@@ -273,42 +464,24 @@ Deno.serve(async (req) => {
         ? 'Confirmación de Cancelación - Actualización Docente ITD'
         : 'Confirmación de Inscripción - Actualización Docente ITD'
 
-    const html = construirCorreo({ tipo, nombre, cursos })
+    const html = construirCorreo({ tipo, nombre: String(nombre), cursos })
 
-    const resp = await fetch('https://api.sendgrid.com/v3/mail/send', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${SENDGRID_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        personalizations: [{ to: [{ email }] }],
-        from: { email: FROM_EMAIL, name: FROM_NAME },
-        subject: asunto,
-        content: [{ type: 'text/html', value: html }],
-      }),
+    const provider = await despacharCorreo({
+      to: emailLimpio,
+      subject: asunto,
+      html,
     })
 
-    if (!resp.ok) {
-      // SendGrid regresa un cuerpo JSON con errores cuando algo falla.
-      let mensaje = `Error al enviar el correo con SendGrid (status ${resp.status}).`
-      try {
-        const data = await resp.json()
-        if (data?.errors?.length) mensaje = data.errors.map((e) => e.message).join('; ')
-      } catch {
-        // el cuerpo no era JSON, se deja el mensaje genérico
-      }
-      throw new Error(mensaje)
-    }
-
-    // SendGrid responde 202 Accepted sin cuerpo cuando todo sale bien.
-    return new Response(JSON.stringify({ success: true }), {
+    return new Response(JSON.stringify({ success: true, provider }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     })
   } catch (err) {
-    return new Response(JSON.stringify({ success: false, message: err.message }), {
-      status: 400,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    })
+    return new Response(
+      JSON.stringify({ success: false, message: err instanceof Error ? err.message : String(err) }),
+      {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      }
+    )
   }
 })

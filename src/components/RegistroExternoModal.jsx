@@ -4,6 +4,7 @@ import { formatearRangoFechas, formatearHora } from '../lib/formatoFechas'
 import {
   ESTADOS_MEXICO,
   NIVELES_ACADEMICOS,
+  enviarConfirmacionRegistroExterno,
   esCorreoInstitucionalITD,
   registrarParticipanteExterno,
   validarCurp,
@@ -27,6 +28,7 @@ export default function RegistroExternoModal({
   const [genero, setGenero] = useState('')
   const [niveles, setNiveles] = useState([])
   const [enviando, setEnviando] = useState(false)
+  const [reenviandoCorreo, setReenviandoCorreo] = useState(false)
   const [error, setError] = useState('')
   const [confirmacion, setConfirmacion] = useState(null)
 
@@ -171,12 +173,26 @@ export default function RegistroExternoModal({
       participanteEmail: emailLimpio,
       procedencia: procedenciaTexto,
       curso: cursoSeleccionado,
+      emailStatus: resp.emailStatus || null,
     })
     limpiarCamposFormulario()
     setTimeout(() => {
       scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
     }, 30)
-    onRegistroCompletado?.(resp.resultado, cursoSeleccionado, nombreMayus)
+    onRegistroCompletado?.(resp.resultado, cursoSeleccionado, nombreMayus, resp.emailStatus)
+  }
+
+  async function reenviarComprobanteCorreo() {
+    if (!confirmacion || reenviandoCorreo) return
+    setReenviandoCorreo(true)
+    const status = await enviarConfirmacionRegistroExterno({
+      email: confirmacion.participanteEmail,
+      nombre: confirmacion.participanteNombre,
+      curso: confirmacion.curso,
+      resultado: confirmacion,
+    })
+    setReenviandoCorreo(false)
+    setConfirmacion((prev) => (prev ? { ...prev, emailStatus: status } : prev))
   }
 
   return (
@@ -270,6 +286,51 @@ export default function RegistroExternoModal({
                   </p>
                 )}
               </div>
+
+              {/* Estado del envío de correo y botón de reenvío */}
+              {confirmacion.emailStatus?.ok ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span>
+                    📧 Comprobante enviado a <strong>{confirmacion.participanteEmail}</strong>. Si no lo ves en unos minutos, revisa tu carpeta de <strong>Spam o Correo no deseado</strong>.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={reenviandoCorreo}
+                    onClick={reenviarComprobanteCorreo}
+                    className="shrink-0 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-100 text-emerald-800 px-3 py-1.5 font-semibold transition cursor-pointer disabled:opacity-50"
+                  >
+                    {reenviandoCorreo ? 'Enviando…' : '🔄 Reenviar'}
+                  </button>
+                </div>
+              ) : confirmacion.emailStatus?.omitido ? (
+                <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-blue-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span>
+                    📧 ¿Quieres recibir el comprobante de inscripción en <strong>{confirmacion.participanteEmail}</strong>?
+                  </span>
+                  <button
+                    type="button"
+                    disabled={reenviandoCorreo}
+                    onClick={reenviarComprobanteCorreo}
+                    className="shrink-0 rounded-lg bg-[#1B396A] hover:bg-[#122748] text-white px-3 py-1.5 font-semibold transition cursor-pointer disabled:opacity-50"
+                  >
+                    {reenviandoCorreo ? 'Enviando…' : '📧 Enviar comprobante'}
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span>
+                    ⚠️ Tu inscripción quedó registrada, pero no se pudo enviar el correo ({confirmacion.emailStatus?.errorMsg || 'error del servicio de correo'}).
+                  </span>
+                  <button
+                    type="button"
+                    disabled={reenviandoCorreo}
+                    onClick={reenviarComprobanteCorreo}
+                    className="shrink-0 rounded-lg bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 font-semibold transition cursor-pointer disabled:opacity-50"
+                  >
+                    {reenviandoCorreo ? 'Reintentando…' : '🔄 Reintentar correo'}
+                  </button>
+                </div>
+              )}
 
               <div className="flex flex-col-reverse sm:flex-row justify-between gap-2 pt-2">
                 <button

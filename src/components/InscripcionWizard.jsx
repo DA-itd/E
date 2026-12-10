@@ -10,6 +10,7 @@ export default function InscripcionWizard({ docente, pasoInicial = 1, onDocenteA
   const [docenteLocal, setDocenteLocal] = useState(docente)
   const [seleccionCursos, setSeleccionCursos] = useState([])
   const [todosCursos, setTodosCursos] = useState([])
+  const [resultadoConfirmacion, setResultadoConfirmacion] = useState(null)
 
   function handleDatosSiguiente(docenteActualizado) {
     setDocenteLocal(docenteActualizado)
@@ -23,7 +24,8 @@ export default function InscripcionWizard({ docente, pasoInicial = 1, onDocenteA
     setPaso(3)
   }
 
-  function handleFinalizado() {
+  function handleFinalizado(resultado) {
+    setResultadoConfirmacion(resultado || null)
     setPaso(4)
   }
 
@@ -59,7 +61,16 @@ export default function InscripcionWizard({ docente, pasoInicial = 1, onDocenteA
         />
       )}
 
-      {paso === 4 && <PasoFinalizado onVolverAInicio={onIrAMisCursos} />}
+      {paso === 4 && (
+        <PasoFinalizado
+          docente={docenteLocal}
+          resultado={resultadoConfirmacion}
+          onActualizarEmailStatus={(emailStatus) =>
+            setResultadoConfirmacion((prev) => (prev ? { ...prev, emailStatus } : prev))
+          }
+          onVolverAInicio={onIrAMisCursos}
+        />
+      )}
     </div>
   )
 }

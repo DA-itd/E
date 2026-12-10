@@ -244,6 +244,104 @@ export function traducirErrorRegistroExterno(error) {
   return 'No se pudo completar tu registro en este momento. Verifica tus datos e intenta de nuevo.'
 }
 
+export async function extraerDetalleErrorCorreo(error, data) {
+  if (data?.message) return String(data.message)
+  if (!error) return ''
+  let bodyText = ''
+  try {
+    if (error.context && typeof error.context.clone === 'function') {
+      bodyText = await error.context.clone().text()
+    } else if (error.context && typeof error.context.text === 'function') {
+      bodyText = await error.context.text()
+    }
+  } catch {}
+  if (bodyText) {
+    try {
+      const parsed = JSON.parse(bodyText)
+      if (parsed?.message || parsed?.error) {
+        return String(parsed.message || parsed.error)
+      }
+    } catch {
+      return bodyText.trim()
+    }
+  }
+  return error.message || 'No se pudo enviar el correo de confirmación.'
+}
+
+export async function enviarCorreoConfirmacionCursos({ email, nombre, cursos }) {
+  const emailLimpio = String(email || '').trim().toLowerCase()
+  const nombreLimpio = String(nombre || '').trim().toUpperCase()
+  const listaCursos = Array.isArray(cursos) ? cursos : []
+
+  if (!emailLimpio || !nombreLimpio || listaCursos.length === 0) {
+    return { ok: false, errorMsg: 'Faltan datos para enviar el comprobante por correo.' }
+  }
+
+  try {
+    const { data: respData, error: respErr } = await supabase.functions.invoke('send-email', {
+      body: {
+        tipo: 'confirmacion',
+        email: emailLimpio,
+        nombre: nombreLimpio,
+        cursos: listaCursos,
+      },
+    })
+
+    if (respErr || respData?.success === false) {
+      const detalle = await extraerDetalleErrorCorreo(respErr, respData)
+      console.warn('No se pudo enviar correo de confirmación:', detalle)
+      return {
+        ok: false,
+        errorMsg: detalle || 'El servicio de correo no pudo completar el envío.',
+      }
+    }
+
+    return { ok: true, enviadoA: emailLimpio }
+  } catch (err) {
+    console.warn('Excepción al enviar correo de confirmación:', err)
+    return {
+      ok: false,
+      errorMsg: err?.message || 'Error de conexión al intentar enviar el correo.',
+    }
+  }
+}
+
+export async function enviarConfirmacionRegistroExterno({
+  email,
+  nombre,
+  curso,
+  resultado,
+}) {
+  if (!curso) {
+    return { ok: false, errorMsg: 'Faltan datos del curso para enviar el comprobante por correo.' }
+  }
+
+  const horarioTexto =
+    curso.hora_inicio && curso.hora_fin
+      ? `${formatearHora(curso.hora_inicio)} a ${formatearHora(curso.hora_fin)} hrs`
+      : resultado?.horario || curso.horario || 'Por confirmar'
+
+  const fechasTexto =
+    formatearRangoFechas(
+      resultado?.fecha_inicio || curso.fecha_inicio,
+      resultado?.fecha_fin || curso.fecha_fin
+    ) || 'Por confirmar'
+
+  return enviarCorreoConfirmacionCursos({
+    email,
+    nombre,
+    cursos: [
+      {
+        nombre: resultado?.curso_nombre || curso.nombre,
+        folio_personal: resultado?.folio_personal || null,
+        fechas: fechasTexto,
+        horario: horarioTexto,
+        lugar: resultado?.lugar || curso.lugar || 'Por confirmar',
+      },
+    ],
+  })
+}
+
 export async function registrarParticipanteExterno({
   curso,
   nombreCompleto,
@@ -258,6 +356,7 @@ export async function registrarParticipanteExterno({
   const emailLimpio = String(email || '').trim().toLowerCase()
   const curpLimpio = String(curp || '').trim().toUpperCase()
   const telLimpio = String(telefono || '').replace(/\D/g, '')
+  const nombreMayus = String(nombreCompleto || '').trim().toUpperCase()
 
   if (esCorreoInstitucionalITD(emailLimpio)) {
     return { ok: false, errorMsg: MENSAJES_RPC_EXTERNO.CORREO_ITD_NO_PERMITIDO }
@@ -265,7 +364,7 @@ export async function registrarParticipanteExterno({
 
   const { data, error } = await supabase.rpc('registrar_participante_externo', {
     p_curso_id: curso.id,
-    p_nombre_completo: String(nombreCompleto || '').trim().toUpperCase(),
+    p_nombre_completo: nombreMayus,
     p_curp: curpLimpio,
     p_email: emailLimpio,
     p_institucion: String(institucion || '').trim().toUpperCase(),
@@ -282,38 +381,19 @@ export async function registrarParticipanteExterno({
     }
   }
 
-  // Envío opcional no bloqueante de correo de confirmación (si el correo externo es nuevo)
+  let emailStatus = { ok: false, omitido: true }
   if (!data.ya_inscrito && curso) {
-    const horarioTexto =
-      curso.hora_inicio && curso.hora_fin
-        ? `${formatearHora(curso.hora_inicio)} a ${formatearHora(curso.hora_fin)} hrs`
-        : curso.horario || ''
-
-    supabase.functions
-      .invoke('send-email', {
-        body: {
-          tipo: 'confirmacion',
-          email: emailLimpio,
-          nombre: String(nombreCompleto || '').trim().toUpperCase(),
-          cursos: [
-            {
-              nombre: data.curso_nombre || curso.nombre,
-              folio_personal: data.folio_personal || null,
-              fechas: formatearRangoFechas(
-                data.fecha_inicio || curso.fecha_inicio,
-                data.fecha_fin || curso.fecha_fin
-              ),
-              horario: horarioTexto,
-              lugar: data.lugar || curso.lugar || '',
-            },
-          ],
-        },
-      })
-      .catch(() => {})
+    emailStatus = await enviarConfirmacionRegistroExterno({
+      email: emailLimpio,
+      nombre: nombreMayus,
+      curso,
+      resultado: data,
+    })
   }
 
   return {
     ok: true,
     resultado: data,
+    emailStatus,
   }
 }

@@ -616,15 +616,20 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
           setModalExternoAbierto(false)
           setCursoExternoPreseleccionado('')
         }}
-        onRegistroCompletado={(resultado, cursoReg, nombreParticipante) => {
+        onRegistroCompletado={(resultado, cursoReg, nombreParticipante, emailStatus) => {
           cargarEstadoRegistroExterno()
           if (resultado?.ok) {
             const nombreCurso = resultado.curso_nombre || cursoReg?.nombre || 'el curso'
             const folioTxt = resultado.folio_personal ? ` · Folio: ${resultado.folio_personal}` : ''
+            const correoTxt = emailStatus?.ok
+              ? ` · Correo enviado a ${emailStatus.enviadoA} (revisa Spam si no aparece).`
+              : emailStatus?.errorMsg
+                ? ` · Aviso correo: ${emailStatus.errorMsg}`
+                : ''
             setAvisoRegistroExterno(
               resultado.ya_inscrito
-                ? `✅ ${nombreParticipante || 'El participante'} ya contaba con registro activo en «${nombreCurso}»${folioTxt}.`
-                : `✅ Registro confirmado para ${nombreParticipante || 'participante externo'} en «${nombreCurso}»${folioTxt}.`
+                ? `✅ ${nombreParticipante || 'El participante'} ya contaba con registro activo en «${nombreCurso}»${folioTxt}${correoTxt}`
+                : `✅ Registro confirmado para ${nombreParticipante || 'participante externo'} en «${nombreCurso}»${folioTxt}${correoTxt}`
             )
           }
         }}
