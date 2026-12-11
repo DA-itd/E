@@ -52,8 +52,9 @@ const COLS = [
 const ANCHO_TABLA = COLS.reduce((s, c) => s + c.width, 0); // 500pt
 
 // Firmantes del documento ("Elaboró" / "Aprobó"), editables sin tocar
-// código en la tabla `configuracion` -- "Aprobó" reutiliza las mismas
-// claves vobo_nombre/vobo_cargo que ya usa Criterios de Instructor.
+// código en la tabla `configuracion` usando sus propias claves
+// (`elaboro_nombre`, `elaboro_cargo`, `aprobo_nombre`, `aprobo_cargo`)
+// para no mezclarse con `vobo_nombre`/`vobo_cargo` de Criterios de Instructor.
 const ELABORO_NOMBRE_DEFAULT = 'Mónica Rosales Pérez';
 const ELABORO_CARGO_DEFAULT = 'Jefa del Depto. Desarrollo Académico';
 const APROBO_NOMBRE_DEFAULT = 'Adriana Eréndira Murillo';
@@ -64,13 +65,13 @@ async function obtenerFirmantes() {
     const { data } = await supabase
       .from('configuracion')
       .select('clave, valor')
-      .in('clave', ['elaboro_nombre', 'elaboro_cargo', 'vobo_nombre', 'vobo_cargo']);
+      .in('clave', ['elaboro_nombre', 'elaboro_cargo', 'aprobo_nombre', 'aprobo_cargo']);
     const map = Object.fromEntries((data || []).map((r) => [r.clave, r.valor]));
     return {
       elaboroNombre: map.elaboro_nombre || ELABORO_NOMBRE_DEFAULT,
       elaboroCargo: map.elaboro_cargo || ELABORO_CARGO_DEFAULT,
-      aproboNombre: map.vobo_nombre || APROBO_NOMBRE_DEFAULT,
-      aproboCargo: map.vobo_cargo || APROBO_CARGO_DEFAULT,
+      aproboNombre: map.aprobo_nombre || APROBO_NOMBRE_DEFAULT,
+      aproboCargo: map.aprobo_cargo || APROBO_CARGO_DEFAULT,
     };
   } catch {
     return {
