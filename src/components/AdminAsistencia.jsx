@@ -10,6 +10,8 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
   const [inscritos, setInscritos] = useState([])
   const [cargando, setCargando] = useState(false)
   const [guardandoId, setGuardandoId] = useState(null)
+  const [corrigiendoFolios, setCorrigiendoFolios] = useState(false)
+  const [avisoFolios, setAvisoFolios] = useState(null)
 
   useEffect(() => {
     cargarConvocatorias()
@@ -20,9 +22,11 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
     else setCursos([])
     setCursoId('')
     setInscritos([])
+    setAvisoFolios(null)
   }, [convocatoriaId])
 
   useEffect(() => {
+    setAvisoFolios(null)
     if (cursoId) cargarInscritos(cursoId)
     else setInscritos([])
   }, [cursoId])
@@ -52,7 +56,7 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
     setCargando(true)
     const { data } = await supabase
       .from('inscripciones')
-      .select('id, estado, folio_personal, asistencia_aprobada, docentes(nombre_completo, email, departamento)')
+      .select('id, estado, folio_personal, asistencia_aprobada, created_at, docentes(nombre_completo, email, departamento)')
       .eq('curso_id', cId)
       .order('docentes(nombre_completo)')
     setInscritos(data || [])
@@ -78,6 +82,80 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
   }
 
   const cursoSeleccionado = cursos.find((c) => c.id === cursoId)
+
+  const conteoFolios = {}
+  inscritos.forEach((i) => {
+    const f = String(i.folio_personal || '').trim()
+    if (f) conteoFolios[f] = (conteoFolios[f] || 0) + 1
+  })
+  const hayFoliosDuplicadosOFaltantes =
+    inscritos.length > 0 &&
+    inscritos.some((i) => {
+      const f = String(i.folio_personal || '').trim()
+      return (i.estado === 'activo' && !f) || (f && conteoFolios[f] > 1)
+    })
+
+  async function corregirFoliosConsecutivos() {
+    if (!cursoId || !cursoSeleccionado?.folio) return
+    if (
+      !confirm(
+        `Se reasignarán folios consecutivos (${cursoSeleccionado.folio}-01 en adelante) a las inscripciones de "${cursoSeleccionado.nombre}".\n\n¿Continuar?`
+      )
+    ) {
+      return
+    }
+    setCorrigiendoFolios(true)
+    setAvisoFolios(null)
+
+    const { data, error } = await supabase.rpc('corregir_folios_curso', {
+      p_curso_id: cursoId,
+      p_solo_si_hay_duplicados: false,
+    })
+
+    if (!error && data?.ok) {
+      await cargarInscritos(cursoId)
+      setCorrigiendoFolios(false)
+      setAvisoFolios({
+        ok: true,
+        texto: `✅ Se asignaron folios consecutivos del 01 al ${String(data.actualizados).padStart(2, '0')} correctamente.`,
+      })
+      return
+    }
+
+    // Respaldo directo si aún no se ejecuta supabase/fix_folios_inscripciones.sql
+    const ordenados = [...inscritos].sort((a, b) => {
+      const estA = a.estado === 'activo' ? 0 : 1
+      const estB = b.estado === 'activo' ? 0 : 1
+      if (estA !== estB) return estA - estB
+      const fA = a.created_at || ''
+      const fB = b.created_at || ''
+      if (fA !== fB) return fA < fB ? -1 : 1
+      return String(a.id).localeCompare(String(b.id))
+    })
+
+    for (let idx = 0; idx < ordenados.length; idx += 1) {
+      const nuevoFolio = `${cursoSeleccionado.folio}-${String(idx + 1).padStart(2, '0')}`
+      const { error: errUpd } = await supabase
+        .from('inscripciones')
+        .update({ folio_personal: nuevoFolio })
+        .eq('id', ordenados[idx].id)
+      if (errUpd) {
+        setCorrigiendoFolios(false)
+        setAvisoFolios({
+          ok: false,
+          texto: `No se pudieron actualizar los folios automáticamente (${errUpd.message}). Ejecuta supabase/fix_folios_inscripciones.sql en Supabase.`,
+        })
+        return
+      }
+    }
+
+    await cargarInscritos(cursoId)
+    setCorrigiendoFolios(false)
+    setAvisoFolios({
+      ok: true,
+      texto: `✅ Folios actualizados del 01 al ${String(ordenados.length).padStart(2, '0')}. Recuerda ejecutar supabase/fix_folios_inscripciones.sql en Supabase para evitar nuevos -01 duplicados en futuras inscripciones.`,
+    })
+  }
 
   return (
     <div className="bg-white rounded-2xl border border-itd-navy/10 shadow-sm p-6 sm:p-8">
@@ -138,6 +216,35 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
         </p>
       )}
 
+      {avisoFolios && (
+        <div
+          className={`mb-4 rounded-xl border px-4 py-3 text-xs sm:text-sm ${
+            avisoFolios.ok
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              : 'border-red-200 bg-red-50 text-red-800'
+          }`}
+        >
+          {avisoFolios.texto}
+        </div>
+      )}
+
+      {hayFoliosDuplicadosOFaltantes && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3">
+          <div className="text-xs sm:text-sm text-amber-950">
+            <strong>⚠️ Se detectaron folios repetidos o pendientes</strong> en este curso. Puedes
+            asignar números consecutivos del <strong>01</strong> en adelante.
+          </div>
+          <button
+            type="button"
+            onClick={corregirFoliosConsecutivos}
+            disabled={corrigiendoFolios}
+            className="rounded-lg bg-itd-navy px-3.5 py-2 text-xs font-semibold text-white hover:bg-itd-navyDark disabled:opacity-50"
+          >
+            {corrigiendoFolios ? 'Reasignando…' : '🔢 Asignar folios consecutivos (01..N)'}
+          </button>
+        </div>
+      )}
+
       {cargando ? (
         <p className="text-center text-itd-navyDark/50 py-8">Cargando…</p>
       ) : cursoId && inscritos.length === 0 ? (
@@ -146,24 +253,34 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
         </p>
       ) : (
         <div className="space-y-2">
-          {inscritos.map((ins) => (
-            <div
-              key={ins.id}
-              className={`flex items-center justify-between rounded-lg border px-4 py-3 ${
-                ins.estado === 'cancelado' ? 'border-gray-100 bg-gray-50 opacity-50' : 'border-itd-navy/10'
-              }`}
-            >
-              <div>
-                <p className="text-sm font-medium text-itd-navyDark">
-                  {ins.docentes?.nombre_completo}
-                  {ins.estado === 'cancelado' && (
-                    <span className="ml-2 text-xs text-itd-guinda font-normal">(canceló)</span>
-                  )}
-                </p>
-                <p className="text-xs text-itd-navyDark/50">
-                  {ins.docentes?.departamento} · Folio {ins.folio_personal}
-                </p>
-              </div>
+          {inscritos.map((ins) => {
+            const folioTrim = String(ins.folio_personal || '').trim()
+            const folioDuplicado = folioTrim && conteoFolios[folioTrim] > 1
+            return (
+              <div
+                key={ins.id}
+                className={`flex items-center justify-between rounded-lg border px-4 py-3 ${
+                  ins.estado === 'cancelado'
+                    ? 'border-gray-100 bg-gray-50 opacity-50'
+                    : folioDuplicado
+                      ? 'border-amber-300 bg-amber-50/40'
+                      : 'border-itd-navy/10'
+                }`}
+              >
+                <div>
+                  <p className="text-sm font-medium text-itd-navyDark">
+                    {ins.docentes?.nombre_completo}
+                    {ins.estado === 'cancelado' && (
+                      <span className="ml-2 text-xs text-itd-guinda font-normal">(canceló)</span>
+                    )}
+                  </p>
+                  <p className="text-xs text-itd-navyDark/50">
+                    {ins.docentes?.departamento} ·{' '}
+                    <span className={folioDuplicado ? 'font-semibold text-amber-800' : ''}>
+                      Folio {ins.folio_personal || 'Sin asignar'}
+                    </span>
+                  </p>
+                </div>
 
               {ins.estado === 'activo' && (
                 <div className="flex gap-2">
@@ -198,8 +315,9 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
                   </button>
                 </div>
               )}
-            </div>
-          ))}
+              </div>
+            )
+          })}
         </div>
       )}
     </div>
