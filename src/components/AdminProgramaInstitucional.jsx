@@ -4,10 +4,13 @@
 // a partir de los cursos ya aprobados, filtrando por Periodo 1,
 // Periodo 2 o ambos, en PDF o Word.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import { descargarProgramaPDF, descargarProgramaWord } from '../lib/programaInstitucional'
+import { formatearRangoFechasTitulo } from '../lib/formatoFechas'
 import { esPeriodoExtemporaneo, normalizarSemanaPeriodo } from '../lib/preregistroCursoMatch'
+
+const ORDEN_PERIODOS = ['PERIODO_1', 'PERIODO_2', 'Extemporáneo']
 
 export default function AdminProgramaInstitucional() {
   const [convocatorias, setConvocatorias] = useState([])
@@ -35,13 +38,24 @@ export default function AdminProgramaInstitucional() {
 
   const convocatoria = convocatorias.find((c) => c.id === convocatoriaId)
 
-  function etiquetaPeriodo(p) {
-    if (esPeriodoExtemporaneo(p)) return 'Extemporáneo'
-    if (!convocatoria) return p === 'PERIODO_1' ? 'Periodo 1' : 'Periodo 2'
+  function tituloSeccionPeriodo(p) {
+    if (esPeriodoExtemporaneo(p)) return 'CURSOS EXTEMPORÁNEOS (DIRIGIDOS)'
+    const num = p === 'PERIODO_1' ? 1 : 2
+    if (!convocatoria) return `PERIODO ${num}`
     const ini = p === 'PERIODO_1' ? convocatoria.periodo1_inicio : convocatoria.periodo2_inicio
     const fin = p === 'PERIODO_1' ? convocatoria.periodo1_fin : convocatoria.periodo2_fin
-    const base = p === 'PERIODO_1' ? 'Periodo 1' : 'Periodo 2'
-    return ini && fin ? `${base} (${ini} a ${fin})` : base
+    const rango = formatearRangoFechasTitulo(ini, fin)
+    return rango ? `PERIODO ${num}: ${rango}` : `PERIODO ${num}`
+  }
+
+  function etiquetaCheckboxPeriodo(p) {
+    if (esPeriodoExtemporaneo(p)) return 'Extemporáneo (dirigidos)'
+    const num = p === 'PERIODO_1' ? 1 : 2
+    if (!convocatoria) return `Periodo ${num}`
+    const ini = p === 'PERIODO_1' ? convocatoria.periodo1_inicio : convocatoria.periodo2_inicio
+    const fin = p === 'PERIODO_1' ? convocatoria.periodo1_fin : convocatoria.periodo2_fin
+    const rango = formatearRangoFechasTitulo(ini, fin)
+    return rango ? `Periodo ${num} (${rango})` : `Periodo ${num}`
   }
 
   async function buscarCursos() {
@@ -67,16 +81,33 @@ export default function AdminProgramaInstitucional() {
     setCursos(filtrados)
   }
 
-  function periodoLabelCompleto() {
-    return periodos.map(etiquetaPeriodo).join('  ·  ')
+  const secciones = useMemo(() => {
+    if (!cursos || cursos.length === 0) return []
+    return ORDEN_PERIODOS.filter((p) => periodos.includes(p))
+      .map((p) => ({
+        id: p,
+        titulo: tituloSeccionPeriodo(p),
+        cursos: cursos.filter((c) => normalizarSemanaPeriodo(c.semana || '') === p),
+      }))
+      .filter((sec) => sec.cursos.length > 0)
+  }, [cursos, periodos, convocatoria])
+
+  function tituloProgramaPrincipal() {
+    if (convocatoria) {
+      const nom = String(convocatoria.nombre || '').trim()
+      const anio = String(convocatoria.anio || '').trim()
+      return anio && !nom.includes(anio) ? `${nom} ${anio}` : nom
+    }
+    return ORDEN_PERIODOS.filter((p) => periodos.includes(p)).map(tituloSeccionPeriodo).join(' · ')
   }
 
   async function generar(formato) {
     if (!cursos || cursos.length === 0) return
     setGenerando(formato)
     try {
-      if (formato === 'pdf') await descargarProgramaPDF(cursos, periodoLabelCompleto())
-      else await descargarProgramaWord(cursos, periodoLabelCompleto())
+      const titulo = tituloProgramaPrincipal()
+      if (formato === 'pdf') await descargarProgramaPDF(cursos, titulo, secciones)
+      else await descargarProgramaWord(cursos, titulo, secciones)
     } catch (e) {
       setError('No se pudo generar el documento: ' + e.message)
     } finally {
@@ -112,11 +143,11 @@ export default function AdminProgramaInstitucional() {
           <div className="flex flex-wrap gap-4 pt-2">
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={periodos.includes('PERIODO_1')} onChange={() => { alternarPeriodo('PERIODO_1'); setCursos(null) }} />
-              {etiquetaPeriodo('PERIODO_1')}
+              {etiquetaCheckboxPeriodo('PERIODO_1')}
             </label>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={periodos.includes('PERIODO_2')} onChange={() => { alternarPeriodo('PERIODO_2'); setCursos(null) }} />
-              {etiquetaPeriodo('PERIODO_2')}
+              {etiquetaCheckboxPeriodo('PERIODO_2')}
             </label>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={periodos.includes('Extemporáneo')} onChange={() => { alternarPeriodo('Extemporáneo'); setCursos(null) }} />
@@ -138,16 +169,33 @@ export default function AdminProgramaInstitucional() {
         <div className="mt-5">
           {cursos.length === 0 ? (
             <p className="text-sm text-itd-navyDark/60">
-              No hay cursos aprobados para {periodoLabelCompleto()} en esta convocatoria.
+              No hay cursos aprobados para los periodos seleccionados en esta convocatoria.
             </p>
           ) : (
             <>
               <p className="text-sm text-itd-navyDark/70 mb-3">
-                <strong>{cursos.length}</strong> curso(s) encontrados para {periodoLabelCompleto()}.
+                <strong>{cursos.length}</strong> curso(s) encontrados en{' '}
+                <strong>{secciones.length}</strong> bloque(s):
               </p>
-              <ul className="text-xs text-itd-navyDark/50 mb-4 space-y-0.5 max-h-40 overflow-y-auto">
-                {cursos.map((c) => <li key={c.id}>• {c.nombre}{!c.objetivo && ' — (sin objetivo capturado)'}</li>)}
-              </ul>
+              <div className="space-y-3 mb-4 max-h-56 overflow-y-auto pr-1">
+                {secciones.map((sec) => (
+                  <div key={sec.id} className="rounded-lg border border-itd-navy/10 bg-itd-sand/30 p-2.5">
+                    <p className="text-xs font-semibold text-itd-navy mb-1">
+                      {sec.titulo} ({sec.cursos.length})
+                    </p>
+                    <ul className="text-xs text-itd-navyDark/65 space-y-0.5">
+                      {sec.cursos.map((c) => (
+                        <li key={c.id}>
+                          • {c.nombre}
+                          {c.folio ? ` (${c.folio})` : ''}
+                          {c.lugar ? ` · Lugar: ${c.lugar}` : ''}
+                          {!c.objetivo && ' — (sin objetivo capturado)'}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
               <div className="flex gap-3">
                 <button
                   onClick={() => generar('pdf')}

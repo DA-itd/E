@@ -2,12 +2,6 @@
 // Genera el "Programa Institucional de Formación y Actualización Docente
 // y Profesional" (ITD-AD-PO-04-02) en PDF o Word, a partir de los cursos
 // ya aprobados (tabla `cursos`) de uno o ambos periodos de una convocatoria.
-//
-// El encabezado y pie de página se dibujan por código (logos + texto),
-// no dependen de ninguna plantilla externa -- igual que Criterios de
-// Instructor. La tabla de cursos pagina sola: en PDF calculamos manualmente
-// dónde corta cada página (para poder mostrar "Página X de Y" real); en
-// Word dejamos que Word pagine solo y usamos campos automáticos de página.
 
 import { PDFDocument, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
@@ -17,6 +11,8 @@ import {
   ImageRun, PageNumber, ShadingType,
 } from 'docx';
 import { supabase } from './supabaseClient';
+import { formatearHora } from './formatoFechas';
+import { normalizarSemanaPeriodo } from './preregistroCursoMatch';
 
 const BASE = import.meta.env.BASE_URL;
 const URL_LOGO_TECNM = 'https://raw.githubusercontent.com/DA-itd/E/main/LOGO_tecnm.jpg';
@@ -32,22 +28,28 @@ async function cargarBufferConFallback(rutaLocal, urlRemota) {
   const resRemota = await fetch(urlRemota);
   return await resRemota.arrayBuffer();
 }
+
 const ANCHO_PAGINA = 612;
 const ALTO_PAGINA = 792;
 const MARGEN_X = 56;
 const NEGRO = rgb(0.1, 0.1, 0.1);
+const GRIS_TEXTO = rgb(0.32, 0.36, 0.43);
 const AZUL = rgb(0.106, 0.224, 0.416);
 const GUINDA = rgb(0.616, 0.141, 0.286);
-const GRIS_CLARO = rgb(0.94, 0.94, 0.94);
+const GRIS_CLARO = rgb(0.95, 0.95, 0.96);
+const AZUL_SECCION = rgb(0.867, 0.918, 0.965);
 
+// Columna "Objetivo" ampliada para mejor lectura; "Horario" ampliada para
+// alojar Horario + salto de línea + Lugar; "Instructor" y "Dirigido a"
+// ajustadas proporcionalmente. Suma total = 500pt.
 const COLS = [
   { key: 'no', label: 'No.', width: 22 },
-  { key: 'curso', label: 'Curso', width: 100 },
-  { key: 'objetivo', label: 'Objetivo', width: 118 },
-  { key: 'modalidad', label: 'Horario', width: 48 },
-  { key: 'horas', label: 'Horas', width: 30 },
-  { key: 'instructor', label: 'Instructor', width: 85 },
-  { key: 'dirigido', label: 'Dirigido a', width: 97 },
+  { key: 'curso', label: 'Curso', width: 96 },
+  { key: 'objetivo', label: 'Objetivo', width: 168 },
+  { key: 'modalidad', label: 'Horario', width: 64 },
+  { key: 'horas', label: 'Horas', width: 28 },
+  { key: 'instructor', label: 'Instructor', width: 60 },
+  { key: 'dirigido', label: 'Dirigido a', width: 62 },
 ];
 const ANCHO_TABLA = COLS.reduce((s, c) => s + c.width, 0); // 500pt
 
@@ -113,6 +115,36 @@ function envolverTexto(texto, font, tam, anchoMax) {
   }
   lineas.push(actual);
   return lineas;
+}
+
+function obtenerTextoHorario(c) {
+  const raw = String(c?.horario || '').trim();
+  if (raw) return raw;
+  if (c?.hora_inicio && c?.hora_fin) {
+    return `${formatearHora(c.hora_inicio)} a ${formatearHora(c.hora_fin)} hrs`;
+  }
+  return '';
+}
+
+function obtenerSecciones(cursos, seccionesProp) {
+  if (Array.isArray(seccionesProp) && seccionesProp.length > 0) {
+    return seccionesProp.filter((s) => Array.isArray(s.cursos) && s.cursos.length > 0);
+  }
+  const orden = ['PERIODO_1', 'PERIODO_2', 'Extemporáneo'];
+  const titulos = {
+    PERIODO_1: 'PERIODO 1',
+    PERIODO_2: 'PERIODO 2',
+    Extemporáneo: 'CURSOS EXTEMPORÁNEOS (DIRIGIDOS)',
+  };
+  const mapa = { PERIODO_1: [], PERIODO_2: [], Extemporáneo: [] };
+  (cursos || []).forEach((c) => {
+    const sem = normalizarSemanaPeriodo(c.semana || '');
+    if (mapa[sem]) mapa[sem].push(c);
+    else mapa.PERIODO_1.push(c);
+  });
+  return orden
+    .filter((k) => mapa[k].length > 0)
+    .map((k) => ({ id: k, titulo: titulos[k], cursos: mapa[k] }));
 }
 
 /**
@@ -219,7 +251,6 @@ function dibujarFirmas(page, fN, fB, firmantes, fechaTexto, top) {
       textoCentradoSimple(page, 'Elaboró', xIzq, xMed, cursor + 14, fB, 10);
       textoCentradoSimple(page, 'Aprobó', xMed, xDer, cursor + 14, fB, 10);
     } else if (fila.tipo === 'nombre') {
-      // Texto pegado al fondo de la fila (deja ~36pt en blanco arriba, para firmar a mano)
       textoCentradoSimple(page, firmantes.elaboroNombre.toUpperCase(), xIzq, xMed, cursor + fila.alto - 8, fB, 9.5);
       textoCentradoSimple(page, firmantes.aproboNombre.toUpperCase(), xMed, xDer, cursor + fila.alto - 8, fB, 9.5);
     } else if (fila.tipo === 'cargo') {
@@ -244,12 +275,63 @@ function dibujarFirmas(page, fN, fB, firmantes, fechaTexto, top) {
   filas.forEach((fila) => { cy += fila.alto; page.drawLine({ start: { x: xIzq, y: y(cy) }, end: { x: xDer, y: y(cy) }, thickness: 0.5, color: NEGRO }); });
 }
 
+function construirLineasCursoPDF(c, indiceEnPeriodo, fN, fB, pad) {
+  const toItems = (arr, opts = {}) =>
+    arr.map((text) => ({
+      text,
+      font: opts.bold ? fB : fN,
+      size: opts.size || 7.5,
+      color: opts.color || NEGRO,
+    }));
+
+  // 1. Curso: Nombre en negritas + Código/Folio debajo en texto normal
+  const nombreLineas = toItems(envolverTexto(c.nombre, fB, 7.8, COLS[1].width - 2 * pad), {
+    bold: true,
+    size: 7.8,
+  });
+  const folioTexto = String(c.folio || '').trim();
+  const folioLineas = folioTexto
+    ? [
+        { text: '', font: fN, size: 3.5, gap: 4, color: GRIS_TEXTO },
+        ...toItems(envolverTexto(`Folio: ${folioTexto}`, fN, 7, COLS[1].width - 2 * pad), {
+          bold: false,
+          size: 7,
+          color: GRIS_TEXTO,
+        }),
+      ]
+    : [];
+
+  // 2. Horario + salto de línea + Lugar
+  const horarioTexto = obtenerTextoHorario(c);
+  const horarioLineas = horarioTexto
+    ? toItems(envolverTexto(horarioTexto, fN, 7.3, COLS[3].width - 2 * pad), { size: 7.3 })
+    : [];
+  const lugarTexto = String(c.lugar || '').trim();
+  const lugarLineas = lugarTexto
+    ? [
+        ...(horarioLineas.length > 0 ? [{ text: '', font: fN, size: 7.3, gap: 8, color: NEGRO }] : []),
+        ...toItems(envolverTexto(`Lugar: ${lugarTexto}`, fN, 7.1, COLS[3].width - 2 * pad), {
+          size: 7.1,
+          color: GRIS_TEXTO,
+        }),
+      ]
+    : [];
+
+  return {
+    no: [{ text: String(indiceEnPeriodo), font: fN, size: 7.5, color: NEGRO }],
+    curso: [...nombreLineas, ...folioLineas],
+    objetivo: toItems(envolverTexto(c.objetivo || '—', fN, 7.5, COLS[2].width - 2 * pad), { size: 7.5 }),
+    modalidad: horarioLineas.length + lugarLineas.length > 0 ? [...horarioLineas, ...lugarLineas] : [{ text: '', font: fN, size: 7.5, color: NEGRO }],
+    horas: [{ text: String(c.horas || ''), font: fN, size: 7.5, color: NEGRO }],
+    instructor: toItems(envolverTexto(c.instructor || '', fN, 7.2, COLS[5].width - 2 * pad), { size: 7.2 }),
+    dirigido: toItems(envolverTexto(c.departamento || '', fN, 7.2, COLS[6].width - 2 * pad), { size: 7.2 }),
+  };
+}
+
 /**
- * Genera el PDF y abre la descarga. `cursos` ya viene filtrado/ordenado.
- * `periodoLabel` es el texto a mostrar como título del programa
- * (ej. "Periodo 1 (10 al 14 de agosto de 2026)" o "Periodo 1 y Periodo 2").
+ * Genera el PDF y abre la descarga.
  */
-export async function descargarProgramaPDF(cursos, periodoLabel) {
+export async function descargarProgramaPDF(cursos, periodoLabel, seccionesProp = null) {
   const pdfDoc = await PDFDocument.create();
   pdfDoc.registerFontkit(fontkit);
   const [regularBytes, boldBytes] = await Promise.all([
@@ -261,47 +343,62 @@ export async function descargarProgramaPDF(cursos, periodoLabel) {
   const logos = await cargarLogos(pdfDoc);
 
   const PAD = 4;
-  const LINE_H = 10;
-  const FILA_MIN = 20;
+  const LINE_H = 9.8;
+  const FILA_MIN = 22;
+  const PERIOD_ROW_H = 20;
   const TABLE_HEADER_H = 20;
   const CONTENIDO_TOP = 138; // debajo del encabezado + título de periodo
   const CONTENIDO_BOTTOM = ALTO_PAGINA - 60; // arriba del pie
 
-  // Pre-calcular líneas envueltas y alto de cada fila
-  const filas = cursos.map((c, i) => {
-    const celdas = {
-      no: [String(i + 1)],
-      curso: envolverTexto(c.nombre, fB, 8, COLS[1].width - 2 * PAD),
-      objetivo: envolverTexto(c.objetivo || '—', fN, 7.5, COLS[2].width - 2 * PAD),
-      modalidad: envolverTexto(c.horario || '', fN, 7.5, COLS[3].width - 2 * PAD),
-      horas: [String(c.horas || '')],
-      instructor: envolverTexto(c.instructor || '', fN, 7.5, COLS[5].width - 2 * PAD),
-      dirigido: envolverTexto(c.departamento || '', fN, 7.5, COLS[6].width - 2 * PAD),
-    };
-    const maxLineas = Math.max(...Object.values(celdas).map((l) => l.length));
-    const alto = Math.max(FILA_MIN, maxLineas * LINE_H + 2 * PAD);
-    return { celdas, alto };
+  const secciones = obtenerSecciones(cursos, seccionesProp);
+  const filas = [];
+  secciones.forEach((sec) => {
+    filas.push({
+      tipo: 'periodo',
+      titulo: sec.titulo,
+      alto: PERIOD_ROW_H,
+    });
+    sec.cursos.forEach((c, idx) => {
+      const celdas = construirLineasCursoPDF(c, idx + 1, fN, fB, PAD);
+      const altoPorColumna = Object.values(celdas).map((items) =>
+        items.reduce((acc, it) => acc + (it.gap != null ? it.gap : LINE_H), 0)
+      );
+      const alto = Math.max(FILA_MIN, Math.max(...altoPorColumna) + 2 * PAD);
+      filas.push({
+        tipo: 'curso',
+        celdas,
+        alto,
+        indiceEnPeriodo: idx,
+      });
+    });
   });
 
-  // Paginar: agrupar filas en páginas según el espacio disponible
+  // Paginar: agrupar filas en páginas evitando dejar un banner de periodo huérfano al final
   const paginas = [];
   let paginaActual = [];
   let usado = TABLE_HEADER_H;
   const alturaUtil = CONTENIDO_BOTTOM - CONTENIDO_TOP;
-  filas.forEach((fila) => {
-    if (usado + fila.alto > alturaUtil && paginaActual.length > 0) {
+
+  for (let i = 0; i < filas.length; i++) {
+    const fila = filas[i];
+    const siguiente = filas[i + 1];
+    const altoRequerido =
+      fila.tipo === 'periodo' && siguiente?.tipo === 'curso'
+        ? fila.alto + siguiente.alto
+        : fila.alto;
+
+    if (usado + altoRequerido > alturaUtil && paginaActual.length > 0) {
       paginas.push(paginaActual);
       paginaActual = [];
       usado = TABLE_HEADER_H;
     }
     paginaActual.push(fila);
     usado += fila.alto;
-  });
+  }
   if (paginaActual.length > 0 || paginas.length === 0) paginas.push(paginaActual);
 
   // ¿Caben las firmas al final de la última página, o necesitan una página aparte?
-  // (se decide ANTES de dibujar nada, para que "Página X de Y" salga bien desde la primera página)
-  const finEncabezadoConst = 40 + 78 + 10; // = dibujarEncabezado(...) siempre regresa esto
+  const finEncabezadoConst = 40 + 78 + 10;
   const ultimaPagina = paginas[paginas.length - 1];
   const inicioUltimaTabla = paginas.length === 1 ? finEncabezadoConst + 24 : finEncabezadoConst + 6;
   const finUltimaTabla = inicioUltimaTabla + TABLE_HEADER_H + ultimaPagina.reduce((s, f) => s + f.alto, 0);
@@ -320,10 +417,11 @@ export async function descargarProgramaPDF(cursos, periodoLabel) {
     const finEncabezado = dibujarEncabezado(page, logos, fN, fB, idx + 1, totalPaginas);
 
     if (idx === 0) {
-      textoCentradoSimple(page, `Programa: ${periodoLabel}`, MARGEN_X, MARGEN_X + ANCHO_TABLA, finEncabezado + 12, fB, 11, AZUL);
+      textoCentradoSimple(page, `Programa: ${periodoLabel}`, MARGEN_X, MARGEN_X + ANCHO_TABLA, finEncabezado + 12, fB, 10.5, AZUL);
     }
 
     let cursorTop = idx === 0 ? finEncabezado + 24 : finEncabezado + 6;
+    const inicioTabla = cursorTop;
 
     // Encabezado de la tabla
     let x = MARGEN_X;
@@ -334,31 +432,79 @@ export async function descargarProgramaPDF(cursos, periodoLabel) {
     });
     cursorTop += TABLE_HEADER_H;
 
-    // Filas
-    filasPagina.forEach((fila, i) => {
-      if (i % 2 === 1) {
+    // Filas (secciones de periodo y cursos)
+    filasPagina.forEach((fila) => {
+      if (fila.tipo === 'periodo') {
+        page.drawRectangle({
+          x: MARGEN_X,
+          y: y(cursorTop + fila.alto),
+          width: ANCHO_TABLA,
+          height: fila.alto,
+          color: AZUL_SECCION,
+        });
+        page.drawLine({ start: { x: MARGEN_X, y: y(cursorTop) }, end: { x: MARGEN_X + ANCHO_TABLA, y: y(cursorTop) }, thickness: 0.75, color: AZUL });
+        page.drawLine({ start: { x: MARGEN_X, y: y(cursorTop + fila.alto) }, end: { x: MARGEN_X + ANCHO_TABLA, y: y(cursorTop + fila.alto) }, thickness: 0.75, color: AZUL });
+        page.drawText(fila.titulo, {
+          x: MARGEN_X + 8,
+          y: y(cursorTop + 13.5),
+          size: 8.5,
+          font: fB,
+          color: AZUL,
+        });
+        cursorTop += fila.alto;
+        return;
+      }
+
+      if (fila.indiceEnPeriodo % 2 === 1) {
         page.drawRectangle({ x: MARGEN_X, y: y(cursorTop + fila.alto), width: ANCHO_TABLA, height: fila.alto, color: GRIS_CLARO });
       }
       let cx = MARGEN_X;
       COLS.forEach((col) => {
-        const lineas = fila.celdas[col.key];
-        const font = col.key === 'curso' ? fB : fN;
-        lineas.forEach((linea, li) => {
-          page.drawText(linea, { x: cx + PAD, y: y(cursorTop + PAD + 8 + li * LINE_H), size: col.key === 'curso' ? 8 : 7.5, font, color: NEGRO });
+        const items = fila.celdas[col.key] || [];
+        let offsetY = PAD + 8;
+        items.forEach((it) => {
+          if (it.gap != null) {
+            offsetY += it.gap;
+            return;
+          }
+          if (it.text) {
+            page.drawText(it.text, {
+              x: cx + PAD,
+              y: y(cursorTop + offsetY),
+              size: it.size,
+              font: it.font,
+              color: it.color,
+            });
+          }
+          offsetY += LINE_H;
         });
         cx += col.width;
       });
+
+      // Divisores verticales por fila de curso (no atraviesan los banners de periodo)
+      let xb = MARGEN_X;
+      for (let ci = 0; ci < COLS.length - 1; ci++) {
+        xb += COLS[ci].width;
+        page.drawLine({
+          start: { x: xb, y: y(cursorTop) },
+          end: { x: xb, y: y(cursorTop + fila.alto) },
+          thickness: 0.5,
+          color: NEGRO,
+        });
+      }
+      // Línea horizontal sutil entre cursos
+      page.drawLine({
+        start: { x: MARGEN_X, y: y(cursorTop + fila.alto) },
+        end: { x: MARGEN_X + ANCHO_TABLA, y: y(cursorTop + fila.alto) },
+        thickness: 0.3,
+        color: rgb(0.8, 0.82, 0.85),
+      });
+
       cursorTop += fila.alto;
     });
 
-    // Bordes de la tabla en esta página
-    const inicioTabla = idx === 0 ? finEncabezado + 24 : finEncabezado + 6;
+    // Marco exterior de la tabla en esta página
     page.drawRectangle({ x: MARGEN_X, y: y(cursorTop), width: ANCHO_TABLA, height: cursorTop - inicioTabla, borderColor: NEGRO, borderWidth: 1 });
-    let xb = MARGEN_X;
-    COLS.forEach((col) => {
-      xb += col.width;
-      page.drawLine({ start: { x: xb, y: y(inicioTabla) }, end: { x: xb, y: y(cursorTop) }, thickness: 0.5, color: NEGRO });
-    });
 
     dibujarPie(page, fN);
 
@@ -383,11 +529,9 @@ export async function descargarProgramaPDF(cursos, periodoLabel) {
 }
 
 /**
- * Genera el Word (.docx) y dispara la descarga. Word pagina la tabla
- * solo; usamos PAGE/NUMPAGES para que "Página X de Y" se calcule solo
- * y quede correcto sin importar cuántas páginas resulten al imprimir.
+ * Genera el Word (.docx) y dispara la descarga.
  */
-export async function descargarProgramaWord(cursos, periodoLabel) {
+export async function descargarProgramaWord(cursos, periodoLabel, seccionesProp = null) {
   const [tecnmBytes, itdBytes] = await Promise.all([
     cargarBufferConFallback(`${BASE}logos/logo-tecnm.jpg`, URL_LOGO_TECNM),
     cargarBufferConFallback(`${BASE}logo_itdurango.png`, URL_LOGO_ITD),
@@ -405,7 +549,9 @@ export async function descargarProgramaWord(cursos, periodoLabel) {
     })],
   });
 
-  const anchoDxa = { no: 400, curso: 1900, objetivo: 2400, modalidad: 950, horas: 550, instructor: 1650, dirigido: 1950 };
+  // Total 9800 DXA: Objetivo más ancha, Horario ajustada para Horario + Lugar,
+  // Instructor y Dirigido a más angostas.
+  const anchoDxa = { no: 400, curso: 1850, objetivo: 3350, modalidad: 1250, horas: 550, instructor: 1180, dirigido: 1220 };
 
   const filaEncabezado = new TableRow({
     tableHeader: true,
@@ -420,21 +566,108 @@ export async function descargarProgramaWord(cursos, periodoLabel) {
     ],
   });
 
-  const filasCursos = cursos.map((c, i) => new TableRow({
-    children: [
-      celdaTexto(String(i + 1), { width: anchoDxa.no, center: true }),
-      celdaTexto(c.nombre, { width: anchoDxa.curso, bold: true }),
-      celdaTexto(c.objetivo, { width: anchoDxa.objetivo, dash: true }),
-      celdaTexto(c.horario, { width: anchoDxa.modalidad }),
-      celdaTexto(String(c.horas || ''), { width: anchoDxa.horas, center: true }),
-      celdaTexto(c.instructor, { width: anchoDxa.instructor }),
-      celdaTexto(c.departamento, { width: anchoDxa.dirigido }),
-    ],
-  }));
+  const secciones = obtenerSecciones(cursos, seccionesProp);
+  const filasTabla = [filaEncabezado];
+
+  secciones.forEach((sec) => {
+    filasTabla.push(
+      new TableRow({
+        cantSplit: true,
+        children: [
+          new TableCell({
+            columnSpan: 7,
+            width: { size: 9800, type: WidthType.DXA },
+            shading: { type: ShadingType.CLEAR, fill: 'DDEAF6' },
+            verticalAlign: VerticalAlign.CENTER,
+            children: [
+              new Paragraph({
+                spacing: { before: 60, after: 60 },
+                children: [
+                  new TextRun({
+                    font: 'Arial',
+                    text: sec.titulo,
+                    bold: true,
+                    color: '1B396A',
+                    size: 17,
+                  }),
+                ],
+              }),
+            ],
+          }),
+        ],
+      })
+    );
+
+    sec.cursos.forEach((c, i) => {
+      const folioTexto = String(c.folio || '').trim();
+      const parrafosCurso = [
+        new Paragraph({
+          alignment: AlignmentType.LEFT,
+          children: [new TextRun({ font: 'Arial', text: c.nombre || '', bold: true, size: 15 })],
+        }),
+      ];
+      if (folioTexto) {
+        parrafosCurso.push(
+          new Paragraph({
+            alignment: AlignmentType.LEFT,
+            spacing: { before: 60 },
+            children: [new TextRun({ font: 'Arial', text: `Folio: ${folioTexto}`, color: '475569', size: 14 })],
+          })
+        );
+      }
+
+      const horarioTexto = obtenerTextoHorario(c);
+      const lugarTexto = String(c.lugar || '').trim();
+      const parrafosHorario = [];
+      if (horarioTexto) {
+        parrafosHorario.push(
+          new Paragraph({
+            alignment: AlignmentType.LEFT,
+            children: [new TextRun({ font: 'Arial', text: horarioTexto, size: 14 })],
+          })
+        );
+      }
+      if (lugarTexto) {
+        parrafosHorario.push(
+          new Paragraph({
+            alignment: AlignmentType.LEFT,
+            spacing: { before: horarioTexto ? 120 : 0 },
+            children: [new TextRun({ font: 'Arial', text: `Lugar: ${lugarTexto}`, color: '334155', size: 14 })],
+          })
+        );
+      }
+      if (parrafosHorario.length === 0) {
+        parrafosHorario.push(new Paragraph({ text: '' }));
+      }
+
+      filasTabla.push(
+        new TableRow({
+          cantSplit: true,
+          children: [
+            celdaTexto(String(i + 1), { width: anchoDxa.no, center: true }),
+            new TableCell({
+              width: { size: anchoDxa.curso, type: WidthType.DXA },
+              verticalAlign: VerticalAlign.CENTER,
+              children: parrafosCurso,
+            }),
+            celdaTexto(c.objetivo, { width: anchoDxa.objetivo, dash: true }),
+            new TableCell({
+              width: { size: anchoDxa.modalidad, type: WidthType.DXA },
+              verticalAlign: VerticalAlign.CENTER,
+              children: parrafosHorario,
+            }),
+            celdaTexto(String(c.horas || ''), { width: anchoDxa.horas, center: true }),
+            celdaTexto(c.instructor, { width: anchoDxa.instructor }),
+            celdaTexto(c.departamento, { width: anchoDxa.dirigido }),
+          ],
+        })
+      );
+    });
+  });
 
   const tabla = new Table({
     width: { size: 9800, type: WidthType.DXA },
-    rows: [filaEncabezado, ...filasCursos],
+    rows: filasTabla,
   });
 
   const bordeCelda = { style: BorderStyle.SINGLE, size: 2, color: '999999' };
@@ -560,7 +793,7 @@ export async function descargarProgramaWord(cursos, periodoLabel) {
         new Paragraph({
           alignment: AlignmentType.CENTER,
           spacing: { after: 200 },
-          children: [new TextRun({ font: 'Arial', text: `Programa: ${periodoLabel}`, bold: true, size: 24, color: '1B396A' })],
+          children: [new TextRun({ font: 'Arial', text: `Programa: ${periodoLabel}`, bold: true, size: 22, color: '1B396A' })],
         }),
         tabla,
         new Paragraph({ text: '', spacing: { before: 300 } }),
@@ -573,7 +806,7 @@ export async function descargarProgramaWord(cursos, periodoLabel) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `Programa_Institucional_${periodoLabel.replace(/\s+/g, '_')}.docx`;
+  a.download = `Programa_Institucional_${String(periodoLabel || 'ITD').replace(/[^\w.-]+/g, '_')}.docx`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
