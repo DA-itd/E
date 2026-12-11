@@ -750,6 +750,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
           fecha_fin: fechaFin,
           horas: p.duracion_horas || 30,
           horario: p.horario || '',
+          lugar: p.modalidad === 'Virtual' ? 'VIRTUAL' : (p.lugar || ''),
           tipo: p.tipo || 'Docente',
           cupo_max: 30,
           status: 'borrador',

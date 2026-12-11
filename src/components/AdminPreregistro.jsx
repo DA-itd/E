@@ -616,6 +616,7 @@ export default function AdminPreregistro({ onAprobar, esSuperAdmin = false }) {
             fecha_fin: formEdit.fecha_fin || null,
             horas: Number(formEdit.duracion_horas),
             horario: formEdit.horario || '',
+            lugar: formEdit.modalidad === 'Virtual' ? 'VIRTUAL' : (formEdit.lugar || ''),
           })
           .eq('id', cursoIdOriginal)
 
@@ -785,6 +786,7 @@ export default function AdminPreregistro({ onAprobar, esSuperAdmin = false }) {
             fecha_fin: fechaFin,
             horas: item.duracion_horas || '',
             horario: item.horario || '',
+            lugar: item.modalidad === 'Virtual' ? 'VIRTUAL' : (item.lugar || ''),
             tipo,
           })
           .eq('id', cursoDestinoId)
@@ -808,6 +810,7 @@ export default function AdminPreregistro({ onAprobar, esSuperAdmin = false }) {
             fecha_fin: fechaFin,
             horas: item.duracion_horas || '',
             horario: item.horario || '',
+            lugar: item.modalidad === 'Virtual' ? 'VIRTUAL' : (item.lugar || ''),
             tipo,
             cupo_max: 30,
             status: 'borrador',

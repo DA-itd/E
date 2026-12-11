@@ -8,7 +8,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import { descargarProgramaPDF, descargarProgramaWord } from '../lib/programaInstitucional'
 import { formatearRangoFechasTitulo } from '../lib/formatoFechas'
-import { esPeriodoExtemporaneo, normalizarSemanaPeriodo } from '../lib/preregistroCursoMatch'
+import {
+  buscarPreregistroPorCurso,
+  esPeriodoExtemporaneo,
+  normalizarSemanaPeriodo,
+} from '../lib/preregistroCursoMatch'
 
 const ORDEN_PERIODOS = ['PERIODO_1', 'PERIODO_2', 'Extemporáneo']
 
@@ -63,21 +67,43 @@ export default function AdminProgramaInstitucional() {
     setCargando(true)
     setError('')
     setCursos(null)
-    const { data, error: err } = await supabase
-      .from('cursos')
-      .select('*')
-      .eq('convocatoria_id', convocatoriaId)
-      .in('status', ['activo', 'borrador'])
-      .order('nombre')
+    const [{ data, error: err }, { data: preregData }] = await Promise.all([
+      supabase
+        .from('cursos')
+        .select('*')
+        .eq('convocatoria_id', convocatoriaId)
+        .in('status', ['activo', 'borrador'])
+        .order('nombre'),
+      supabase
+        .from('preregistro_cursos')
+        .select('*, docentes(nombre_completo)')
+        .order('created_at', { ascending: false })
+        .limit(2000),
+    ])
     setCargando(false)
     if (err) {
       setError('No se pudo consultar: ' + err.message)
       return
     }
-    const filtrados = (data || []).filter((c) => {
-      const sem = normalizarSemanaPeriodo(c.semana || '')
-      return periodos.includes(sem)
-    })
+    const preregistros = preregData || []
+    const filtrados = (data || [])
+      .filter((c) => {
+        const sem = normalizarSemanaPeriodo(c.semana || '')
+        return periodos.includes(sem)
+      })
+      .map((c) => {
+        const lugarActual = String(c.lugar || '').trim()
+        const esPlaceholder =
+          !lugarActual || /^(por definir|por confirmar|pendiente)$/i.test(lugarActual)
+        if (!esPlaceholder) return c
+
+        const prereg = buscarPreregistroPorCurso(c, preregistros)
+        const lugarPrereg = String(prereg?.lugar || '').trim()
+        const modalidadPrereg = String(prereg?.modalidad || c.modalidad || '').trim()
+        const lugarResuelto =
+          lugarPrereg || (modalidadPrereg.toLowerCase() === 'virtual' ? 'VIRTUAL' : lugarActual)
+        return { ...c, lugar: lugarResuelto }
+      })
     setCursos(filtrados)
   }
 
