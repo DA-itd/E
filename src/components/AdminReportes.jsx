@@ -2,6 +2,8 @@ import { useState, useEffect, useMemo } from 'react'
 import {
   calcularReporte,
   calcularHistoricoMultianual,
+  canonizarDepartamento,
+  CATALOGO_DEPARTAMENTOS_ITD,
   obtenerPadronInscritos,
   CAMPOS_PADRON_INSCRITOS,
 } from '../lib/reportes'
@@ -15,7 +17,6 @@ import { HEADER_OFICIO_BASE64, FOOTER_OFICIO_BASE64 } from '../lib/plantillaMemb
 import { supabase } from '../lib/supabaseClient'
 import {
   exportarPDFHistoricoMultianual,
-  exportarPDFGraficasPeriodo,
   generarCanvasEvolucionAcumulado,
   generarCanvasBarrasDobles,
 } from '../lib/reportesGraficasPDF'
@@ -38,14 +39,32 @@ function formatearFechaSegura(fechaRaw, fallback = 'Reciente') {
 }
 
 export default function AdminReportes() {
-  const [tipoPeriodo, setTipoPeriodo] = useState('actual') // 'actual' | 'trimestre' | 'anio' | 'acumulado'
+  const [modoPantalla, setModoPantalla] = useState('estadisticas') // 'estadisticas' | 'padron'
+
+  // Estadísticas y Oficio ITD (no se auto-genera al entrar hasta que el usuario elija y consulte)
+  const [tipoPeriodo, setTipoPeriodo] = useState('') // '' | 'trimestre' | 'acumulado' | 'anio' | 'actual'
   const [anio, setAnio] = useState(ANIO_ACTUAL)
-  const [trimestre, setTrimestre] = useState(4)
+  const [trimestre, setTrimestre] = useState(1)
   const [cargando, setCargando] = useState(false)
   const [reporte, setReporte] = useState(null)
   const [errorMsg, setErrorMsg] = useState('')
   const [mensajeExito, setMensajeExito] = useState('')
   const [generandoGraficasPDF, setGenerandoGraficasPDF] = useState(false)
+
+  // Vista y filtros dentro de Estadísticas
+  const [vista, setVista] = useState('oficio') // 'oficio' | 'asistencia' | 'tabla' | 'graficas' | 'participantes'
+  const [filtroDepartamento, setFiltroDepartamento] = useState('')
+  const [busquedaNombre, setBusquedaNombre] = useState('')
+  const [filtroEstatusAsistencia, setFiltroEstatusAsistencia] = useState('')
+
+  // Padrón completo ("Base de Inscritos")
+  const [padronAnio, setPadronAnio] = useState(String(ANIO_ACTUAL))
+  const [padronPeriodo, setPadronPeriodo] = useState('todos')
+  const [padronDepto, setPadronDepto] = useState('')
+  const [padronEstado, setPadronEstado] = useState('todos')
+  const [padronBusqueda, setPadronBusqueda] = useState('')
+  const [padronCargando, setPadronCargando] = useState(false)
+  const [padronFilas, setPadronFilas] = useState(null)
 
   // Configuración personalizada para el Oficio Oficial Institucional (editable)
   const [numOficio, setNumOficio] = useState('416')
@@ -56,9 +75,8 @@ export default function AdminReportes() {
   const [cargoJefe, setCargoJefe] = useState('JEFA DEL DEPTO. DESARROLLO ACADÉMICO')
   const [nombreFirma, setNombreFirma] = useState('M.C. Alejandro Calderón Rentería')
   const [cargoFirma, setCargoFirma] = useState('Coordinador de Actualización Docente')
-  const [modoConteo, setModoConteo] = useState('unicos') // 'unicos' (solo docentes únicos) | 'registros'
+  const [modoConteo, setModoConteo] = useState('unicos') // 'unicos' | 'registros'
 
-  // Historial y registro de reportes ejecutivos generados (para persistencia en Vercel/Supabase)
   const [historialReportes, setHistorialReportes] = useState(() => {
     try {
       const guardado = localStorage.getItem('itd_historial_reportes_tecnm')
@@ -68,76 +86,11 @@ export default function AdminReportes() {
     }
   })
 
-  const [regenerando, setRegenerando] = useState('') // clave de la fila/formato en proceso
-
-  // Pestaña actual y filtros para la lista de asistencia
-  const [vista, setVista] = useState('oficio') // 'oficio' | 'asistencia' | 'inscritos' | 'tabla' | 'graficas' | 'participantes'
-  const [filtroDepartamento, setFiltroDepartamento] = useState('')
-  const [busquedaNombre, setBusquedaNombre] = useState('')
-  const [filtroEstatusAsistencia, setFiltroEstatusAsistencia] = useState('')
-
-  // Estados y filtros para la descarga de Padrón de Inscritos (Excel, CSV y PDF)
-  const [padronAnio, setPadronAnio] = useState(String(ANIO_ACTUAL))
-  const [padronPeriodo, setPadronPeriodo] = useState('todos') // 'todos' | '1' | '2' | '3' | '4'
-  const [padronDepto, setPadronDepto] = useState('')
-  const [padronEstado, setPadronEstado] = useState('todos') // 'todos' | 'activo' | 'cancelado'
-  const [padronBusqueda, setPadronBusqueda] = useState('')
-  const [padronInscritos, setPadronInscritos] = useState([])
-  const [cargandoPadron, setCargandoPadron] = useState(false)
+  const [regenerando, setRegenerando] = useState('')
 
   useEffect(() => {
     cargarHistorialSupabase()
-    // Generar reporte inicial al cargar
-    generar()
   }, [])
-
-  useEffect(() => {
-    if (vista === 'inscritos') {
-      cargarPadronInscritos()
-    }
-  }, [vista, padronAnio, padronPeriodo])
-
-  async function cargarPadronInscritos() {
-    setCargandoPadron(true)
-    setErrorMsg('')
-    try {
-      const lista = await obtenerPadronInscritos({
-        anio: padronAnio,
-        periodo: padronPeriodo,
-        incluirCancelados: true,
-      })
-      setPadronInscritos(lista)
-    } catch (err) {
-      console.error(err)
-      setErrorMsg('No se pudo cargar el padrón de inscritos: ' + err.message)
-    } finally {
-      setCargandoPadron(false)
-    }
-  }
-
-  const deptosPadron = useMemo(() => {
-    const s = new Set(padronInscritos.map((r) => r.Departamento).filter(Boolean))
-    return Array.from(s).sort((a, b) => a.localeCompare(b, 'es'))
-  }, [padronInscritos])
-
-  const padronFiltrado = useMemo(() => {
-    const q = padronBusqueda.trim().toLowerCase()
-    return padronInscritos.filter((r) => {
-      if (padronDepto && r.Departamento !== padronDepto) return false
-      if (padronEstado !== 'todos' && String(r.Estado).toLowerCase() !== padronEstado) return false
-      if (q) {
-        const coincide =
-          (r.NombreCompleto || '').toLowerCase().includes(q) ||
-          (r.Curp || '').toLowerCase().includes(q) ||
-          (r.Email || '').toLowerCase().includes(q) ||
-          (r['Folio personal'] || '').toLowerCase().includes(q) ||
-          (r.Curso || '').toLowerCase().includes(q) ||
-          String(r.Id_Curso || '').toLowerCase().includes(q)
-        if (!coincide) return false
-      }
-      return true
-    })
-  }, [padronInscritos, padronDepto, padronEstado, padronBusqueda])
 
   async function cargarHistorialSupabase() {
     try {
@@ -188,7 +141,6 @@ export default function AdminReportes() {
     }
   }
 
-  // Reconstruye el periodo a calcular a partir del texto/año/trimestre guardados en la bitácora
   function periodoDesdeRegistro(item) {
     const texto = String(item.periodo || '').toLowerCase()
     const a = Number(item.anio) || Number((texto.match(/(20\d{2})/) || [])[1]) || anio
@@ -202,7 +154,6 @@ export default function AdminReportes() {
     return null
   }
 
-  // Texto "durante el ___" del oficio, según el periodo reconstruido
   function textoOficioDesdePeriodo(per, datos) {
     if (per.tipo === 'anio') return `Año Completo ${per.anio}`
     if (per.tipo === 'acumulado_trimestre') {
@@ -295,6 +246,11 @@ export default function AdminReportes() {
   }
 
   async function generar(periodoOverride = null) {
+    const tipoElegido = periodoOverride?.tipo || tipoPeriodo
+    if (!tipoElegido) {
+      setErrorMsg('Selecciona primero el tipo de periodo que deseas consultar.')
+      return
+    }
     setCargando(true)
     setErrorMsg('')
     try {
@@ -305,17 +261,17 @@ export default function AdminReportes() {
 
       const periodo = esOverrideValido
         ? periodoOverride
-        : tipoPeriodo === 'anio'
+        : tipoElegido === 'anio'
         ? { tipo: 'anio', anio }
-        : tipoPeriodo === 'acumulado' || tipoPeriodo === 'acumulado_trimestre'
+        : tipoElegido === 'acumulado' || tipoElegido === 'acumulado_trimestre'
         ? { tipo: 'acumulado_trimestre', anio, trimestre: trimestre || 4 }
-        : tipoPeriodo === 'actual'
-        ? { tipo: 'actual', anio }
-        : { tipo: 'trimestre', anio, trimestre: trimestre || 4 }
+        : tipoElegido === 'actual'
+        ? { tipo: 'actual' }
+        : { tipo: 'trimestre', anio, trimestre: trimestre || 1 }
 
       const datos = await calcularReporte(periodo)
       setReporte(datos)
-      if (datos.trimestre && !periodoOverride) {
+      if (datos.trimestre && !periodoOverride && tipoElegido === 'actual') {
         setTrimestre(datos.trimestre)
       }
     } catch (err) {
@@ -325,275 +281,104 @@ export default function AdminReportes() {
     setCargando(false)
   }
 
-  const NOMBRES_TRIMESTRE = { 1: 'Enero', 2: 'Junio', 3: 'Agosto', 4: 'Octubre - Diciembre' }
-
-  function tituloPeriodo() {
-    const t = reporte?.trimestre || trimestre || 4
-    const esAcum = tipoPeriodo === 'anio' || tipoPeriodo === 'acumulado' || tipoPeriodo === 'acumulado_trimestre' || Boolean(reporte?.esAcumulado)
-    if (tipoPeriodo === 'anio') return `Reporte Acumulado Anual ${anio}`
-    if (esAcum) {
-      return t >= 4
-        ? `Reporte Acumulado Anual ${anio} (1°T al 4°T)`
-        : `Reporte Acumulado al ${t}° Trimestre ${anio} (1°T al ${t}°T)`
+  async function consultarPadron() {
+    setPadronCargando(true)
+    setErrorMsg('')
+    try {
+      const filas = await obtenerPadronInscritos({
+        anio: padronAnio,
+        periodo: padronPeriodo,
+        departamento: padronDepto,
+        incluirCancelados: padronEstado !== 'activo',
+      })
+      setPadronFilas(filas || [])
+    } catch (err) {
+      console.error(err)
+      setErrorMsg('No se pudo consultar la base de inscritos: ' + err.message)
     }
-    if (tipoPeriodo === 'actual') return `Periodo actual (${NOMBRES_TRIMESTRE[t] || '4°T'} ${anio})`
-    return `Trimestre ${t} (${NOMBRES_TRIMESTRE[t] || 'Actual'}) ${anio}`
+    setPadronCargando(false)
   }
 
-  function periodoTextoOficio() {
-    const t = reporte?.trimestre || trimestre || 4
-    if (tipoPeriodo === 'anio') return `el Año Completo ${anio}`
-    if (tipoPeriodo === 'acumulado' || Boolean(reporte?.esAcumulado)) {
-      return t >= 4 ? `el Periodo Anual Acumulado ${anio}` : `el Periodo Acumulado al ${t}° Trimestre ${anio}`
-    }
-    return `el ${t}° Trimestre ${anio}`
-  }
-
-  // Departamentos disponibles para selector
-  const departamentosDisponibles = useMemo(() => {
-    if (!reporte?.detalleParticipantes) return []
-    const setDeptos = new Set(
-      reporte.detalleParticipantes.map((p) => p.departamento).filter(Boolean)
-    )
-    return Array.from(setDeptos).sort((a, b) => a.localeCompare(b, 'es'))
-  }, [reporte])
-
-  // Filtrado de lista de asistencia (por departamento, nombre/curso y estatus)
-  const listaAsistenciaFiltrada = useMemo(() => {
-    if (!reporte?.detalleParticipantes) return []
-    const q = busquedaNombre.trim().toLowerCase()
-    return reporte.detalleParticipantes.filter((p) => {
-      const coincideDepto = !filtroDepartamento || p.departamento === filtroDepartamento
-      const coincideTexto =
-        !q ||
-        (p.nombre && p.nombre.toLowerCase().includes(q)) ||
-        (p.curso && p.curso.toLowerCase().includes(q)) ||
-        (p.folioCurso && p.folioCurso.toLowerCase().includes(q)) ||
-        (p.folioPersonal && p.folioPersonal.toLowerCase().includes(q)) ||
-        (p.folio && String(p.folio).toLowerCase().includes(q))
-      const coincideAsistencia =
-        !filtroEstatusAsistencia ||
-        (filtroEstatusAsistencia === 'aprobada' && (p.asistencia === 'Aprobada' || p.asistencia === 'Acreditado')) ||
-        (filtroEstatusAsistencia === 'pendiente' && p.asistencia !== 'Aprobada' && p.asistencia !== 'Acreditado')
-      return coincideDepto && coincideTexto && coincideAsistencia
+  const padronFiltrado = useMemo(() => {
+    if (!Array.isArray(padronFilas)) return []
+    const q = padronBusqueda.trim().toLowerCase()
+    return padronFilas.filter((f) => {
+      if (padronEstado === 'activo' && String(f.Estado || '').toLowerCase() !== 'activo') return false
+      if (padronEstado === 'cancelado' && !['cancelado', 'baja'].includes(String(f.Estado || '').toLowerCase())) return false
+      if (padronDepto && canonizarDepartamento(f.Departamento) !== padronDepto) return false
+      if (!q) return true
+      return (
+        String(f.NombreCompleto || '').toLowerCase().includes(q) ||
+        String(f.Curp || '').toLowerCase().includes(q) ||
+        String(f['Folio personal'] || '').toLowerCase().includes(q) ||
+        String(f.Id_Curso || '').toLowerCase().includes(q) ||
+        String(f.Curso || '').toLowerCase().includes(q) ||
+        String(f.Email || '').toLowerCase().includes(q)
+      )
     })
-  }, [reporte, filtroDepartamento, busquedaNombre, filtroEstatusAsistencia])
+  }, [padronFilas, padronEstado, padronDepto, padronBusqueda])
 
-  // ============================================================
-  // EXPORTACIÓN EXCEL: LISTA DE ASISTENCIA POR DEPARTAMENTO
-  // ============================================================
-  function exportarListaAsistenciaExcel() {
-    if (!reporte) return
-    const lista = listaAsistenciaFiltrada
-    const tituloDepto = filtroDepartamento || 'Todos los departamentos'
-    const periodoTxt = `${tituloPeriodo()} (${reporte.rango.inicio} a ${reporte.rango.fin})`
-
-    const ws = XLSX.utils.aoa_to_sheet([
-      ['INSTITUTO TECNOLÓGICO DE DURANGO'],
-      ['DEPARTAMENTO DE DESARROLLO ACADÉMICO · COORDINACIÓN DE ACTUALIZACIÓN DOCENTE'],
-      ['LISTA DE ASISTENCIA POR DEPARTAMENTO'],
-      [],
-      [`Departamento: ${tituloDepto}`],
-      [`Periodo: ${periodoTxt}`],
-      [`Fecha de emisión: ${new Date().toLocaleDateString('es-MX')}`],
-      [`Total de registros: ${lista.length}`],
-      [],
-      ['No.', 'Nombre del Docente', 'Curso', 'Departamento', 'Clave / Folio del Curso', 'Folio Personal', 'Asistencia'],
-      ...lista.map((p, idx) => [
-        idx + 1,
-        p.nombre,
-        p.curso,
-        p.departamento,
-        p.folioCurso || p.folio || 'S/F',
-        p.folioPersonal || p.folio || 'S/F',
-        p.asistencia || 'Aprobada',
-      ]),
-    ])
-
-    ws['!cols'] = [
-      { wch: 6 },
-      { wch: 36 },
-      { wch: 48 },
-      { wch: 38 },
-      { wch: 24 },
-      { wch: 22 },
-      { wch: 16 },
-    ]
-
-    const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, 'Lista Asistencia')
-
-    const sufijoDepto = filtroDepartamento
-      ? `_${filtroDepartamento.replace(/[^a-zA-Z0-9]/g, '_').substring(0, 25)}`
-      : '_Todos'
-    const sufijoPeriodo = tipoPeriodo === 'anio' ? `_${anio}` : `_${reporte.rango.inicio}_${reporte.rango.fin}`
-    XLSX.writeFile(wb, `Lista_Asistencia${sufijoDepto}${sufijoPeriodo}.xlsx`)
-  }
-
-  // ============================================================
-  // EXPORTACIÓN PDF: LISTA DE ASISTENCIA POR DEPARTAMENTO
-  // ============================================================
-  async function exportarListaAsistenciaPDF() {
-    if (!reporte) return
-    const lista = listaAsistenciaFiltrada
-    const tituloDepto = filtroDepartamento || 'Todos los departamentos'
-    const periodoTxt = `${tituloPeriodo()} (${reporte.rango.inicio} a ${reporte.rango.fin})`
-
-    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'letter' })
-
-    const startY = await dibujarEncabezadoPDF(doc, 'LISTA DE ASISTENCIA POR DEPARTAMENTO', [
-      `Departamento: ${tituloDepto}`,
-      `Periodo: ${periodoTxt} · Total de registros: ${lista.length}`,
-    ])
-
-    autoTable(doc, {
-      startY,
-      head: [['#', 'Nombre del Docente', 'Curso', 'Departamento', 'Clave / Folio Curso', 'Folio Personal', 'Asistencia']],
-      body: lista.map((p, idx) => [
-        idx + 1,
-        p.nombre,
-        p.curso,
-        p.departamento,
-        p.folioCurso || p.folio || 'S/F',
-        p.folioPersonal || p.folio || 'S/F',
-        p.asistencia || 'Aprobada',
-      ]),
-      styles: { fontSize: 7.5, cellPadding: 2, textColor: [30, 41, 59] },
-      headStyles: { fillColor: [27, 57, 106], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7.5 },
-      alternateRowStyles: { fillColor: [248, 250, 252] },
-      columnStyles: {
-        0: { cellWidth: 8, halign: 'center' },
-        1: { cellWidth: 50 },
-        2: { cellWidth: 68 },
-        3: { cellWidth: 52 },
-        4: { cellWidth: 32 },
-        5: { cellWidth: 26 },
-        6: { cellWidth: 20, halign: 'center' },
-      },
-      didParseCell: function (data) {
-        if (data.section === 'body' && data.column.index === 6) {
-          if (data.cell.raw === 'Aprobada' || data.cell.raw === 'Acreditado') {
-            data.cell.styles.textColor = [22, 101, 52]
-            data.cell.styles.fontStyle = 'bold'
-          } else {
-            data.cell.styles.textColor = [194, 65, 12]
-          }
-        }
-      },
-    })
-
-    const sufijoDepto = filtroDepartamento
-      ? `_${filtroDepartamento.replace(/[^a-zA-Z0-9]/g, '_').substring(0, 25)}`
-      : '_Todos'
-    const sufijoPeriodo = tipoPeriodo === 'anio' ? `_${anio}` : `_${reporte.rango.inicio}_${reporte.rango.fin}`
-    doc.save(`Lista_Asistencia${sufijoDepto}${sufijoPeriodo}.pdf`)
-  }
-
-  // ============================================================
-  // EXPORTACIÓN EXCEL / CSV / PDF: PADRÓN DE PERSONAL INSCRITO
-  // ============================================================
-  function sufijoArchivoPadron() {
-    const a = padronAnio === 'todos' ? 'TodosAnios' : padronAnio
-    const p = padronPeriodo === 'todos' ? 'TodosPeriodos' : `T${padronPeriodo}`
-    const d = padronDepto
-      ? `_${padronDepto.replace(/[^a-zA-Z0-9]/g, '_').slice(0, 25)}`
-      : '_TodosDeptos'
-    return `${a}_${p}${d}`
-  }
-
-  function exportarPadronExcel() {
+  function descargarPadronExcel() {
     if (padronFiltrado.length === 0) return
-    const filasLimpias = padronFiltrado.map((row) => {
-      const obj = {}
-      for (const col of CAMPOS_PADRON_INSCRITOS) obj[col] = row[col] ?? ''
-      return obj
-    })
-    const ws = XLSX.utils.json_to_sheet(filasLimpias, { header: CAMPOS_PADRON_INSCRITOS })
-    ws['!cols'] = [
-      { wch: 20 }, { wch: 34 }, { wch: 20 }, { wch: 30 }, { wch: 10 },
-      { wch: 36 }, { wch: 18 }, { wch: 44 }, { wch: 30 }, { wch: 24 },
-      { wch: 20 }, { wch: 8 },  { wch: 14 }, { wch: 10 },
+    const cols = [...CAMPOS_PADRON_INSCRITOS, 'Estado']
+    const aoa = [
+      cols,
+      ...padronFiltrado.map((row) => cols.map((c) => row[c] ?? '')),
     ]
+    const ws = XLSX.utils.aoa_to_sheet(aoa)
     const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, 'Personal Inscrito')
-    XLSX.writeFile(wb, `Personal_Inscrito_${sufijoArchivoPadron()}.xlsx`)
+    XLSX.utils.book_append_sheet(wb, ws, 'Base_Inscritos')
+    XLSX.writeFile(wb, `Base_Inscritos_${padronAnio}_${padronPeriodo}.xlsx`)
   }
 
-  function exportarPadronCSV() {
+  function descargarPadronCSV() {
     if (padronFiltrado.length === 0) return
-    const escapar = (val) => {
-      const str = String(val ?? '')
-      return /[",\n\r]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str
-    }
-    const lineas = [
-      CAMPOS_PADRON_INSCRITOS.map(escapar).join(','),
-      ...padronFiltrado.map((row) =>
-        CAMPOS_PADRON_INSCRITOS.map((col) => escapar(row[col])).join(',')
-      ),
-    ]
-    const blob = new Blob(['\uFEFF' + lineas.join('\r\n')], {
-      type: 'text/csv;charset=utf-8;',
-    })
+    const cols = [...CAMPOS_PADRON_INSCRITOS, 'Estado']
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
+    const csv = [
+      cols.map(esc).join(','),
+      ...padronFiltrado.map((row) => cols.map((c) => esc(row[c])).join(',')),
+    ].join('\n')
+    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `Personal_Inscrito_${sufijoArchivoPadron()}.csv`
+    a.download = `Base_Inscritos_${padronAnio}_${padronPeriodo}.csv`
     document.body.appendChild(a)
     a.click()
     a.remove()
     URL.revokeObjectURL(url)
   }
 
-  async function exportarPadronPDF() {
+  async function descargarPadronPDF() {
     if (padronFiltrado.length === 0) return
-    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'legal' })
-    const anioMembrete = padronAnio === 'todos' ? ANIO_ACTUAL : Number(padronAnio)
-    const descPeriodo =
-      padronPeriodo === 'todos'
-        ? 'Todos los periodos'
-        : `Trimestre ${padronPeriodo} (${NOMBRES_TRIMESTRE[Number(padronPeriodo)] || ''})`
-    const descDepto = padronDepto || 'Todos los departamentos'
-
+    const doc = crearDocumentoCarta(jsPDF, { orientation: 'landscape' })
     const startY = await dibujarEncabezadoPDF(
       doc,
-      'PADRÓN DE PERSONAL INSCRITO A CURSOS DE ACTUALIZACIÓN DOCENTE',
+      'Base de Personal Inscrito',
       [
-        `Año: ${padronAnio === 'todos' ? 'Todos' : padronAnio} · Periodo: ${descPeriodo} · Departamento: ${descDepto}`,
-        `Total de registros: ${padronFiltrado.length} · Emisión: ${new Date().toLocaleDateString('es-MX')}`,
+        `Año: ${padronAnio === 'todos' ? 'Todos' : padronAnio} · Periodo: ${padronPeriodo === 'todos' ? 'Todo el año' : `Trimestre ${padronPeriodo}`}`,
+        `Departamento: ${padronDepto || 'Todos los departamentos'} · Total: ${padronFiltrado.length} registros`,
       ],
-      anioMembrete
+      padronAnio !== 'todos' ? Number(padronAnio) : undefined
     )
-
-    const optsMembrete = opcionesTablaMembrete(doc)
-
     autoTable(doc, {
       startY,
-      ...optsMembrete,
-      margin: {
-        ...optsMembrete.margin,
-        left: 6,
-        right: 6,
-      },
-      head: [CAMPOS_PADRON_INSCRITOS],
-      body: padronFiltrado.map((row) =>
-        CAMPOS_PADRON_INSCRITOS.map((col) => String(row[col] ?? ''))
-      ),
-      styles: {
-        fontSize: 5.2,
-        cellPadding: 1.1,
-        overflow: 'linebreak',
-        textColor: [30, 41, 59],
-      },
-      headStyles: {
-        fillColor: [27, 57, 106],
-        textColor: [255, 255, 255],
-        fontStyle: 'bold',
-        fontSize: 5.2,
-      },
-      alternateRowStyles: { fillColor: [248, 250, 252] },
+      ...opcionesTablaMembrete(doc),
+      head: [['Folio Personal', 'Nombre', 'CURP', 'Departamento', 'Curso', 'Horario', 'Estado']],
+      body: padronFiltrado.map((r) => [
+        r['Folio personal'] || '',
+        r.NombreCompleto || '',
+        r.Curp || '',
+        r.Departamento || '',
+        r.Curso || '',
+        r.Horario || '',
+        r.Estado || '',
+      ]),
+      styles: { fontSize: 7 },
+      headStyles: { fillColor: [27, 57, 106] },
     })
-
-    doc.save(`Personal_Inscrito_${sufijoArchivoPadron()}.pdf`)
+    doc.save(`Base_Inscritos_${padronAnio}_${padronPeriodo}.pdf`)
   }
 
   function filasPlanas(r) {
@@ -647,6 +432,30 @@ export default function AdminReportes() {
       ['PARTICIPACIÓN POR DEPARTAMENTO', ''],
       ...(r.porDepartamento || []).map((d) => [`  ${d.nombre}`, d.cantidad]),
     ]
+  }
+
+  const NOMBRES_TRIMESTRE = { 1: 'Enero', 2: 'Junio', 3: 'Agosto', 4: 'Octubre - Diciembre' }
+
+  function tituloPeriodo() {
+    const t = reporte?.trimestre || trimestre || 4
+    const esAcum = tipoPeriodo === 'anio' || tipoPeriodo === 'acumulado' || tipoPeriodo === 'acumulado_trimestre' || Boolean(reporte?.esAcumulado)
+    if (tipoPeriodo === 'anio') return `Reporte Acumulado Anual ${anio}`
+    if (esAcum) {
+      return t >= 4
+        ? `Reporte Acumulado Anual ${anio} (1°T al 4°T)`
+        : `Reporte Acumulado al ${t}° Trimestre ${anio} (1°T al ${t}°T)`
+    }
+    if (tipoPeriodo === 'actual') return `Periodo actual (${NOMBRES_TRIMESTRE[t] || '4°T'} ${reporte?.rango?.inicio?.slice(0, 4) || anio})`
+    return `Trimestre ${t} (${NOMBRES_TRIMESTRE[t] || 'Actual'}) ${anio}`
+  }
+
+  function periodoTextoOficio() {
+    const t = reporte?.trimestre || trimestre || 4
+    if (tipoPeriodo === 'anio') return `el Año Completo ${anio}`
+    if (tipoPeriodo === 'acumulado' || Boolean(reporte?.esAcumulado)) {
+      return t >= 4 ? `el Periodo Anual Acumulado ${anio}` : `el Periodo Acumulado al ${t}° Trimestre ${anio}`
+    }
+    return `el ${t}° Trimestre ${reporte?.rango?.inicio?.slice(0, 4) || anio}`
   }
 
   async function descargarOficioWord() {
@@ -718,55 +527,88 @@ export default function AdminReportes() {
     setTimeout(() => setMensajeExito(''), 7000)
   }
 
-  function participantesFiltrados(r) {
+  function participantesFiltrados(r, incluirEstatusAsistencia = false) {
     if (!r?.detalleParticipantes) return []
+    const q = busquedaNombre.trim().toLowerCase()
     return r.detalleParticipantes.filter((p) => {
-      const coincideDepto = !filtroDepartamento || p.departamento === filtroDepartamento
-      const coincideNombre = !busquedaNombre || p.nombre.toLowerCase().includes(busquedaNombre.toLowerCase())
-      return coincideDepto && coincideNombre
+      const coincideDepto =
+        !filtroDepartamento ||
+        (p.departamentoCanon || canonizarDepartamento(p.departamento)) === filtroDepartamento
+      const coincideTexto =
+        !q ||
+        String(p.nombre || '').toLowerCase().includes(q) ||
+        String(p.curso || '').toLowerCase().includes(q) ||
+        String(p.folioPersonal || p.folio || '').toLowerCase().includes(q) ||
+        String(p.folioCurso || '').toLowerCase().includes(q)
+      const coincideEstatus =
+        !incluirEstatusAsistencia ||
+        !filtroEstatusAsistencia ||
+        p.asistencia === filtroEstatusAsistencia
+      return coincideDepto && coincideTexto && coincideEstatus
     })
   }
 
-  function exportarParticipantesExcel() {
+  function exportarParticipantesExcel(incluirAsistencia = false) {
     if (!reporte) return
-    const lista = participantesFiltrados(reporte)
+    const lista = participantesFiltrados(reporte, incluirAsistencia)
     const tituloDepto = filtroDepartamento || 'Todos los departamentos'
+    const encabezados = incluirAsistencia
+      ? ['Folio Personal', 'Nombre', 'Departamento', 'Curso', 'Clave / Folio Curso', 'Asistencia']
+      : ['Folio', 'Nombre', 'Curso', 'Departamento oferente']
+    const filas = incluirAsistencia
+      ? lista.map((p) => [p.folioPersonal || p.folio, p.nombre, p.departamentoCanon || p.departamento, p.curso, p.folioCurso, p.asistencia])
+      : lista.map((p) => [p.folio, p.nombre, p.curso, p.departamentoOferente])
+
     const ws = XLSX.utils.aoa_to_sheet([
       [`Departamento: ${tituloDepto}`],
       [`Periodo: ${tituloPeriodo()} (${reporte.rango.inicio} a ${reporte.rango.fin})`],
       [],
-      ['Folio', 'Nombre', 'Curso', 'Departamento oferente'],
-      ...lista.map((p) => [p.folio, p.nombre, p.curso, p.departamentoOferente]),
+      encabezados,
+      ...filas,
     ])
-    ws['!cols'] = [{ wch: 22 }, { wch: 32 }, { wch: 60 }, { wch: 30 }]
     const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, 'Participantes')
+    XLSX.utils.book_append_sheet(wb, ws, incluirAsistencia ? 'ListaAsistencia' : 'Participantes')
     const sufijo = filtroDepartamento ? `_${filtroDepartamento}` : ''
-    XLSX.writeFile(wb, `Participantes_${reporte.rango.inicio}_a_${reporte.rango.fin}${sufijo}.xlsx`)
+    XLSX.writeFile(
+      wb,
+      `${incluirAsistencia ? 'ListaAsistencia' : 'Participantes'}_${reporte.rango.inicio}_a_${reporte.rango.fin}${sufijo}.xlsx`
+    )
   }
 
-  async function exportarParticipantesPDF() {
+  async function exportarParticipantesPDF(incluirAsistencia = false) {
     if (!reporte) return
-    const lista = participantesFiltrados(reporte)
+    const lista = participantesFiltrados(reporte, incluirAsistencia)
     const tituloDepto = filtroDepartamento || 'Todos los departamentos'
     const doc = crearDocumentoCarta(jsPDF)
 
-    const startY = await dibujarEncabezadoPDF(doc, 'Listado de Participantes', [
-      `Departamento: ${tituloDepto}`,
-      `Periodo: ${tituloPeriodo()} (${reporte.rango.inicio} a ${reporte.rango.fin})`,
-    ])
+    const startY = await dibujarEncabezadoPDF(
+      doc,
+      incluirAsistencia ? 'Lista de Asistencia por Departamento' : 'Listado de Participantes',
+      [
+        `Departamento: ${tituloDepto}`,
+        `Periodo: ${tituloPeriodo()} (${reporte.rango.inicio} a ${reporte.rango.fin})`,
+      ]
+    )
 
     autoTable(doc, {
       startY,
       ...opcionesTablaMembrete(doc),
-      head: [['Folio', 'Nombre', 'Curso', 'Departamento oferente']],
-      body: lista.map((p) => [p.folio, p.nombre, p.curso, p.departamentoOferente]),
-      styles: { fontSize: 8 },
+      head: [
+        incluirAsistencia
+          ? ['Folio Personal', 'Docente', 'Departamento', 'Curso', 'Clave Curso', 'Asistencia']
+          : ['Folio', 'Nombre', 'Curso', 'Departamento oferente'],
+      ],
+      body: incluirAsistencia
+        ? lista.map((p) => [p.folioPersonal || p.folio, p.nombre, p.departamentoCanon || p.departamento, p.curso, p.folioCurso, p.asistencia])
+        : lista.map((p) => [p.folio, p.nombre, p.curso, p.departamentoOferente]),
+      styles: { fontSize: 7.5 },
       headStyles: { fillColor: [27, 57, 106] },
     })
 
     const sufijo = filtroDepartamento ? `_${filtroDepartamento}` : ''
-    doc.save(`Participantes_${reporte.rango.inicio}_a_${reporte.rango.fin}${sufijo}.pdf`)
+    doc.save(
+      `${incluirAsistencia ? 'ListaAsistencia' : 'Participantes'}_${reporte.rango.inicio}_a_${reporte.rango.fin}${sufijo}.pdf`
+    )
   }
 
   function exportarExcel() {
@@ -839,7 +681,6 @@ export default function AdminReportes() {
       },
     })
 
-    // Adjuntar página con visualizaciones de evolución y acumulado multianual
     try {
       const hist = await calcularHistoricoMultianual([2022, 2023, 2024, 2025, 2026])
       doc.addPage()
@@ -876,6 +717,8 @@ export default function AdminReportes() {
     doc.save(nombreArchivo)
   }
 
+  const departamentosCatalogo = reporte?.departamentosDisponibles || CATALOGO_DEPARTAMENTOS_ITD
+
   return (
     <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 sm:p-8 space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
@@ -886,112 +729,40 @@ export default function AdminReportes() {
           </div>
           <h2 className="text-2xl font-bold text-itd-navy">Reportes de Capacitación y Actualización</h2>
           <p className="text-sm text-slate-500 mt-0.5">
-            Estadísticas consolidadas, listas de asistencia e indicadores institucionales del TecNM / ITD.
+            Estadísticas consolidadas, listas de asistencia por departamento y descarga de padrón TecNM / ITD.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="text-xs px-2.5 py-1 rounded-full font-semibold bg-blue-50 text-itd-navy border border-blue-200">
-            Ciclo Institucional {anio}
-          </span>
-        </div>
-      </div>
-
-      {/* Controles de Selección de Periodo */}
-      <div className="flex flex-wrap items-end gap-3 bg-slate-50/70 p-4 rounded-xl border border-slate-200">
-        <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1">Tipo de Periodo</label>
-          <select
-            value={tipoPeriodo}
-            onChange={(e) => setTipoPeriodo(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-2xs focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
+        <div className="flex flex-wrap items-center gap-2 bg-slate-100 p-1 rounded-xl border border-slate-200">
+          <button
+            type="button"
+            onClick={() => {
+              setModoPantalla('estadisticas')
+              setErrorMsg('')
+            }}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+              modoPantalla === 'estadisticas'
+                ? 'bg-itd-navy text-white shadow-xs'
+                : 'text-slate-700 hover:bg-white'
+            }`}
           >
-            <option value="actual">Periodo actual (Automático)</option>
-            <option value="trimestre">Por Trimestre (individual)</option>
-            <option value="acumulado">Acumulado al Trimestre</option>
-            <option value="anio">Acumulado Anual (Año completo)</option>
-          </select>
+            📊 Estadísticas y Oficio ITD
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setModoPantalla('padron')
+              setErrorMsg('')
+            }}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+              modoPantalla === 'padron'
+                ? 'bg-emerald-700 text-white shadow-xs'
+                : 'text-slate-700 hover:bg-white'
+            }`}
+          >
+            📥 Base de Inscritos (Excel / CSV / PDF)
+          </button>
         </div>
-
-        {tipoPeriodo !== 'actual' && (
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Año</label>
-            <select
-              value={anio}
-              onChange={(e) => setAnio(Number(e.target.value))}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-2xs focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
-            >
-              {ANIOS.map((a) => (
-                <option key={a} value={a}>{a}</option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        {tipoPeriodo === 'trimestre' && (
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Trimestre específico</label>
-            <select
-              value={trimestre}
-              onChange={(e) => setTrimestre(Number(e.target.value))}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-2xs focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
-            >
-              <option value={1}>Trimestre 1 (Enero)</option>
-              <option value={2}>Trimestre 2 (Junio)</option>
-              <option value={3}>Trimestre 3 (Agosto)</option>
-              <option value={4}>Trimestre 4 (Octubre - Diciembre)</option>
-            </select>
-          </div>
-        )}
-
-        {tipoPeriodo === 'acumulado' && (
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Corte Acumulado</label>
-            <select
-              value={trimestre}
-              onChange={(e) => setTrimestre(Number(e.target.value))}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-2xs focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
-            >
-              <option value={1}>Acumulado al 1° Trimestre (Enero)</option>
-              <option value={2}>Acumulado al 2° Trimestre (Enero a Junio)</option>
-              <option value={3}>Acumulado al 3° Trimestre (Enero a Agosto)</option>
-              <option value={4}>Acumulado al 4° Trimestre / Anual (Todo el año)</option>
-            </select>
-          </div>
-        )}
-
-        <button
-          type="button"
-          onClick={() => generar()}
-          disabled={cargando}
-          className="rounded-lg bg-itd-navy text-white px-5 py-2 text-sm font-semibold hover:bg-itd-navyDark transition-colors disabled:opacity-50 cursor-pointer shadow-xs flex items-center gap-1.5"
-        >
-          {cargando ? (
-            <>
-              <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin"></span>
-              <span>Generando…</span>
-            </>
-          ) : (
-            <>
-              <span>⚡</span>
-              <span>Generar reporte</span>
-            </>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setVista(vista === 'inscritos' ? 'oficio' : 'inscritos')}
-          className={`rounded-lg px-4 py-2 text-sm font-bold transition-colors cursor-pointer shadow-xs flex items-center gap-1.5 border ${
-            vista === 'inscritos'
-              ? 'bg-emerald-700 text-white border-emerald-800'
-              : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-300'
-          }`}
-          title="Abrir descarga directa de personal inscrito en Excel, CSV o PDF"
-        >
-          <span>📥</span>
-          <span>{vista === 'inscritos' ? 'Volver a Reportes' : 'Descargar Base de Inscritos (Excel / CSV / PDF)'}</span>
-        </button>
       </div>
 
       {errorMsg && (
@@ -1003,21 +774,24 @@ export default function AdminReportes() {
 
       {mensajeExito && (
         <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-sm flex items-center gap-2">
-          <span>✓</span>
+          <span>✅</span>
           <span>{mensajeExito}</span>
         </div>
       )}
 
-      {vista === 'inscritos' && (
-        <div className="space-y-4 animate-fade-in">
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+      {modoPantalla === 'padron' ? (
+        <div className="space-y-4">
+          <div className="bg-slate-50/70 p-4 rounded-xl border border-slate-200 space-y-3">
+            <div className="flex flex-wrap items-end gap-3">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Año</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Año</label>
                 <select
                   value={padronAnio}
-                  onChange={(e) => setPadronAnio(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+                  onChange={(e) => {
+                    setPadronAnio(e.target.value)
+                    setPadronFilas(null)
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
                 >
                   <option value="todos">Todos los años</option>
                   {ANIOS.map((a) => (
@@ -1027,809 +801,876 @@ export default function AdminReportes() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Periodo</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Periodo</label>
                 <select
                   value={padronPeriodo}
-                  onChange={(e) => setPadronPeriodo(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+                  onChange={(e) => {
+                    setPadronPeriodo(e.target.value)
+                    setPadronFilas(null)
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
                 >
                   <option value="todos">Todo el año</option>
-                  <option value="1">Trimestre 1 (Enero)</option>
-                  <option value="2">Trimestre 2 (Junio)</option>
-                  <option value="3">Trimestre 3 (Agosto)</option>
+                  <option value="1">Trimestre 1 (Ene - Mar)</option>
+                  <option value="2">Trimestre 2 (Abr - Jun)</option>
+                  <option value="3">Trimestre 3 (Jul - Sep)</option>
                   <option value="4">Trimestre 4 (Oct - Dic)</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Departamento</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Departamento</label>
                 <select
                   value={padronDepto}
                   onChange={(e) => setPadronDepto(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 max-w-xs"
                 >
-                  <option value="">Todos los departamentos ({deptosPadron.length})</option>
-                  {deptosPadron.map((dep) => (
-                    <option key={dep} value={dep}>{dep}</option>
+                  <option value="">Todos los departamentos</option>
+                  {CATALOGO_DEPARTAMENTOS_ITD.map((d) => (
+                    <option key={d} value={d}>{d}</option>
                   ))}
                 </select>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Estado</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Estado</label>
                 <select
                   value={padronEstado}
                   onChange={(e) => setPadronEstado(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
                 >
                   <option value="todos">Todos</option>
-                  <option value="activo">Solo Activos</option>
-                  <option value="cancelado">Solo Cancelados</option>
+                  <option value="activo">Solo activos</option>
+                  <option value="cancelado">Cancelados / Baja</option>
                 </select>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Buscar</label>
+              <div className="flex-1 min-w-[190px]">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Buscar</label>
                 <input
                   type="text"
                   value={padronBusqueda}
                   onChange={(e) => setPadronBusqueda(e.target.value)}
-                  placeholder="Nombre, CURP, folio, curso…"
+                  placeholder="Nombre, CURP, folio o curso…"
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
                 />
               </div>
-            </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
-              <span className="text-xs font-bold text-itd-navy">
-                {cargandoPadron
-                  ? 'Cargando inscripciones…'
-                  : `${padronFiltrado.length} registro(s) encontrados`}
-              </span>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={exportarPadronExcel}
-                  disabled={cargandoPadron || padronFiltrado.length === 0}
-                  className="rounded-lg bg-green-700 hover:bg-green-800 text-white px-3.5 py-2 text-xs font-bold cursor-pointer disabled:opacity-50"
-                >
-                  📊 Descargar Excel (.xlsx)
-                </button>
-                <button
-                  type="button"
-                  onClick={exportarPadronCSV}
-                  disabled={cargandoPadron || padronFiltrado.length === 0}
-                  className="rounded-lg bg-blue-700 hover:bg-blue-800 text-white px-3.5 py-2 text-xs font-bold cursor-pointer disabled:opacity-50"
-                >
-                  🧾 Descargar CSV (.csv)
-                </button>
-                <button
-                  type="button"
-                  onClick={exportarPadronPDF}
-                  disabled={cargandoPadron || padronFiltrado.length === 0}
-                  className="rounded-lg bg-itd-guinda hover:bg-itd-guinda/90 text-white px-3.5 py-2 text-xs font-bold cursor-pointer disabled:opacity-50"
-                >
-                  📄 Descargar PDF (.pdf)
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto max-h-[540px] overflow-y-auto rounded-xl border border-slate-200">
-            <table className="w-full text-[11px] border-collapse whitespace-nowrap">
-              <thead className="sticky top-0 bg-[#1B396A] text-white">
-                <tr>
-                  {CAMPOS_PADRON_INSCRITOS.map((col) => (
-                    <th key={col} className="py-2 px-2.5 text-left font-bold">
-                      {col}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 bg-white">
-                {cargandoPadron ? (
-                  <tr>
-                    <td colSpan={CAMPOS_PADRON_INSCRITOS.length} className="py-8 text-center text-slate-400">
-                      Consultando registros…
-                    </td>
-                  </tr>
-                ) : padronFiltrado.length === 0 ? (
-                  <tr>
-                    <td colSpan={CAMPOS_PADRON_INSCRITOS.length} className="py-8 text-center text-slate-400">
-                      No hay inscripciones para los filtros seleccionados.
-                    </td>
-                  </tr>
-                ) : (
-                  padronFiltrado.map((row, idx) => (
-                    <tr key={idx} className="hover:bg-slate-50">
-                      {CAMPOS_PADRON_INSCRITOS.map((col) => (
-                        <td key={col} className="py-1.5 px-2.5 text-slate-700">
-                          {row[col] !== '' && row[col] !== null && row[col] !== undefined ? row[col] : '—'}
-                        </td>
-                      ))}
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {reporte && vista !== 'inscritos' && (
-        <div className="space-y-5">
-          {/* Métricas Resumen */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
-              <p className="text-2xl font-bold text-itd-navy">{reporte.totalInscripciones}</p>
-              <p className="text-xs font-medium text-slate-500 mt-0.5">Total inscripciones</p>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
-              <p className="text-2xl font-bold text-green-700">{reporte.docentesUnicos}</p>
-              <p className="text-xs font-medium text-slate-500 mt-0.5">Docentes únicos</p>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
-              <p className="text-2xl font-bold text-amber-600">{reporte.porcentajeParticipacion}%</p>
-              <p className="text-xs font-medium text-slate-500 mt-0.5">Cobertura de plantilla</p>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
-              <p className="text-2xl font-bold text-itd-guinda">{reporte.sinParticipar?.total || 0}</p>
-              <p className="text-xs font-medium text-slate-500 mt-0.5">
-                Sin participar (H:{reporte.sinParticipar?.porGenero?.Hombre || 0} M:{reporte.sinParticipar?.porGenero?.Mujer || 0})
-              </p>
-            </div>
-          </div>
-
-          {/* Barra de Acciones y Pestañas */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={descargarOficioWord}
-                className="rounded-lg bg-blue-700 hover:bg-blue-800 text-white px-3.5 py-2 text-xs font-semibold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors"
-                title="Descargar oficio oficial en formato editable de Microsoft Word (.DOC)"
-              >
-                <span>📝</span> Oficio (.DOC Word)
-              </button>
-              <button
-                onClick={descargarOficioPDF}
-                className="rounded-lg bg-itd-guinda hover:bg-itd-guinda/90 text-white px-3.5 py-2 text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors"
-                title="Descargar oficio oficial en formato PDF idéntico al documento institucional (Hoja membretada oficial)"
-              >
-                <span>📜</span> Descargar Oficio (PDF)
-              </button>
-              <button
-                onClick={exportarExcel}
-                className="rounded-lg bg-green-700 hover:bg-green-800 text-white px-3.5 py-2 text-xs font-semibold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <span>📊</span> Excel
-              </button>
-              <button
-                onClick={exportarPDF}
-                className="rounded-lg bg-slate-700 hover:bg-slate-800 text-white px-3.5 py-2 text-xs font-semibold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors"
-                title="Descargar reporte estadístico desglosado con tablas y gráficas institucionales"
-              >
-                <span>📄</span> Reporte Detallado (PDF)
-              </button>
               <button
                 type="button"
-                onClick={exportarGraficasPDF}
-                disabled={generandoGraficasPDF}
-                className="rounded-lg bg-itd-navy hover:bg-itd-navy/90 text-white px-3.5 py-2 text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
-                title="Descargar documento oficial en PDF con la evolución de inscripciones, acumulado y gráficas multianuales (2022 - 2026)"
+                onClick={consultarPadron}
+                disabled={padronCargando}
+                className="rounded-lg bg-itd-navy text-white px-4 py-2 text-xs font-bold hover:bg-itd-navyDark disabled:opacity-50 cursor-pointer shadow-xs"
               >
-                <span>{generandoGraficasPDF ? '⏳' : '📈'}</span>
-                <span>{generandoGraficasPDF ? 'Generando…' : 'Evolución y Gráficas (PDF)'}</span>
-              </button>
-            </div>
-
-            {/* PESTAÑAS: Con la nueva pestaña "Lista de Asistencia por Depto" integrada */}
-            <div className="flex rounded-lg border border-slate-200 overflow-hidden bg-slate-100 p-0.5 flex-wrap">
-              <button
-                onClick={() => setVista('oficio')}
-                className={`px-3 py-1.5 text-xs font-bold rounded-md transition-all cursor-pointer flex items-center gap-1.5 ${
-                  vista === 'oficio' ? 'bg-itd-navy text-white shadow-xs' : 'text-slate-700 hover:text-slate-900'
-                }`}
-              >
-                <span>📜</span> Oficio Oficial ITD
-              </button>
-              <button
-                onClick={() => setVista('asistencia')}
-                className={`px-3 py-1.5 text-xs font-bold rounded-md transition-all cursor-pointer flex items-center gap-1.5 ${
-                  vista === 'asistencia' ? 'bg-itd-navy text-white shadow-xs' : 'text-amber-900 bg-amber-50/80 hover:bg-amber-100 font-bold'
-                }`}
-              >
-                <span>📋</span> Lista de Asistencia (por Depto)
-              </button>
-              <button
-                onClick={() => setVista('inscritos')}
-                className={`px-3 py-1.5 text-xs font-bold rounded-md transition-all cursor-pointer flex items-center gap-1.5 ${
-                  vista === 'inscritos' ? 'bg-itd-navy text-white shadow-xs' : 'text-emerald-900 bg-emerald-50 hover:bg-emerald-100 font-bold'
-                }`}
-              >
-                <span>📥</span> Descarga Inscritos
-              </button>
-              <button
-                onClick={() => setVista('tabla')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all cursor-pointer ${
-                  vista === 'tabla' ? 'bg-white text-itd-navy shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Tabla
-              </button>
-              <button
-                onClick={() => setVista('graficas')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all cursor-pointer ${
-                  vista === 'graficas' ? 'bg-white text-itd-navy shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Gráficas
-              </button>
-              <button
-                onClick={() => setVista('participantes')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all cursor-pointer ${
-                  vista === 'participantes' ? 'bg-white text-itd-navy shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Participantes
+                {padronCargando ? 'Consultando…' : '🔍 Consultar base'}
               </button>
             </div>
           </div>
 
-          {/* ======================================================== */}
-          {/* PESTAÑA NUEVA: LISTA DE ASISTENCIA POR DEPARTAMENTO */}
-          {/* ======================================================== */}
-          {vista === 'asistencia' && (
-            <div className="space-y-4 animate-fade-in">
-              <div className="p-4 rounded-xl bg-gradient-to-r from-blue-50/70 to-slate-50 border border-blue-200 flex flex-col md:flex-row md:items-end justify-between gap-3 shadow-2xs">
-                <div className="flex-1 grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                      Departamento
-                    </label>
-                    <select
-                      value={filtroDepartamento}
-                      onChange={(e) => setFiltroDepartamento(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-itd-navy"
-                    >
-                      <option value="">Todos los departamentos ({departamentosDisponibles.length})</option>
-                      {departamentosDisponibles.map((depto) => (
-                        <option key={depto} value={depto}>
-                          {depto}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                      Buscar Docente / Curso / Folio
-                    </label>
-                    <input
-                      type="text"
-                      value={busquedaNombre}
-                      onChange={(e) => setBusquedaNombre(e.target.value)}
-                      placeholder="Nombre, curso, clave o folio…"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-itd-navy"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                      Estatus Asistencia
-                    </label>
-                    <select
-                      value={filtroEstatusAsistencia}
-                      onChange={(e) => setFiltroEstatusAsistencia(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-itd-navy"
-                    >
-                      <option value="">Todas las asistencias</option>
-                      <option value="aprobada">Solo Acreditadas / Aprobadas</option>
-                      <option value="pendiente">Solo Pendientes / En proceso</option>
-                    </select>
-                  </div>
-                </div>
-
-                {/* BOTONES DE DESCARGA EXCEL Y PDF */}
-                <div className="flex items-center gap-2 shrink-0 pt-2 md:pt-0">
-                  <button
-                    type="button"
-                    onClick={exportarListaAsistenciaExcel}
-                    className="rounded-lg bg-green-700 hover:bg-green-800 text-white px-3.5 py-2 text-xs font-bold cursor-pointer shadow-xs transition flex items-center gap-1.5"
-                    title="Descargar lista de asistencia en formato Excel (.xlsx)"
-                  >
-                    <span>📊</span>
-                    <span>Descargar Excel</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={exportarListaAsistenciaPDF}
-                    className="rounded-lg bg-itd-guinda hover:bg-itd-guinda/90 text-white px-3.5 py-2 text-xs font-bold cursor-pointer shadow-xs transition flex items-center gap-1.5"
-                    title="Descargar lista de asistencia en formato PDF oficial horizontal con logos"
-                  >
-                    <span>📄</span>
-                    <span>Descargar PDF</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Informacion de registros */}
-              <div className="flex flex-wrap items-center justify-between text-xs text-slate-600 px-1 gap-2">
-                <p>
-                  Departamento: <strong>{filtroDepartamento || 'Todos los departamentos'}</strong> · Periodo:{' '}
-                  <strong>{tituloPeriodo()}</strong>
+          {padronFilas === null && !padronCargando ? (
+            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 p-10 text-center text-sm text-slate-500">
+              Elige el <strong>Año</strong>, <strong>Periodo</strong>, <strong>Departamento</strong> y haz clic en{' '}
+              <strong>Consultar base</strong> para cargar y exportar los registros.
+            </div>
+          ) : padronCargando ? (
+            <p className="text-center text-sm text-slate-500 py-10">Consultando base de inscritos…</p>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-itd-navy">
+                  {padronFiltrado.length} registro(s) encontrado(s)
                 </p>
-                <span className="font-bold text-itd-navy bg-blue-50 px-2.5 py-1 rounded-md border border-blue-200">
-                  {listaAsistenciaFiltrada.length} docente(s) encontrado(s)
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={descargarPadronExcel}
+                    disabled={padronFiltrado.length === 0}
+                    className="rounded-lg bg-green-700 hover:bg-green-800 text-white px-3 py-1.5 text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                  >
+                    📊 Descargar Excel (.xlsx)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={descargarPadronCSV}
+                    disabled={padronFiltrado.length === 0}
+                    className="rounded-lg bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                  >
+                    📄 Descargar CSV (.csv)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={descargarPadronPDF}
+                    disabled={padronFiltrado.length === 0}
+                    className="rounded-lg bg-itd-guinda hover:bg-itd-guinda/90 text-white px-3 py-1.5 text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                  >
+                    📕 Descargar PDF (.pdf)
+                  </button>
+                </div>
               </div>
 
-              {/* Tabla de Asistencia */}
-              <div className="overflow-x-auto max-h-[580px] overflow-y-auto rounded-xl border border-slate-200 shadow-2xs">
+              <div className="overflow-x-auto max-h-[520px] overflow-y-auto rounded-xl border border-slate-200">
                 <table className="w-full text-xs border-collapse">
-                  <thead className="sticky top-0 bg-[#1B396A] text-white shadow-xs">
+                  <thead className="sticky top-0 bg-itd-navy text-white">
                     <tr>
-                      <th className="py-2.5 px-3 text-center font-bold w-10">#</th>
-                      <th className="py-2.5 px-3 text-left font-bold">Nombre del Docente</th>
-                      <th className="py-2.5 px-3 text-left font-bold">Curso</th>
-                      <th className="py-2.5 px-3 text-left font-bold">Departamento</th>
-                      <th className="py-2.5 px-3 text-left font-bold">Clave / Folio del Curso</th>
-                      <th className="py-2.5 px-3 text-left font-bold">Folio Personal</th>
-                      <th className="py-2.5 px-3 text-center font-bold">Asistencia</th>
+                      <th className="text-left py-2.5 px-3">Folio personal</th>
+                      <th className="text-left py-2.5 px-3">NombreCompleto</th>
+                      <th className="text-left py-2.5 px-3">Curp</th>
+                      <th className="text-left py-2.5 px-3">Departamento</th>
+                      <th className="text-left py-2.5 px-3">Curso</th>
+                      <th className="text-left py-2.5 px-3">Email</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 bg-white">
-                    {listaAsistenciaFiltrada.length === 0 ? (
+                  <tbody className="divide-y divide-slate-100">
+                    {padronFiltrado.slice(0, 200).map((row, idx) => (
+                      <tr key={idx} className="hover:bg-slate-50/70">
+                        <td className="py-2 px-3 font-mono whitespace-nowrap text-slate-700">{row['Folio personal'] || '—'}</td>
+                        <td className="py-2 px-3 font-semibold text-slate-800">{row.NombreCompleto}</td>
+                        <td className="py-2 px-3 font-mono text-slate-600">{row.Curp}</td>
+                        <td className="py-2 px-3 text-slate-600">{row.Departamento}</td>
+                        <td className="py-2 px-3 text-slate-700">{row.Curso}</td>
+                        <td className="py-2 px-3 text-slate-500">{row.Email}</td>
+                      </tr>
+                    ))}
+                    {padronFiltrado.length === 0 && (
                       <tr>
-                        <td colSpan={7} className="py-8 text-center text-slate-400">
-                          No se encontraron registros de asistencia con los filtros seleccionados.
+                        <td colSpan={6} className="py-8 text-center text-slate-400">
+                          No hay registros que coincidan con estos filtros.
                         </td>
                       </tr>
-                    ) : (
-                      listaAsistenciaFiltrada.map((item, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50 transition-colors">
-                          <td className="py-2 px-3 text-center text-slate-400 font-mono">{idx + 1}</td>
-                          <td className="py-2 px-3 font-bold text-itd-navy">{item.nombre}</td>
-                          <td className="py-2 px-3 text-slate-700 font-medium">{item.curso}</td>
-                          <td className="py-2 px-3 text-slate-600">{item.departamento}</td>
-                          <td className="py-2 px-3 font-mono font-semibold text-slate-800">
-                            {item.folioCurso || item.folio || 'S/F'}
-                          </td>
-                          <td className="py-2 px-3 font-mono text-slate-500">
-                            {item.folioPersonal || item.folio || 'S/F'}
-                          </td>
-                          <td className="py-2 px-3 text-center">
-                            <span
-                              className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                item.asistencia === 'Aprobada' || item.asistencia === 'Acreditado'
-                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                  : 'bg-amber-100 text-amber-800 border border-amber-200'
-                              }`}
-                            >
-                              {item.asistencia === 'Aprobada' || item.asistencia === 'Acreditado'
-                                ? '✓ Aprobada'
-                                : '⏳ Pendiente'}
-                            </span>
-                          </td>
-                        </tr>
-                      ))
                     )}
                   </tbody>
                 </table>
               </div>
+              {padronFiltrado.length > 200 && (
+                <p className="text-[11px] text-slate-500 text-right">
+                  Mostrando primeros 200 en vista previa; las descargas Excel / CSV / PDF incluyen los {padronFiltrado.length} registros.
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          {/* Controles de Selección de Periodo (Estadísticas) */}
+          <div className="flex flex-wrap items-end gap-3 bg-slate-50/70 p-4 rounded-xl border border-slate-200">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Tipo de Periodo</label>
+              <select
+                value={tipoPeriodo}
+                onChange={(e) => {
+                  setTipoPeriodo(e.target.value)
+                  setReporte(null)
+                  setErrorMsg('')
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-2xs focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
+              >
+                <option value="">-- Selecciona un periodo --</option>
+                <option value="trimestre">Por Trimestre (individual)</option>
+                <option value="acumulado">Acumulado al Trimestre</option>
+                <option value="anio">Acumulado Anual (Año completo)</option>
+                <option value="actual">Trimestre actual en curso</option>
+              </select>
+            </div>
+
+            {tipoPeriodo && tipoPeriodo !== 'actual' && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Año</label>
+                <select
+                  value={anio}
+                  onChange={(e) => {
+                    setAnio(Number(e.target.value))
+                    setReporte(null)
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-2xs focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
+                >
+                  {ANIOS.map((a) => (
+                    <option key={a} value={a}>{a}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {tipoPeriodo === 'trimestre' && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Trimestre específico</label>
+                <select
+                  value={trimestre}
+                  onChange={(e) => {
+                    setTrimestre(Number(e.target.value))
+                    setReporte(null)
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-2xs focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
+                >
+                  <option value={1}>Trimestre 1 (Enero - Marzo)</option>
+                  <option value={2}>Trimestre 2 (Abril - Junio)</option>
+                  <option value={3}>Trimestre 3 (Julio - Septiembre)</option>
+                  <option value={4}>Trimestre 4 (Octubre - Diciembre)</option>
+                </select>
+              </div>
+            )}
+
+            {tipoPeriodo === 'acumulado' && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Corte Acumulado</label>
+                <select
+                  value={trimestre}
+                  onChange={(e) => {
+                    setTrimestre(Number(e.target.value))
+                    setReporte(null)
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-2xs focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
+                >
+                  <option value={1}>Acumulado al 1° Trimestre (Enero - Marzo)</option>
+                  <option value={2}>Acumulado al 2° Trimestre (Enero a Junio)</option>
+                  <option value={3}>Acumulado al 3° Trimestre (Enero a Septiembre)</option>
+                  <option value={4}>Acumulado al 4° Trimestre / Anual (Todo el año)</option>
+                </select>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => generar()}
+              disabled={cargando || !tipoPeriodo}
+              className="rounded-lg bg-itd-navy text-white px-5 py-2 text-sm font-semibold hover:bg-itd-navyDark transition-colors disabled:opacity-40 cursor-pointer shadow-xs flex items-center gap-1.5"
+            >
+              {cargando ? (
+                <>
+                  <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin"></span>
+                  <span>Generando…</span>
+                </>
+              ) : (
+                <>
+                  <span>⚡</span>
+                  <span>Generar reporte</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {!reporte && !cargando && (
+            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 p-10 text-center space-y-2">
+              <p className="text-sm font-semibold text-slate-700">
+                Selecciona el tipo de periodo y presiona <strong>Generar reporte</strong>
+              </p>
+              <p className="text-xs text-slate-500">
+                No se cargan datos automáticamente para evitar mostrar cifras de otro periodo antes de elegir tus filtros.
+                También puedes cambiar a <strong>Base de Inscritos (Excel / CSV / PDF)</strong> arriba a la derecha.
+              </p>
             </div>
           )}
 
-          {/* VISTAS EXISTENTES */}
-          {vista === 'oficio' ? (
-            <div className="space-y-6 animate-fade-in">
-              {/* Panel de configuración de parámetros del Oficio Oficial */}
-              <div className="bg-slate-50 p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
-                  <div>
-                    <h3 className="text-sm font-bold text-itd-navy flex items-center gap-2">
-                      <span>⚙️</span> Parámetros del Oficio Institucional (Personalización en tiempo real)
-                    </h3>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Personaliza número de oficio, fecha en encabezado, nombre de la jefa/jefe y firmante.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={descargarOficioWord}
-                      className="rounded-lg bg-blue-700 hover:bg-blue-800 text-white px-3.5 py-1.5 text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-all"
-                    >
-                      <span>📝</span> Descargar .DOC (Word)
-                    </button>
-                    <button
-                      onClick={descargarOficioPDF}
-                      className="rounded-lg bg-itd-guinda hover:bg-itd-guinda/90 text-white px-3.5 py-1.5 text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-all"
-                    >
-                      <span>📄</span> Descargar PDF Oficial
-                    </button>
-                  </div>
+          {reporte && (
+            <div className="space-y-5">
+              {/* Métricas Resumen */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
+                  <p className="text-2xl font-bold text-itd-navy">{reporte.totalInscripciones}</p>
+                  <p className="text-xs font-medium text-slate-500 mt-0.5">Total inscripciones</p>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                  {/* Número de Oficio */}
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Número de Oficio (Oficio No. XXX/{anio})
-                    </label>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-slate-500 bg-white border border-slate-300 px-2.5 py-2 rounded-lg">Oficio No.</span>
-                      <input
-                        type="text"
-                        value={numOficio}
-                        onChange={(e) => setNumOficio(e.target.value)}
-                        placeholder="Ej. 416"
-                        className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-itd-navy focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
-                      />
-                      <span className="text-xs font-bold text-slate-600">/{anio}</span>
-                    </div>
-                  </div>
-
-                  {/* Fecha de Emisión */}
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Fecha en Encabezado Superior Derecho
-                    </label>
-                    <input
-                      type="text"
-                      value={fechaOficio}
-                      onChange={(e) => setFechaOficio(e.target.value)}
-                      placeholder="Durango, Dgo., 8 de octubre de 2026"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
-                    />
-                  </div>
-
-                  {/* Modo de Conteo */}
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Cálculo de Indicadores
-                    </label>
-                    <select
-                      value={modoConteo}
-                      onChange={(e) => setModoConteo(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
-                    >
-                      <option value="unicos">Docentes Únicos (1 docente = 1 conteo · Recomendado)</option>
-                      <option value="registros">Total de Registros / Inscripciones</option>
-                    </select>
-                  </div>
-
-                  {/* Nombre Jefe/a */}
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Nombre de Jefa/Jefe de Depto. Desarrollo Académico
-                    </label>
-                    <input
-                      type="text"
-                      value={nombreJefe}
-                      onChange={(e) => setNombreJefe(e.target.value)}
-                      placeholder="M.C. MÓNICA ROSALES PÉREZ"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
-                    />
-                  </div>
-
-                  {/* Cargo Jefe/a */}
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Cargo del Destinatario
-                    </label>
-                    <input
-                      type="text"
-                      value={cargoJefe}
-                      onChange={(e) => setCargoJefe(e.target.value)}
-                      placeholder="JEFA DEL DEPTO. DESARROLLO ACADÉMICO"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
-                    />
-                  </div>
-
-                  {/* Quien Firma (Nombre) */}
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Quien Firma (Nombre)
-                    </label>
-                    <input
-                      type="text"
-                      value={nombreFirma}
-                      onChange={(e) => setNombreFirma(e.target.value)}
-                      placeholder="M.C. Alejandro Calderón Rentería"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
-                    />
-                  </div>
-
-                  {/* Quien Firma (Cargo) */}
-                  <div className="sm:col-span-2 lg:col-span-1">
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Cargo de Quien Firma
-                    </label>
-                    <input
-                      type="text"
-                      value={cargoFirma}
-                      onChange={(e) => setCargoFirma(e.target.value)}
-                      placeholder="Coordinador de Actualización Docente"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
-                    />
-                  </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
+                  <p className="text-2xl font-bold text-green-700">{reporte.docentesUnicos}</p>
+                  <p className="text-xs font-medium text-slate-500 mt-0.5">Docentes únicos</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
+                  <p className="text-2xl font-bold text-amber-600">{reporte.porcentajeParticipacion}%</p>
+                  <p className="text-xs font-medium text-slate-500 mt-0.5">Cobertura de plantilla</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
+                  <p className="text-2xl font-bold text-itd-guinda">{reporte.sinParticipar?.total || 0}</p>
+                  <p className="text-xs font-medium text-slate-500 mt-0.5">
+                    Sin participar (H:{reporte.sinParticipar?.porGenero?.Hombre || 0} M:{reporte.sinParticipar?.porGenero?.Mujer || 0})
+                  </p>
                 </div>
               </div>
 
-              {/* Vista Previa en Vivo de la Hoja Membretada */}
-              <div className="bg-slate-200/80 p-4 sm:p-8 rounded-2xl flex justify-center overflow-x-auto shadow-inner">
-                <div className="bg-white text-slate-900 shadow-2xl border border-slate-300 w-full max-w-[760px] text-xs sm:text-sm font-sans relative overflow-hidden flex flex-col justify-between min-h-[920px]">
-                  <div className="w-full bg-white select-none">
-                    <img
-                      src={HEADER_OFICIO_BASE64}
-                      alt="Membrete Superior Oficial TecNM / ITD"
-                      className="w-full h-auto block pointer-events-none"
-                    />
-                  </div>
+              {/* Barra de Acciones y Pestañas */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={descargarOficioWord}
+                    className="rounded-lg bg-blue-700 hover:bg-blue-800 text-white px-3.5 py-2 text-xs font-semibold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <span>📝</span> Oficio (.DOC Word)
+                  </button>
+                  <button
+                    onClick={descargarOficioPDF}
+                    className="rounded-lg bg-itd-guinda hover:bg-itd-guinda/90 text-white px-3.5 py-2 text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <span>📜</span> Descargar Oficio (PDF)
+                  </button>
+                  <button
+                    onClick={exportarExcel}
+                    className="rounded-lg bg-green-700 hover:bg-green-800 text-white px-3.5 py-2 text-xs font-semibold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <span>📊</span> Excel
+                  </button>
+                  <button
+                    onClick={exportarPDF}
+                    className="rounded-lg bg-slate-700 hover:bg-slate-800 text-white px-3.5 py-2 text-xs font-semibold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <span>📄</span> Reporte Detallado (PDF)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={exportarGraficasPDF}
+                    disabled={generandoGraficasPDF}
+                    className="rounded-lg bg-itd-navy hover:bg-itd-navy/90 text-white px-3.5 py-2 text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
+                  >
+                    <span>{generandoGraficasPDF ? '⏳' : '📈'}</span>
+                    <span>{generandoGraficasPDF ? 'Generando…' : 'Evolución y Gráficas (PDF)'}</span>
+                  </button>
+                </div>
 
-                  <div className="p-8 sm:p-12 pt-5 pb-4 flex-1">
-                    <div className="text-right mb-6 space-y-0.5">
-                      <p className="font-bold text-slate-900 text-xs sm:text-sm">Instituto Tecnológico de Durango</p>
-                      <p className="text-slate-700 text-[11px] sm:text-xs mb-1.5">Departamento de desarrollo académico</p>
-                      <p className="text-slate-800 text-xs sm:text-sm">{fechaOficio}</p>
-                      <p className="font-bold text-slate-900 text-xs sm:text-sm">Oficio No. {numOficio}/{anio}</p>
-                    </div>
+                <div className="flex flex-wrap rounded-lg border border-slate-200 overflow-hidden bg-slate-100 p-0.5">
+                  <button
+                    onClick={() => setVista('oficio')}
+                    className={`px-3 py-1.5 text-xs font-bold rounded-md transition-all cursor-pointer flex items-center gap-1.5 ${
+                      vista === 'oficio' ? 'bg-itd-navy text-white shadow-xs' : 'text-slate-700 hover:text-slate-900'
+                    }`}
+                  >
+                    <span>📜</span> Oficio Oficial ITD
+                  </button>
+                  <button
+                    onClick={() => setVista('asistencia')}
+                    className={`px-3 py-1.5 text-xs font-bold rounded-md transition-all cursor-pointer flex items-center gap-1.5 ${
+                      vista === 'asistencia' ? 'bg-itd-navy text-white shadow-xs' : 'text-slate-700 hover:text-slate-900'
+                    }`}
+                  >
+                    <span>📋</span> Lista de Asistencia (por Depto)
+                  </button>
+                  <button
+                    onClick={() => setVista('tabla')}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all cursor-pointer ${
+                      vista === 'tabla' ? 'bg-white text-itd-navy shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Tabla
+                  </button>
+                  <button
+                    onClick={() => setVista('graficas')}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all cursor-pointer ${
+                      vista === 'graficas' ? 'bg-white text-itd-navy shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Gráficas
+                  </button>
+                  <button
+                    onClick={() => setVista('participantes')}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all cursor-pointer ${
+                      vista === 'participantes' ? 'bg-white text-itd-navy shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Participantes
+                  </button>
+                </div>
+              </div>
 
-                    <div className="mb-5 space-y-0.5 font-bold text-slate-900 text-xs sm:text-sm">
-                      <p className="tracking-wide">{nombreJefe.toUpperCase()}</p>
-                      <p>{cargoJefe.toUpperCase()}</p>
-                      <p>PRESENTE</p>
-                    </div>
-
-                    <p className="text-justify text-slate-800 text-xs sm:text-sm mb-4 leading-relaxed">
-                      Sirva la presente para informarle que durante {periodoTextoOficio()}, el programa de Formación y Actualización Docente presenta los siguientes resultados:
-                    </p>
-
-                    <div className="border border-slate-300 rounded-xs overflow-hidden mb-4 shadow-2xs">
-                      <table className="w-full text-xs border-collapse">
-                        <thead>
-                          <tr className="bg-slate-100/90 text-slate-800 border-b border-slate-300 font-bold">
-                            <th className="text-left py-2 px-3">Indicador / Concepto</th>
-                            <th className="text-right py-2 px-3 w-36">Valor / Cantidad</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-200">
-                          {obtenerFilasIndicadores(
-                            modoConteo === 'unicos'
-                              ? (reporte.indicadoresOficio || {})
-                              : (reporte.indicadoresRegistros || {})
-                          ).map((row, i) => (
-                            <tr key={i} className={i % 2 === 1 ? 'bg-slate-50/50' : 'bg-white'}>
-                              <td className="py-1.5 px-3 text-slate-800">{row.concepto}</td>
-                              <td className="py-1.5 px-3 text-right font-bold text-slate-900">{row.valor}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    <p className="text-justify text-slate-800 text-xs sm:text-sm mb-8 leading-relaxed">
-                      Los indicadores muestran una participación en las actividades de actualización docente, alcanzando una cobertura del{' '}
-                      <strong className="text-slate-900 font-bold">
-                        {(modoConteo === 'unicos'
-                          ? reporte.indicadoresOficio?.coberturaPorcentaje
-                          : reporte.indicadoresRegistros?.coberturaPorcentaje) || reporte.porcentajeParticipacion}%
-                      </strong>
-                      .
-                    </p>
-
-                    <div className="space-y-0.5 mb-8 text-xs sm:text-sm">
-                      <p className="font-bold tracking-widest text-slate-900">A T E N T A M E N T E</p>
-                      <p className="italic text-slate-700 text-[11px]">Excelencia en Educación Tecnológica®</p>
-                      <p className="italic text-slate-700 text-[11px] mb-8">La Técnica al Servicio de la Patria</p>
-
-                      <div className="pt-8">
-                        <p className="font-bold text-slate-900">{nombreFirma}</p>
-                        <p className="font-bold text-slate-700 text-[11px]">{cargoFirma}</p>
+              {/* VISTAS */}
+              {vista === 'oficio' ? (
+                <div className="space-y-6 animate-fade-in">
+                  <div className="bg-slate-50 p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
+                      <div>
+                        <h3 className="text-sm font-bold text-itd-navy flex items-center gap-2">
+                          <span>⚙️</span> Parámetros del Oficio Institucional (Personalización en tiempo real)
+                        </h3>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          Personaliza número de oficio, fecha en encabezado, nombre de la jefa/jefe y firmante.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={descargarOficioWord}
+                          className="rounded-lg bg-blue-700 hover:bg-blue-800 text-white px-3.5 py-1.5 text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-all"
+                        >
+                          <span>📝</span> Descargar .DOC (Word)
+                        </button>
+                        <button
+                          onClick={descargarOficioPDF}
+                          className="rounded-lg bg-itd-guinda hover:bg-itd-guinda/90 text-white px-3.5 py-1.5 text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-all"
+                        >
+                          <span>📄</span> Descargar PDF Oficial
+                        </button>
                       </div>
                     </div>
 
-                    <p className="text-[11px] text-slate-500 mb-6">c.c.p Archivo</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Número de Oficio (Oficio No. XXX/{anio})
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-slate-500 bg-white border border-slate-300 px-2.5 py-2 rounded-lg">Oficio No.</span>
+                          <input
+                            type="text"
+                            value={numOficio}
+                            onChange={(e) => setNumOficio(e.target.value)}
+                            placeholder="Ej. 416"
+                            className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-itd-navy focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
+                          />
+                          <span className="text-xs font-bold text-slate-600">/{anio}</span>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Fecha en Encabezado Superior Derecho
+                        </label>
+                        <input
+                          type="text"
+                          value={fechaOficio}
+                          onChange={(e) => setFechaOficio(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Cálculo de Indicadores
+                        </label>
+                        <select
+                          value={modoConteo}
+                          onChange={(e) => setModoConteo(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
+                        >
+                          <option value="unicos">Docentes Únicos (1 docente = 1 conteo · Recomendado)</option>
+                          <option value="registros">Total de Registros / Inscripciones</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Nombre de Jefa/Jefe de Depto. Desarrollo Académico
+                        </label>
+                        <input
+                          type="text"
+                          value={nombreJefe}
+                          onChange={(e) => setNombreJefe(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Cargo del Destinatario
+                        </label>
+                        <input
+                          type="text"
+                          value={cargoJefe}
+                          onChange={(e) => setCargoJefe(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Quien Firma (Nombre)
+                        </label>
+                        <input
+                          type="text"
+                          value={nombreFirma}
+                          onChange={(e) => setNombreFirma(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2 lg:col-span-1">
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Cargo de Quien Firma
+                        </label>
+                        <input
+                          type="text"
+                          value={cargoFirma}
+                          onChange={(e) => setCargoFirma(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
+                        />
+                      </div>
+                    </div>
                   </div>
 
-                  <div className="w-full mt-auto bg-white select-none">
-                    <img
-                      src={FOOTER_OFICIO_BASE64}
-                      alt="Pie de Página Oficial ITD"
-                      className="w-full h-auto block pointer-events-none"
-                    />
+                  {/* Vista Previa Hoja Membretada */}
+                  <div className="bg-slate-200/80 p-4 sm:p-8 rounded-2xl flex justify-center overflow-x-auto shadow-inner">
+                    <div className="bg-white text-slate-900 shadow-2xl border border-slate-300 w-full max-w-[760px] text-xs sm:text-sm font-sans relative overflow-hidden flex flex-col justify-between min-h-[920px]">
+                      <div className="w-full bg-white select-none">
+                        <img
+                          src={HEADER_OFICIO_BASE64}
+                          alt="Membrete Superior Oficial TecNM / ITD"
+                          className="w-full h-auto block pointer-events-none"
+                        />
+                      </div>
+
+                      <div className="p-8 sm:p-12 pt-5 pb-4 flex-1">
+                        <div className="text-right mb-6 space-y-0.5">
+                          <p className="font-bold text-slate-900 text-xs sm:text-sm">Instituto Tecnológico de Durango</p>
+                          <p className="text-slate-700 text-[11px] sm:text-xs mb-1.5">Departamento de desarrollo académico</p>
+                          <p className="text-slate-800 text-xs sm:text-sm">{fechaOficio}</p>
+                          <p className="font-bold text-slate-900 text-xs sm:text-sm">Oficio No. {numOficio}/{anio}</p>
+                        </div>
+
+                        <div className="mb-5 space-y-0.5 font-bold text-slate-900 text-xs sm:text-sm">
+                          <p className="tracking-wide">{nombreJefe.toUpperCase()}</p>
+                          <p>{cargoJefe.toUpperCase()}</p>
+                          <p>PRESENTE</p>
+                        </div>
+
+                        <p className="text-justify text-slate-800 text-xs sm:text-sm mb-4 leading-relaxed">
+                          Sirva la presente para informarle que durante {periodoTextoOficio()}, el programa de Formación y Actualización Docente presenta los siguientes resultados:
+                        </p>
+
+                        <div className="border border-slate-300 rounded-xs overflow-hidden mb-4 shadow-2xs">
+                          <table className="w-full text-xs border-collapse">
+                            <thead>
+                              <tr className="bg-slate-100/90 text-slate-800 border-b border-slate-300 font-bold">
+                                <th className="text-left py-2 px-3">Indicador / Concepto</th>
+                                <th className="text-right py-2 px-3 w-36">Valor / Cantidad</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-200">
+                              {obtenerFilasIndicadores(
+                                modoConteo === 'unicos'
+                                  ? (reporte.indicadoresOficio || {})
+                                  : (reporte.indicadoresRegistros || {})
+                              ).map((row, i) => (
+                                <tr key={i} className={i % 2 === 1 ? 'bg-slate-50/50' : 'bg-white'}>
+                                  <td className="py-1.5 px-3 text-slate-800">{row.concepto}</td>
+                                  <td className="py-1.5 px-3 text-right font-bold text-slate-900">{row.valor}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        <p className="text-justify text-slate-800 text-xs sm:text-sm mb-8 leading-relaxed">
+                          Los indicadores muestran una participación en las actividades de actualización docente, alcanzando una cobertura del{' '}
+                          <strong className="text-slate-900 font-bold">
+                            {(modoConteo === 'unicos'
+                              ? reporte.indicadoresOficio?.coberturaPorcentaje
+                              : reporte.indicadoresRegistros?.coberturaPorcentaje) || reporte.porcentajeParticipacion}%
+                          </strong>
+                          .
+                        </p>
+
+                        <div className="space-y-0.5 mb-8 text-xs sm:text-sm">
+                          <p className="font-bold tracking-widest text-slate-900">A T E N T A M E N T E</p>
+                          <p className="italic text-slate-700 text-[11px]">Excelencia en Educación Tecnológica®</p>
+                          <p className="italic text-slate-700 text-[11px] mb-8">La Técnica al Servicio de la Patria</p>
+
+                          <div className="pt-8">
+                            <p className="font-bold text-slate-900">{nombreFirma}</p>
+                            <p className="font-bold text-slate-700 text-[11px]">{cargoFirma}</p>
+                          </div>
+                        </div>
+
+                        <p className="text-[11px] text-slate-500 mb-6">c.c.p Archivo</p>
+                      </div>
+
+                      <div className="w-full mt-auto bg-white select-none">
+                        <img
+                          src={FOOTER_OFICIO_BASE64}
+                          alt="Pie de Página Oficial ITD"
+                          className="w-full h-auto block pointer-events-none"
+                        />
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
-
-              {/* Bitácora y Registro de Oficios Oficiales Generados */}
-              <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100">
-                  <div>
-                    <h4 className="font-bold text-xs text-itd-navy uppercase tracking-wider flex items-center gap-1.5">
-                      <span>📋</span> Bitácora de Oficios Oficiales Emitidos
-                    </h4>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Registro de oficios generados para archivo institucional y constancia. Los botones PDF y Word de cada fila regeneran el oficio de ese periodo con los datos actuales.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 self-start sm:self-auto">
-                    {historialReportes.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={vaciarBitacora}
-                        className="px-2.5 py-1 text-xs font-semibold rounded bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 flex items-center gap-1 cursor-pointer"
+              ) : vista === 'asistencia' ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-end gap-3 bg-slate-50/70 p-3.5 rounded-xl border border-slate-200">
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                        Departamento ({departamentosCatalogo.length})
+                      </label>
+                      <select
+                        value={filtroDepartamento}
+                        onChange={(e) => setFiltroDepartamento(e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 max-w-xs"
                       >
-                        <span>🗑</span> Vaciar bitácora
-                      </button>
-                    )}
+                        <option value="">Todos los departamentos ({departamentosCatalogo.length})</option>
+                        {departamentosCatalogo.map((deptoNombre) => (
+                          <option key={deptoNombre} value={deptoNombre}>{deptoNombre}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                        Buscar docente / curso / folio
+                      </label>
+                      <input
+                        type="text"
+                        value={busquedaNombre}
+                        onChange={(e) => setBusquedaNombre(e.target.value)}
+                        placeholder="Nombre, curso, clave o folio…"
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                        Estatus asistencia
+                      </label>
+                      <select
+                        value={filtroEstatusAsistencia}
+                        onChange={(e) => setFiltroEstatusAsistencia(e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800"
+                      >
+                        <option value="">Todas las asistencias</option>
+                        <option value="Aprobada">Aprobada</option>
+                        <option value="En proceso">En proceso</option>
+                      </select>
+                    </div>
                     <button
-                      type="button"
-                      onClick={cargarHistorialSupabase}
-                      className="px-2.5 py-1 text-xs font-semibold rounded bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center gap-1 cursor-pointer"
+                      onClick={() => exportarParticipantesExcel(true)}
+                      className="rounded-lg bg-green-700 hover:bg-green-800 text-white px-3 py-1.5 text-xs font-semibold shadow-xs cursor-pointer"
                     >
-                      <span>🔄</span> Sincronizar
+                      📊 Descargar Excel
+                    </button>
+                    <button
+                      onClick={() => exportarParticipantesPDF(true)}
+                      className="rounded-lg bg-itd-guinda hover:bg-itd-guinda/90 text-white px-3 py-1.5 text-xs font-semibold shadow-xs cursor-pointer"
+                    >
+                      📕 Descargar PDF
                     </button>
                   </div>
-                </div>
 
-                {historialReportes.length === 0 ? (
-                  <div className="text-center py-6 text-slate-400 bg-slate-50/50 rounded-lg border border-dashed border-slate-200">
-                    <p className="text-xs">No hay oficios registrados en la bitácora todavía.</p>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      Al presionar &quot;Descargar .DOC (Word)&quot; o &quot;Descargar PDF Oficial&quot;, el oficio se registrará aquí automáticamente.
-                    </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-slate-600">{tituloPeriodo()}</p>
+                    <span className="text-xs font-bold text-itd-navy bg-blue-50 border border-blue-200 px-3 py-1 rounded-lg">
+                      {participantesFiltrados(reporte, true).length} docente(s) encontrado(s)
+                    </span>
                   </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs text-left">
-                      <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+
+                  <div className="overflow-x-auto max-h-[500px] overflow-y-auto rounded-xl border border-slate-200">
+                    <table className="w-full text-xs border-collapse">
+                      <thead className="sticky top-0 bg-itd-navy text-white">
                         <tr>
-                          <th className="p-2">Folio Oficio</th>
-                          <th className="p-2">Periodo</th>
-                          <th className="p-2 text-center">Registros</th>
-                          <th className="p-2">Fecha Emisión</th>
-                          <th className="p-2">Elaboró</th>
-                          <th className="p-2 text-right">Descargar</th>
+                          <th className="text-left py-2.5 px-3">Docente</th>
+                          <th className="text-left py-2.5 px-3">Curso</th>
+                          <th className="text-left py-2.5 px-3">Departamento</th>
+                          <th className="text-left py-2.5 px-3">Clave / Folio del Curso</th>
+                          <th className="text-left py-2.5 px-3">Folio Personal</th>
+                          <th className="text-left py-2.5 px-3">Asistencia</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {historialReportes.map((item, idx) => (
-                          <tr key={item.id || item.folio || idx} className="hover:bg-slate-50/80">
-                            <td className="p-2 font-bold text-itd-navy flex items-center gap-1.5">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block"></span>
-                              {item.folio}
-                            </td>
-                            <td className="p-2 text-slate-700">{item.periodo}</td>
-                            <td className="p-2 text-center font-bold">{item.total_inscripciones || item.totalInscripciones || '—'}</td>
-                            <td className="p-2 text-slate-500">
-                              {formatearFechaSegura(item.created_at || item.fecha)}
-                            </td>
-                            <td className="p-2 text-slate-600 truncate max-w-[150px]">{item.elaboro || nombreFirma}</td>
-                            <td className="p-2 text-right space-x-1.5">
-                              <button
-                                type="button"
-                                onClick={() => regenerarOficioDeRegistro(item, 'pdf', `${item.id || item.folio || idx}-${idx}-pdf`)}
-                                disabled={Boolean(regenerando)}
-                                title="Regenera el oficio PDF con el periodo de este registro"
-                                className="text-itd-guinda font-bold hover:underline text-[11px] cursor-pointer disabled:opacity-40 disabled:cursor-wait"
+                        {participantesFiltrados(reporte, true).map((p, i) => (
+                          <tr key={i} className="hover:bg-slate-50/70">
+                            <td className="py-2 px-3 font-semibold text-slate-800">{p.nombre}</td>
+                            <td className="py-2 px-3 text-slate-700">{p.curso}</td>
+                            <td className="py-2 px-3 text-slate-600">{p.departamentoCanon || p.departamento}</td>
+                            <td className="py-2 px-3 font-mono text-slate-600 whitespace-nowrap">{p.folioCurso}</td>
+                            <td className="py-2 px-3 font-mono text-slate-600 whitespace-nowrap">{p.folioPersonal || p.folio}</td>
+                            <td className="py-2 px-3">
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                  p.asistencia === 'Aprobada'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}
                               >
-                                {regenerando === `${item.id || item.folio || idx}-${idx}-pdf` ? '…' : 'PDF'}
-                              </button>
-                              <span className="text-slate-300">·</span>
-                              <button
-                                type="button"
-                                onClick={() => regenerarOficioDeRegistro(item, 'word', `${item.id || item.folio || idx}-${idx}-word`)}
-                                disabled={Boolean(regenerando)}
-                                title="Regenera el oficio Word con el periodo de este registro"
-                                className="text-blue-700 font-bold hover:underline text-[11px] cursor-pointer disabled:opacity-40 disabled:cursor-wait"
-                              >
-                                {regenerando === `${item.id || item.folio || idx}-${idx}-word` ? '…' : 'Word'}
-                              </button>
-                              <span className="text-slate-300">·</span>
-                              <button
-                                type="button"
-                                onClick={() => eliminarRegistroBitacora(item)}
-                                title="Eliminar este registro"
-                                className="text-red-600 font-bold hover:underline text-[11px] cursor-pointer"
-                              >
-                                Eliminar
-                              </button>
+                                {p.asistencia}
+                              </span>
                             </td>
+                          </tr>
+                        ))}
+                        {participantesFiltrados(reporte, true).length === 0 && (
+                          <tr>
+                            <td colSpan={6} className="py-8 text-center text-slate-400">
+                              No hay participantes registrados para este filtro.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : vista === 'tabla' ? (
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-xs border-collapse">
+                    <tbody>
+                      {filasPlanas(reporte).map(([label, valor], i) => (
+                        <tr key={i} className={label ? 'border-b border-slate-100 hover:bg-slate-50/70' : 'h-3 bg-slate-50/40'}>
+                          <td className="py-2 px-4 text-slate-700 font-medium">{label}</td>
+                          <td className="py-2 px-4 font-bold text-slate-900 text-right">{valor}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : vista === 'graficas' ? (
+                <ReportesGraficas reporte={reporte} anioSeleccionado={anio} tipoPeriodo={tipoPeriodo} />
+              ) : (
+                /* VISTA PARTICIPANTES */
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-end gap-3 bg-slate-50/70 p-3.5 rounded-xl border border-slate-200">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Departamento</label>
+                      <select
+                        value={filtroDepartamento}
+                        onChange={(e) => setFiltroDepartamento(e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800"
+                      >
+                        <option value="">Todos los departamentos ({departamentosCatalogo.length})</option>
+                        {departamentosCatalogo.map((deptoNombre) => (
+                          <option key={deptoNombre} value={deptoNombre}>{deptoNombre}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Buscar por nombre</label>
+                      <input
+                        type="text"
+                        value={busquedaNombre}
+                        onChange={(e) => setBusquedaNombre(e.target.value)}
+                        placeholder="Nombre del docente…"
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800"
+                      />
+                    </div>
+                    <button
+                      onClick={() => exportarParticipantesExcel(false)}
+                      className="rounded-lg bg-green-700 hover:bg-green-800 text-white px-3 py-1.5 text-xs font-semibold shadow-xs cursor-pointer"
+                    >
+                      ⬇ Excel
+                    </button>
+                    <button
+                      onClick={() => exportarParticipantesPDF(false)}
+                      className="rounded-lg bg-itd-guinda hover:bg-itd-guinda/90 text-white px-3 py-1.5 text-xs font-semibold shadow-xs cursor-pointer"
+                    >
+                      ⬇ PDF
+                    </button>
+                    <p className="text-xs text-slate-500 ml-auto">
+                      {participantesFiltrados(reporte).length} de {reporte.detalleParticipantes.length} participantes
+                    </p>
+                  </div>
+
+                  <div className="overflow-x-auto max-h-[500px] overflow-y-auto rounded-xl border border-slate-200">
+                    <table className="w-full text-xs border-collapse">
+                      <thead className="sticky top-0 bg-slate-100 text-slate-700 border-b border-slate-200">
+                        <tr>
+                          <th className="text-left py-2 px-3">Folio</th>
+                          <th className="text-left py-2 px-3">Nombre</th>
+                          {!filtroDepartamento && <th className="text-left py-2 px-3">Departamento</th>}
+                          <th className="text-left py-2 px-3">Curso</th>
+                          <th className="text-left py-2 px-3">Departamento Oferente</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {participantesFiltrados(reporte).map((p, i) => (
+                          <tr key={i} className="hover:bg-slate-50/70">
+                            <td className="py-2 px-3 font-mono text-slate-600 whitespace-nowrap">{p.folio}</td>
+                            <td className="py-2 px-3 font-semibold text-slate-800">{p.nombre}</td>
+                            {!filtroDepartamento && <td className="py-2 px-3 text-slate-600">{p.departamentoCanon || p.departamento}</td>}
+                            <td className="py-2 px-3 text-slate-700">{p.curso}</td>
+                            <td className="py-2 px-3 text-slate-500">{p.departamentoOferente}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
-                )}
-              </div>
-            </div>
-          ) : vista === 'tabla' ? (
-            <div className="overflow-x-auto rounded-xl border border-slate-200">
-              <table className="w-full text-xs border-collapse">
-                <tbody>
-                  {filasPlanas(reporte).map(([label, valor], i) => (
-                    <tr key={i} className={label ? 'border-b border-slate-100 hover:bg-slate-50/70' : 'h-3 bg-slate-50/40'}>
-                      <td className="py-2 px-4 text-slate-700 font-medium">{label}</td>
-                      <td className="py-2 px-4 font-bold text-slate-900 text-right">{valor}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : vista === 'graficas' ? (
-            <ReportesGraficas reporte={reporte} anioSeleccionado={anio} tipoPeriodo={tipoPeriodo} />
-          ) : vista === 'participantes' ? (
-            /* VISTA PARTICIPANTES */
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-end gap-3 bg-slate-50/70 p-3.5 rounded-xl border border-slate-200">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Departamento</label>
-                  <select
-                    value={filtroDepartamento}
-                    onChange={(e) => setFiltroDepartamento(e.target.value)}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800"
-                  >
-                    <option value="">Todos los departamentos</option>
-                    {reporte.porDepartamento.map((d) => (
-                      <option key={d.nombre} value={d.nombre}>{d.nombre}</option>
-                    ))}
-                  </select>
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Buscar por nombre</label>
-                  <input
-                    type="text"
-                    value={busquedaNombre}
-                    onChange={(e) => setBusquedaNombre(e.target.value)}
-                    placeholder="Nombre del docente…"
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800"
-                  />
-                </div>
-                <button
-                  onClick={exportarParticipantesExcel}
-                  className="rounded-lg bg-green-700 hover:bg-green-800 text-white px-3 py-1.5 text-xs font-semibold shadow-xs"
-                >
-                  ⬇ Excel
-                </button>
-                <button
-                  onClick={exportarParticipantesPDF}
-                  className="rounded-lg bg-itd-guinda hover:bg-itd-guinda/90 text-white px-3 py-1.5 text-xs font-semibold shadow-xs"
-                >
-                  ⬇ PDF
-                </button>
-                <p className="text-xs text-slate-500 ml-auto">
-                  {participantesFiltrados(reporte).length} de {reporte.detalleParticipantes.length} participantes
+              )}
+            </div>
+          )}
+
+          {/* Bitácora de Oficios Oficiales */}
+          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100">
+              <div>
+                <h4 className="font-bold text-xs text-itd-navy uppercase tracking-wider flex items-center gap-1.5">
+                  <span>📋</span> Bitácora de Oficios Oficiales Emitidos
+                </h4>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Registro de oficios generados para archivo institucional y constancia. Los botones PDF y Word de cada fila regeneran el oficio de ese periodo con los datos actuales.
                 </p>
               </div>
+              <div className="flex items-center gap-2 self-start sm:self-auto">
+                {historialReportes.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={vaciarBitacora}
+                    className="px-2.5 py-1 text-xs font-semibold rounded bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>🗑</span> Vaciar bitácora
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={cargarHistorialSupabase}
+                  className="px-2.5 py-1 text-xs font-semibold rounded bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center gap-1 cursor-pointer"
+                >
+                  <span>🔄</span> Sincronizar
+                </button>
+              </div>
+            </div>
 
-              <div className="overflow-x-auto max-h-[500px] overflow-y-auto rounded-xl border border-slate-200">
-                <table className="w-full text-xs border-collapse">
-                  <thead className="sticky top-0 bg-slate-100 text-slate-700 border-b border-slate-200">
+            {historialReportes.length === 0 ? (
+              <div className="text-center py-6 text-slate-400 bg-slate-50/50 rounded-lg border border-dashed border-slate-200">
+                <p className="text-xs">No hay oficios registrados en la bitácora todavía.</p>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Al presionar &quot;Descargar .DOC (Word)&quot; o &quot;Descargar PDF Oficial&quot;, el oficio se registrará aquí automáticamente.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
                     <tr>
-                      <th className="text-left py-2 px-3">Folio</th>
-                      <th className="text-left py-2 px-3">Nombre</th>
-                      {!filtroDepartamento && <th className="text-left py-2 px-3">Departamento</th>}
-                      <th className="text-left py-2 px-3">Curso</th>
-                      <th className="text-left py-2 px-3">Departamento Oferente</th>
+                      <th className="p-2">Folio Oficio</th>
+                      <th className="p-2">Periodo</th>
+                      <th className="p-2 text-center">Registros</th>
+                      <th className="p-2">Fecha Emisión</th>
+                      <th className="p-2">Elaboró</th>
+                      <th className="p-2 text-right">Descargar</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {participantesFiltrados(reporte).map((p, i) => (
-                      <tr key={i} className="hover:bg-slate-50/70">
-                        <td className="py-2 px-3 font-mono text-slate-600 whitespace-nowrap">{p.folio}</td>
-                        <td className="py-2 px-3 font-semibold text-slate-800">{p.nombre}</td>
-                        {!filtroDepartamento && <td className="py-2 px-3 text-slate-600">{p.departamento}</td>}
-                        <td className="py-2 px-3 text-slate-700">{p.curso}</td>
-                        <td className="py-2 px-3 text-slate-500">{p.departamentoOferente}</td>
+                    {historialReportes.map((item, idx) => (
+                      <tr key={item.id || item.folio || idx} className="hover:bg-slate-50/80">
+                        <td className="p-2 font-bold text-itd-navy flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block"></span>
+                          {item.folio}
+                        </td>
+                        <td className="p-2 text-slate-700">{item.periodo}</td>
+                        <td className="p-2 text-center font-bold">{item.total_inscripciones || item.totalInscripciones || '—'}</td>
+                        <td className="p-2 text-slate-500">
+                          {formatearFechaSegura(item.created_at || item.fecha)}
+                        </td>
+                        <td className="p-2 text-slate-600 truncate max-w-[150px]">{item.elaboro || nombreFirma}</td>
+                        <td className="p-2 text-right space-x-1.5">
+                          <button
+                            type="button"
+                            onClick={() => regenerarOficioDeRegistro(item, 'pdf', `${item.id || item.folio || idx}-${idx}-pdf`)}
+                            disabled={Boolean(regenerando)}
+                            className="text-itd-guinda font-bold hover:underline text-[11px] cursor-pointer disabled:opacity-40 disabled:cursor-wait"
+                          >
+                            {regenerando === `${item.id || item.folio || idx}-${idx}-pdf` ? '…' : 'PDF'}
+                          </button>
+                          <span className="text-slate-300">·</span>
+                          <button
+                            type="button"
+                            onClick={() => regenerarOficioDeRegistro(item, 'word', `${item.id || item.folio || idx}-${idx}-word`)}
+                            disabled={Boolean(regenerando)}
+                            className="text-blue-700 font-bold hover:underline text-[11px] cursor-pointer disabled:opacity-40 disabled:cursor-wait"
+                          >
+                            {regenerando === `${item.id || item.folio || idx}-${idx}-word` ? '…' : 'Word'}
+                          </button>
+                          <span className="text-slate-300">·</span>
+                          <button
+                            type="button"
+                            onClick={() => eliminarRegistroBitacora(item)}
+                            className="text-red-600 font-bold hover:underline text-[11px] cursor-pointer"
+                          >
+                            Eliminar
+                          </button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            </div>
-          ) : null}
-        </div>
+            )}
+          </div>
+        </>
       )}
     </div>
   )
