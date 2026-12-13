@@ -73,6 +73,7 @@ export default function AdminReportes() {
   const [persCurso, setPersCurso] = useState('')
   const [persFolioCurso, setPersFolioCurso] = useState('')
   const [persDepto, setPersDepto] = useState('')
+  const [persTipo, setPersTipo] = useState('') // '' | 'Docente' | 'Profesional'
   const [persEstado, setPersEstado] = useState('activo') // 'activo' | 'aprobada' | 'todos' | 'cancelado'
   const [persCatalogo, setPersCatalogo] = useState({
     cursos: [],
@@ -87,9 +88,10 @@ export default function AdminReportes() {
     curso: true,
     anio: true,
     periodo: true,
-    departamento: false,
+    tipoCurso: false,
     totalParticipantes: false,
-    horasTipo: false,
+    departamento: false,
+    horas: false,
     incluirPersonas: false,
   })
 
@@ -435,19 +437,24 @@ export default function AdminReportes() {
     return filtrados.length > 0 ? filtrados : persCatalogo.folios || []
   }, [persCatalogo.folios, persCurso])
 
-  function filtrarFilasPersonalizado(filasBase, estadoFiltro = persEstado) {
+  function filtrarFilasPersonalizado(filasBase, estadoFiltro = persEstado, tipoFiltro = persTipo) {
     if (!Array.isArray(filasBase)) return []
+    const tNorm = String(tipoFiltro || '').toLowerCase().trim()
     return filasBase.filter((f) => {
       const est = String(f.Estado || 'activo').toLowerCase().trim()
       const asist = String(f.Asistencia || '').toLowerCase().trim()
-      if (estadoFiltro === 'activo') return est !== 'cancelado' && est !== 'baja'
-      if (estadoFiltro === 'aprobada') return est !== 'cancelado' && est !== 'baja' && asist === 'aprobada'
-      if (estadoFiltro === 'cancelado') return est === 'cancelado' || est === 'baja'
+      if (estadoFiltro === 'activo' && (est === 'cancelado' || est === 'baja')) return false
+      if (estadoFiltro === 'aprobada' && (est === 'cancelado' || est === 'baja' || asist !== 'aprobada')) return false
+      if (estadoFiltro === 'cancelado' && est !== 'cancelado' && est !== 'baja') return false
+      if (tNorm && !String(f.tipo || '').toLowerCase().includes(tNorm)) return false
       return true
     })
   }
 
-  const persFiltrado = useMemo(() => filtrarFilasPersonalizado(persFilas, persEstado), [persFilas, persEstado])
+  const persFiltrado = useMemo(
+    () => filtrarFilasPersonalizado(persFilas, persEstado, persTipo),
+    [persFilas, persEstado, persTipo]
+  )
 
   function calcularResumenPersonalizado(lista) {
     const docentesUnicos = new Set()
@@ -641,6 +648,17 @@ export default function AdminReportes() {
       })
     }
 
+    if (colsCfg.tipoCurso) {
+      cols.push({
+        id: 'tipoCurso',
+        label: 'Tipo',
+        wch: 16,
+        widthMm: 22,
+        align: 'center',
+        valor: (r) => r.tipo || '—',
+      })
+    }
+
     if (colsCfg.departamento) {
       cols.push({
         id: 'departamento',
@@ -651,26 +669,23 @@ export default function AdminReportes() {
       })
     }
 
-    if (colsCfg.horasTipo) {
+    if (colsCfg.horas) {
       cols.push({
-        id: 'horasTipo',
-        label: 'Horas / Tipo',
-        wch: 22,
-        widthMm: 26,
-        valor: (r) => {
-          const hrs = r.Horas !== undefined && r.Horas !== '' ? `${r.Horas} hrs` : ''
-          const tip = r.tipo || ''
-          return [hrs, tip].filter(Boolean).join(' · ') || '—'
-        },
+        id: 'horas',
+        label: 'Horas',
+        wch: 10,
+        widthMm: 14,
+        align: 'center',
+        valor: (r) => (r.Horas !== undefined && r.Horas !== '' ? `${r.Horas} hrs` : '—'),
       })
     }
 
     if (colsCfg.totalParticipantes && !colsCfg.incluirPersonas) {
       cols.push({
         id: 'total',
-        label: 'Inscritos',
-        wch: 11,
-        widthMm: 16,
+        label: 'Inscritos por curso',
+        wch: 18,
+        widthMm: 24,
         align: 'center',
         valor: (r) => String(r.Total ?? 0),
       })
@@ -710,6 +725,7 @@ export default function AdminReportes() {
       curso: persCurso || 'Todos los cursos',
       folio: persFolioCurso || 'Todos los folios',
       depto: persDepto || 'Todos los departamentos',
+      tipo: persTipo || 'Todos (Docente y Profesional)',
       estado:
         persEstado === 'activo'
           ? 'Solo activos'
@@ -750,6 +766,7 @@ export default function AdminReportes() {
     setPersCurso('')
     setPersFolioCurso('')
     setPersDepto('')
+    setPersTipo('')
     setPersEstado('activo')
     setPersFilas(null)
     setErrorMsg('')
@@ -760,7 +777,7 @@ export default function AdminReportes() {
     if (lista === null) {
       const crudas = await consultarPersonalizado()
       if (!crudas) return
-      lista = filtrarFilasPersonalizado(crudas, persEstado)
+      lista = filtrarFilasPersonalizado(crudas, persEstado, persTipo)
     }
     if (lista.length === 0) {
       setErrorMsg('No hay registros que coincidan con los filtros seleccionados para exportar a Excel.')
@@ -776,8 +793,15 @@ export default function AdminReportes() {
           ? 'REPORTE PERSONALIZADO DE CAPACITACIÓN DOCENTE (POR PARTICIPANTE) · ITD'
           : 'REPORTE DE CURSOS DE CAPACITACIÓN DOCENTE · ITD',
       ],
-      [`Año: ${f.anio}`, `Trimestre: ${f.trimestre}`, `Departamento: ${f.depto}`],
-      [`Curso: ${f.curso}`, `Folio curso: ${f.folio}`, `Total de filas: ${filasSalida.length}`],
+      [`Año: ${f.anio}`, `Trimestre: ${f.trimestre}`, `Departamento: ${f.depto}`, `Tipo: ${f.tipo}`],
+      [
+        `Curso: ${f.curso}`,
+        `Folio curso: ${f.folio}`,
+        `Total de filas: ${filasSalida.length}`,
+        persColumnas.totalParticipantes && !persColumnas.incluirPersonas
+          ? `Total inscritos: ${lista.length}`
+          : '',
+      ],
       [],
       cols.map((c) => c.label),
       ...filasSalida.map((r, i) => cols.map((c) => c.valor(r, i))),
@@ -800,7 +824,7 @@ export default function AdminReportes() {
     if (lista === null) {
       const crudas = await consultarPersonalizado()
       if (!crudas) return
-      lista = filtrarFilasPersonalizado(crudas, persEstado)
+      lista = filtrarFilasPersonalizado(crudas, persEstado, persTipo)
     }
     if (lista.length === 0) {
       setErrorMsg('No hay registros que coincidan con los filtros seleccionados para imprimir en PDF.')
@@ -815,13 +839,17 @@ export default function AdminReportes() {
     const usableWidth = (usarHorizontal ? 279.4 : 215.9) - 28
 
     const subtitulos = [
-      `Año: ${f.anio} · Trimestre: ${f.trimestre} · Departamento: ${f.depto}`,
+      `Año: ${f.anio} · Trimestre: ${f.trimestre} · Departamento: ${f.depto} · Tipo: ${f.tipo}`,
     ]
     if (persCurso || persFolioCurso) {
       subtitulos.push(`Curso: ${f.curso} · Folio curso: ${f.folio}`)
     }
     subtitulos.push(
-      `${persColumnas.incluirPersonas ? 'Total participantes' : 'Total de cursos'}: ${filasSalida.length}`
+      persColumnas.incluirPersonas
+        ? `Total participantes: ${filasSalida.length}`
+        : `Total de cursos: ${filasSalida.length}${
+            persColumnas.totalParticipantes ? ` · Total de inscritos sumados: ${lista.length}` : ''
+          }`
     )
 
     const startY = await dibujarEncabezadoPDF(
@@ -1284,7 +1312,7 @@ export default function AdminReportes() {
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Año</label>
                 <select
@@ -1342,6 +1370,19 @@ export default function AdminReportes() {
               </div>
 
               <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Tipo de curso</label>
+                <select
+                  value={persTipo}
+                  onChange={(e) => setPersTipo(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
+                >
+                  <option value="">Todos (Docente y Profesional)</option>
+                  <option value="Docente">Formación Docente</option>
+                  <option value="Profesional">Actualización Profesional</option>
+                </select>
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-2">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
                   Curso ({persCatalogo.cursos?.length || 0})
                 </label>
@@ -1407,9 +1448,10 @@ export default function AdminReportes() {
                   { key: 'curso', label: 'Nombre del curso' },
                   { key: 'anio', label: 'Año' },
                   { key: 'periodo', label: 'Periodo / Trimestre' },
+                  { key: 'tipoCurso', label: 'Tipo (Docente / Profesional)' },
+                  { key: 'totalParticipantes', label: 'Número de inscritos por curso' },
                   { key: 'departamento', label: 'Departamento' },
-                  { key: 'horasTipo', label: 'Horas / Tipo' },
-                  { key: 'totalParticipantes', label: 'Total inscritos' },
+                  { key: 'horas', label: 'Horas' },
                   { key: 'incluirPersonas', label: 'Incluir nombres de personas' },
                 ].map((opt) => {
                   const disabled = opt.key === 'totalParticipantes' && persColumnas.incluirPersonas
