@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { DOMINIO_PERMITIDO } from '../lib/supabaseClient'
-import { formatearRangoFechas, formatearHora } from '../lib/formatoFechas'
+import { formatearRangoFechas } from '../lib/formatoFechas'
+import { formatearHorarioCurso } from '../lib/validacionCursos'
 import {
   ESTADOS_MEXICO,
   NIVELES_ACADEMICOS,
@@ -372,10 +373,7 @@ export default function RegistroExternoModal({
                     {cursos.map((c) => {
                       const seleccionado = cursoId === c.id
                       const sinCupo = (c.cupo_disponible ?? 1) <= 0
-                      const horarioTxt =
-                        c.hora_inicio && c.hora_fin
-                          ? `${formatearHora(c.hora_inicio)} a ${formatearHora(c.hora_fin)} hrs`
-                          : c.horario || 'Horario por confirmar'
+                      const horarioTxt = formatearHorarioCurso(c)
                       return (
                         <button
                           key={c.id}

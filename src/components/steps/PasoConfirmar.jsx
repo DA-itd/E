@@ -1,13 +1,14 @@
 import { useState } from 'react'
 import { supabase } from '../../lib/supabaseClient'
-import { formatearRangoFechas, formatearHora } from '../../lib/formatoFechas'
+import { formatearRangoFechas } from '../../lib/formatoFechas'
 import { etiquetaPeriodoCorto } from '../../lib/preregistroCursoMatch'
 import { enviarCorreoConfirmacionCursos } from '../../lib/registroExterno'
+import { formatearHorarioCurso } from '../../lib/validacionCursos'
 
 const MENSAJES_ERROR = {
   CUPO_LLENO: 'Este curso ya alcanzó su cupo máximo justo antes de tu confirmación.',
   LIMITE_CURSOS: 'Ya tienes 2 cursos activos en esta convocatoria.',
-  TRASLAPE_FECHAS: 'Las fechas de este curso se empalman con otro curso en el que ya estás inscrito.',
+  TRASLAPE_FECHAS: 'Las fechas y horarios de este curso se empalman con otro curso en el que ya estás inscrito.',
 }
 
 function mensajeAmigable(errorMsg) {
@@ -55,9 +56,7 @@ export default function PasoConfirmar({ docente, cursosSeleccionados, todosCurso
           nombre: c.nombre,
           folio_personal: null,
           fechas: formatearRangoFechas(c.fecha_inicio, c.fecha_fin),
-          horario: c.hora_inicio && c.hora_fin
-            ? `${formatearHora(c.hora_inicio)} a ${formatearHora(c.hora_fin)} hrs`
-            : (c.horario || 'Por confirmar'),
+          horario: formatearHorarioCurso(c),
           lugar: c.lugar || 'Por confirmar',
         }
       })
@@ -101,9 +100,7 @@ export default function PasoConfirmar({ docente, cursosSeleccionados, todosCurso
           <div key={curso.id} className="rounded-xl border border-itd-navy/10 p-4">
             <p className="font-medium text-sm text-itd-navyDark">{curso.nombre}</p>
             <p className="text-xs text-itd-navyDark/60 mt-1">
-              {etiquetaPeriodoCorto(curso.semana)} · {formatearRangoFechas(curso.fecha_inicio, curso.fecha_fin)} · {curso.hora_inicio && curso.hora_fin
-                ? `${formatearHora(curso.hora_inicio)} a ${formatearHora(curso.hora_fin)} hrs`
-                : (curso.horario || 'Horario por confirmar')}
+              {etiquetaPeriodoCorto(curso.semana)} · {formatearRangoFechas(curso.fecha_inicio, curso.fecha_fin)} · {formatearHorarioCurso(curso)}
             </p>
             <p className="text-xs text-itd-navyDark/60">{curso.lugar}</p>
             {erroresPorCurso[curso.id] && (

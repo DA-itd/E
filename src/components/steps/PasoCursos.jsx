@@ -1,12 +1,20 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../../lib/supabaseClient'
-import { formatearRangoFechas, formatearHora } from '../../lib/formatoFechas'
+import { formatearRangoFechas } from '../../lib/formatoFechas'
 import {
   esConvocatoriaExtemporanea,
   esPeriodoExtemporaneo,
   etiquetaPeriodoCorto,
   normalizarSemanaPeriodo,
+  seleccionarConvocatoriaPrincipal,
 } from '../../lib/preregistroCursoMatch'
+import {
+  MAX_CURSOS_POR_CONVOCATORIA,
+  contarCursosEnMismaCategoria,
+  esCursoExtemporaneo,
+  formatearHorarioCurso,
+  hayTraslapeHorarioYFecha,
+} from '../../lib/validacionCursos'
 import BotonEscuchar from '../BotonEscuchar'
 
 export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
@@ -14,8 +22,8 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
   const [convocatorias, setConvocatorias] = useState([])
   const [cursos, setCursos] = useState([])
   const [cupos, setCupos] = useState({})
-  const [misActivas, setMisActivas] = useState([]) // [{id, curso_id}]
-  const [seleccion, setSeleccion] = useState([]) // curso_id seleccionados (incluye ya inscritos)
+  const [misActivas, setMisActivas] = useState([]) // [{id, curso_id, folio_personal, cursos}]
+  const [seleccion, setSeleccion] = useState([]) // curso_id seleccionados en convocatorias abiertas
   const [semanaActiva, setSemanaActiva] = useState(null)
   const [busqueda, setBusqueda] = useState('')
   const [avisoCupo, setAvisoCupo] = useState({})
@@ -56,7 +64,7 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
       supabase.from('vista_cupo_cursos').select('*'),
       supabase
         .from('inscripciones')
-        .select('id, curso_id, folio_personal')
+        .select('id, curso_id, folio_personal, cursos(id, convocatoria_id, nombre, semana, fecha_inicio, fecha_fin, hora_inicio, hora_fin, horario)')
         .eq('docente_id', docente.id)
         .eq('estado', 'activo'),
     ])
@@ -88,14 +96,20 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
       }
     })
 
+    const convIdSet = new Set(convIds)
+    const cursosIdsAbiertos = new Set(cursosNormalizados.map((c) => c.id))
+    // Excluir inscripciones históricas de convocatorias pasadas (cerradas), que conservan estado = 'activo'.
+    const activasVigentes = (misData || []).filter(
+      (r) => cursosIdsAbiertos.has(r.curso_id) || convIdSet.has(r.cursos?.convocatoria_id)
+    )
+
     setConvocatorias(convData || [])
     setCursos(cursosNormalizados)
     const mapaCupo = {}
     ;(cupoData || []).forEach((c) => (mapaCupo[c.curso_id] = c))
     setCupos(mapaCupo)
-    const activas = misData || []
-    setMisActivas(activas)
-    setSeleccion(activas.map((r) => r.curso_id))
+    setMisActivas(activasVigentes)
+    setSeleccion(activasVigentes.map((r) => r.curso_id))
 
     const ordenSemana = (s) => (s === 'PERIODO_1' ? 1 : s === 'PERIODO_2' ? 2 : s === 'Extemporáneo' ? 4 : 3)
     const semanas = [...new Set(cursosNormalizados.map((c) => c.semanaGrupo))].sort(
@@ -154,6 +168,17 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
     return cursos.filter((c) => (c.semanaGrupo || normalizarSemanaPeriodo(c.semana || '')) === semanaActiva)
   }, [cursos, semanaActiva, busqueda])
 
+  const cursosActivosSeleccionados = useMemo(() => {
+    const mapaCursos = new Map()
+    cursos.forEach((c) => mapaCursos.set(c.id, c))
+    misActivas.forEach((r) => {
+      if (r.cursos && !mapaCursos.has(r.curso_id)) {
+        mapaCursos.set(r.curso_id, r.cursos)
+      }
+    })
+    return seleccion.map((id) => mapaCursos.get(id)).filter(Boolean)
+  }, [cursos, misActivas, seleccion])
+
   async function liberarCurso(curso) {
     const inscripcion = misActivas.find((r) => r.curso_id === curso.id)
     if (!inscripcion) return
@@ -167,6 +192,7 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
     setLiberando(null)
 
     if (!error) {
+      const horarioTexto = formatearHorarioCurso(curso)
       supabase.functions
         .invoke('send-email', {
           body: {
@@ -178,9 +204,7 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
                 nombre: curso.nombre,
                 folio_personal: inscripcion.folio_personal,
                 fechas: formatearRangoFechas(curso.fecha_inicio, curso.fecha_fin),
-                horario: curso.hora_inicio && curso.hora_fin
-                  ? `${formatearHora(curso.hora_inicio)} a ${formatearHora(curso.hora_fin)} hrs`
-                  : (curso.horario || ''),
+                horario: horarioTexto === 'Horario por confirmar' ? '' : horarioTexto,
                 lugar: curso.lugar,
               },
             ],
@@ -217,20 +241,31 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
       return
     }
 
-    if (seleccion.length >= 2) {
-      setAvisoCupo((prev) => ({ ...prev, [curso.id]: 'Ya seleccionaste 2 cursos, el máximo permitido. Libera uno para elegir otro.' }))
+    // El límite de 2 cursos aplica por convocatoria regular sin contar cursos extemporáneos
+    // ni convocatorias pasadas ya cerradas.
+    const totalMismaCategoria = contarCursosEnMismaCategoria(
+      curso,
+      cursosActivosSeleccionados,
+      convocatorias
+    )
+    if (totalMismaCategoria >= MAX_CURSOS_POR_CONVOCATORIA) {
+      const esExt = esCursoExtemporaneo(curso, convocatorias)
+      setAvisoCupo((prev) => ({
+        ...prev,
+        [curso.id]: esExt
+          ? 'Ya alcanzaste el máximo de 2 cursos en esta convocatoria extemporánea.'
+          : 'Ya seleccionaste 2 cursos en esta convocatoria regular. Libera uno para elegir otro.',
+      }))
       return
     }
 
-    const traslape = seleccion.some((idSel) => {
-      const otro = cursos.find((c) => c.id === idSel)
-      if (!otro) return false
-      return curso.fecha_inicio <= otro.fecha_fin && curso.fecha_fin >= otro.fecha_inicio
-    })
-    if (traslape) {
+    const cursoEmpalmado = cursosActivosSeleccionados.find((otro) =>
+      hayTraslapeHorarioYFecha(curso, otro)
+    )
+    if (cursoEmpalmado) {
       setAvisoCupo((prev) => ({
         ...prev,
-        [curso.id]: 'Las fechas de este curso se empalman con otro que ya seleccionaste.',
+        [curso.id]: `Las fechas y horario de este curso se empalman con "${cursoEmpalmado.nombre}".`,
       }))
       return
     }
@@ -254,6 +289,13 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
 
   const idsYaInscritos = misActivas.map((r) => r.curso_id)
   const nuevasSeleccionadas = seleccion.filter((id) => !idsYaInscritos.includes(id))
+  const convPrincipal = seleccionarConvocatoriaPrincipal(convocatorias)
+  const seleccionadosRegulares = cursosActivosSeleccionados.filter(
+    (c) => !esCursoExtemporaneo(c, convocatorias) && (!convPrincipal || c.convocatoria_id === convPrincipal.id)
+  )
+  const seleccionadosExtemporaneos = cursosActivosSeleccionados.filter((c) =>
+    esCursoExtemporaneo(c, convocatorias)
+  )
 
   return (
     <div className="bg-white rounded-2xl border border-itd-navy/10 shadow-sm p-6 sm:p-8">
@@ -261,11 +303,14 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
         <div>
           <div className="flex items-center gap-2">
             <h2 className="font-display text-xl font-semibold text-itd-navy">Selección de Cursos</h2>
-            <BotonEscuchar texto="Selección de cursos. Selecciona hasta dos cursos de la semana que te interese." />
+            <BotonEscuchar texto="Selección de cursos. Puedes elegir hasta dos cursos en el periodo regular, siempre que no se empalmen en fechas y horarios." />
           </div>
           <p className="text-sm text-itd-navyDark/60">
-            Seleccionados: <strong>{seleccion.length} / 2</strong>
-            {idsYaInscritos.length > 0 && ' (incluye los cursos que ya tenías inscritos)'}
+            Seleccionados en periodo regular: <strong>{seleccionadosRegulares.length} / {MAX_CURSOS_POR_CONVOCATORIA}</strong>
+            {seleccionadosExtemporaneos.length > 0 && (
+              <span> · +{seleccionadosExtemporaneos.length} extemporáneo(s)</span>
+            )}
+            {idsYaInscritos.length > 0 && ' (incluye los cursos vigentes que ya tenías inscritos)'}
           </p>
         </div>
         <input
@@ -332,9 +377,7 @@ export default function PasoCursos({ docente, onSiguiente, onRegresar }) {
           const cerrado = Boolean(curso.cerrado_manualmente)
           const seleccionado = seleccion.includes(curso.id)
           const yaEstaba = idsYaInscritos.includes(curso.id)
-          const horarioTexto = curso.hora_inicio && curso.hora_fin
-            ? `${formatearHora(curso.hora_inicio)} a ${formatearHora(curso.hora_fin)} hrs`
-            : (curso.horario || 'Horario por confirmar')
+          const horarioTexto = formatearHorarioCurso(curso)
 
           return (
             <button

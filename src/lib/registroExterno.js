@@ -1,5 +1,6 @@
 import { supabase, DOMINIO_PERMITIDO } from './supabaseClient'
-import { formatearRangoFechas, formatearHora } from './formatoFechas'
+import { formatearRangoFechas } from './formatoFechas'
+import { formatearHorarioCurso } from './validacionCursos'
 
 export const CURP_REGEX =
   /^[A-Z]{1}[AEIOUX]{1}[A-Z]{2}[0-9]{2}(0[1-9]|1[0-2])(0[1-9]|1[0-9]|2[0-9]|3[01])[HM](AS|BC|BS|CC|CS|CH|CL|CM|DF|DG|GT|GR|HG|JC|MC|MN|MS|NT|NL|OC|PL|QO|QR|SP|SL|SR|TC|TS|TL|VZ|YN|ZS|NE)[B-DF-HJ-NP-TV-Z]{3}[A-Z0-9][0-9]$/
@@ -227,7 +228,7 @@ const MENSAJES_RPC_EXTERNO = {
     'Ese CURP ya está registrado con otro correo electrónico. Verifica tus datos o usa el correo con el que te registraste antes.',
   LIMITE_CURSOS: 'Ya alcanzaste el límite de cursos activos permitidos en esta convocatoria.',
   TRASLAPE_FECHAS:
-    'Las fechas de este curso se empalman con otro curso en el que ya estás inscrito.',
+    'Las fechas y horarios de este curso se empalman con otro curso en el que ya estás inscrito.',
 }
 
 export function traducirErrorRegistroExterno(error) {
@@ -316,10 +317,10 @@ export async function enviarConfirmacionRegistroExterno({
     return { ok: false, errorMsg: 'Faltan datos del curso para enviar el comprobante por correo.' }
   }
 
-  const horarioTexto =
-    curso.hora_inicio && curso.hora_fin
-      ? `${formatearHora(curso.hora_inicio)} a ${formatearHora(curso.hora_fin)} hrs`
-      : resultado?.horario || curso.horario || 'Por confirmar'
+  const horarioTexto = formatearHorarioCurso({
+    ...curso,
+    horario: resultado?.horario || curso.horario,
+  })
 
   const fechasTexto =
     formatearRangoFechas(
