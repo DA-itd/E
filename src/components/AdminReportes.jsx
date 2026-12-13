@@ -5,6 +5,7 @@ import {
   canonizarDepartamento,
   CATALOGO_DEPARTAMENTOS_ITD,
   obtenerPadronInscritos,
+  obtenerCatalogoFiltrosReporte,
   CAMPOS_PADRON_INSCRITOS,
 } from '../lib/reportes'
 import * as XLSX from 'xlsx'
@@ -22,7 +23,7 @@ import {
 } from '../lib/reportesGraficasPDF'
 
 const ANIO_ACTUAL = new Date().getFullYear()
-const ANIOS = Array.from({ length: 6 }, (_, i) => ANIO_ACTUAL - i)
+const ANIOS = Array.from({ length: 7 }, (_, i) => ANIO_ACTUAL + 1 - i)
 
 function formatearFechaSegura(fechaRaw, fallback = 'Reciente') {
   if (!fechaRaw) return fallback
@@ -66,6 +67,22 @@ export default function AdminReportes() {
   const [padronCargando, setPadronCargando] = useState(false)
   const [padronFilas, setPadronFilas] = useState(null)
 
+  // Reporte Personalizado (Año, Trimestre, Curso, Folio curso, Departamento -> PDF / Excel)
+  const [persAnio, setPersAnio] = useState('todos')
+  const [persTrimestre, setPersTrimestre] = useState('todos')
+  const [persCurso, setPersCurso] = useState('')
+  const [persFolioCurso, setPersFolioCurso] = useState('')
+  const [persDepto, setPersDepto] = useState('')
+  const [persEstado, setPersEstado] = useState('activo') // 'activo' | 'aprobada' | 'todos' | 'cancelado'
+  const [persCatalogo, setPersCatalogo] = useState({
+    cursos: [],
+    folios: [],
+    departamentos: CATALOGO_DEPARTAMENTOS_ITD,
+  })
+  const [persCatalogoCargando, setPersCatalogoCargando] = useState(false)
+  const [persCargando, setPersCargando] = useState(false)
+  const [persFilas, setPersFilas] = useState(null)
+
   // Configuración personalizada para el Oficio Oficial Institucional (editable)
   const [numOficio, setNumOficio] = useState('416')
   const [fechaOficio, setFechaOficio] = useState(() => {
@@ -91,6 +108,23 @@ export default function AdminReportes() {
   useEffect(() => {
     cargarHistorialSupabase()
   }, [])
+
+  useEffect(() => {
+    if (modoPantalla !== 'personalizado') return
+    let cancelado = false
+    setPersCatalogoCargando(true)
+    obtenerCatalogoFiltrosReporte({ anio: persAnio, periodo: persTrimestre })
+      .then((cat) => {
+        if (!cancelado) setPersCatalogo(cat)
+      })
+      .catch((err) => console.warn('Catálogo personalizado:', err))
+      .finally(() => {
+        if (!cancelado) setPersCatalogoCargando(false)
+      })
+    return () => {
+      cancelado = true
+    }
+  }, [modoPantalla, persAnio, persTrimestre])
 
   async function cargarHistorialSupabase() {
     try {
@@ -379,6 +413,330 @@ export default function AdminReportes() {
       headStyles: { fillColor: [27, 57, 106] },
     })
     doc.save(`Base_Inscritos_${padronAnio}_${padronPeriodo}.pdf`)
+  }
+
+  // --- Lógica Reporte Personalizado (PDF / Excel) ---
+  const foliosDisponiblesPers = useMemo(() => {
+    if (!persCurso) return persCatalogo.folios || []
+    const cNorm = persCurso.trim().toLowerCase()
+    const filtrados = (persCatalogo.folios || []).filter(
+      (item) => String(item.curso || '').trim().toLowerCase() === cNorm
+    )
+    return filtrados.length > 0 ? filtrados : persCatalogo.folios || []
+  }, [persCatalogo.folios, persCurso])
+
+  function filtrarFilasPersonalizado(filasBase, estadoFiltro = persEstado) {
+    if (!Array.isArray(filasBase)) return []
+    return filasBase.filter((f) => {
+      const est = String(f.Estado || 'activo').toLowerCase().trim()
+      const asist = String(f.Asistencia || '').toLowerCase().trim()
+      if (estadoFiltro === 'activo') return est !== 'cancelado' && est !== 'baja'
+      if (estadoFiltro === 'aprobada') return est !== 'cancelado' && est !== 'baja' && asist === 'aprobada'
+      if (estadoFiltro === 'cancelado') return est === 'cancelado' || est === 'baja'
+      return true
+    })
+  }
+
+  const persFiltrado = useMemo(() => filtrarFilasPersonalizado(persFilas, persEstado), [persFilas, persEstado])
+
+  function calcularResumenPersonalizado(lista) {
+    const docentesUnicos = new Set()
+    const cursosUnicos = new Set()
+    const porDepto = new Map()
+    const porCurso = new Map()
+    let hombres = 0
+    let mujeres = 0
+    let docente = 0
+    let profesional = 0
+    let aprobados = 0
+
+    for (const f of lista) {
+      const claveDoc = (f.Curp || f.Email || f.NombreCompleto || '').toLowerCase().trim()
+      if (claveDoc) docentesUnicos.add(claveDoc)
+      if (f.Curso) {
+        cursosUnicos.add(f.Curso)
+        const keyCurso = `${f.Id_Curso || 'S/F'}|||${f.Curso}`
+        porCurso.set(keyCurso, (porCurso.get(keyCurso) || 0) + 1)
+      }
+      const dep = f.Departamento || 'Sin especificar'
+      porDepto.set(dep, (porDepto.get(dep) || 0) + 1)
+
+      if (f.Genero === 'Hombre') hombres++
+      else if (f.Genero === 'Mujer') mujeres++
+      if (f.tipo === 'Docente') docente++
+      else if (f.tipo === 'Profesional') profesional++
+      if (f.Asistencia === 'Aprobada') aprobados++
+    }
+
+    return {
+      total: lista.length,
+      docentesUnicos: docentesUnicos.size,
+      cursosUnicos: cursosUnicos.size,
+      hombres,
+      mujeres,
+      docente,
+      profesional,
+      aprobados,
+      porDepto: [...porDepto.entries()].sort((a, b) => b[1] - a[1]),
+      porCurso: [...porCurso.entries()]
+        .map(([k, n]) => {
+          const [folio, nombre] = k.split('|||')
+          return { folio, nombre, cantidad: n }
+        })
+        .sort((a, b) => b.cantidad - a.cantidad),
+    }
+  }
+
+  const persResumen = useMemo(() => calcularResumenPersonalizado(persFiltrado), [persFiltrado])
+
+  function etiquetaFiltrosPers() {
+    return {
+      anio: persAnio === 'todos' ? 'Todos los años' : persAnio,
+      trimestre: persTrimestre === 'todos' ? 'Todos los trimestres' : `${persTrimestre}° Trimestre`,
+      curso: persCurso || 'Todos los cursos',
+      folio: persFolioCurso || 'Todos los folios',
+      depto: persDepto || 'Todos los departamentos',
+      estado:
+        persEstado === 'activo'
+          ? 'Solo activos'
+          : persEstado === 'aprobada'
+          ? 'Solo asistencia aprobada'
+          : persEstado === 'cancelado'
+          ? 'Cancelados / Baja'
+          : 'Todos los estados',
+    }
+  }
+
+  async function consultarPersonalizado() {
+    setPersCargando(true)
+    setErrorMsg('')
+    try {
+      const filas = await obtenerPadronInscritos({
+        anio: persAnio,
+        periodo: persTrimestre,
+        departamento: persDepto,
+        curso: persCurso,
+        folioCurso: persFolioCurso,
+        incluirCancelados: true,
+      })
+      setPersFilas(filas || [])
+      setPersCargando(false)
+      return filas || []
+    } catch (err) {
+      console.error(err)
+      setErrorMsg('No se pudo generar el reporte personalizado: ' + err.message)
+      setPersCargando(false)
+      return null
+    }
+  }
+
+  function limpiarFiltrosPersonalizado() {
+    setPersAnio('todos')
+    setPersTrimestre('todos')
+    setPersCurso('')
+    setPersFolioCurso('')
+    setPersDepto('')
+    setPersEstado('activo')
+    setPersFilas(null)
+    setErrorMsg('')
+  }
+
+  async function descargarPersonalizadoExcel() {
+    let lista = persFilas !== null ? persFiltrado : null
+    if (lista === null) {
+      const crudas = await consultarPersonalizado()
+      if (!crudas) return
+      lista = filtrarFilasPersonalizado(crudas, persEstado)
+    }
+    if (lista.length === 0) {
+      setErrorMsg('No hay registros que coincidan con los filtros seleccionados para exportar a Excel.')
+      return
+    }
+    const f = etiquetaFiltrosPers()
+    const res = calcularResumenPersonalizado(lista)
+    const encabezados = [
+      'No.',
+      'Folio personal',
+      'NombreCompleto',
+      'Curp',
+      'Email',
+      'Género',
+      'Departamento',
+      'Folio curso',
+      'Curso',
+      'Año',
+      'Trimestre',
+      'Fecha curso',
+      'Lugar',
+      'Horario',
+      'Horas',
+      'Tipo',
+      'Asistencia',
+      'Estado',
+    ]
+    const aoaDetalle = [
+      ['REPORTE PERSONALIZADO DE CAPACITACIÓN DOCENTE · ITD'],
+      [`Año: ${f.anio}`, `Trimestre: ${f.trimestre}`, `Departamento: ${f.depto}`],
+      [`Curso: ${f.curso}`, `Folio curso: ${f.folio}`, `Estado: ${f.estado}`],
+      [
+        `Total registros: ${res.total}`,
+        `Docentes únicos: ${res.docentesUnicos}`,
+        `Cursos distintos: ${res.cursosUnicos}`,
+        `Hombres: ${res.hombres}`,
+        `Mujeres: ${res.mujeres}`,
+      ],
+      [],
+      encabezados,
+      ...lista.map((r, i) => [
+        i + 1,
+        r['Folio personal'] || '',
+        r.NombreCompleto || '',
+        r.Curp || '',
+        r.Email || '',
+        r.Genero || '',
+        r.Departamento || '',
+        r.Id_Curso || '',
+        r.Curso || '',
+        r.Anio || '',
+        r.Trimestre ? `${r.Trimestre}°` : '',
+        r.FechaCurso || '',
+        r.Lugar || '',
+        r.Horario || '',
+        r.Horas ?? '',
+        r.tipo || '',
+        r.Asistencia || '',
+        r.Estado || '',
+      ]),
+    ]
+
+    const wsDetalle = XLSX.utils.aoa_to_sheet(aoaDetalle)
+    wsDetalle['!cols'] = [
+      { wch: 6 },
+      { wch: 22 },
+      { wch: 32 },
+      { wch: 20 },
+      { wch: 28 },
+      { wch: 10 },
+      { wch: 38 },
+      { wch: 20 },
+      { wch: 42 },
+      { wch: 8 },
+      { wch: 10 },
+      { wch: 24 },
+      { wch: 22 },
+      { wch: 18 },
+      { wch: 8 },
+      { wch: 14 },
+      { wch: 14 },
+      { wch: 12 },
+    ]
+
+    const aoaResumen = [
+      ['RESUMEN DEL REPORTE PERSONALIZADO'],
+      [`Filtros aplicados: Año ${f.anio} | ${f.trimestre} | ${f.depto} | ${f.curso} | ${f.folio}`],
+      [],
+      ['Indicador', 'Cantidad'],
+      ['Total de inscripciones', res.total],
+      ['Docentes únicos', res.docentesUnicos],
+      ['Cursos incluidos', res.cursosUnicos],
+      ['Hombres', res.hombres],
+      ['Mujeres', res.mujeres],
+      ['Formación Docente', res.docente],
+      ['Actualización Profesional', res.profesional],
+      ['Asistencia aprobada', res.aprobados],
+      [],
+      ['DESGLOSE POR DEPARTAMENTO', 'Registros'],
+      ...res.porDepto,
+      [],
+      ['DESGLOSE POR CURSO', 'Folio Curso', 'Registros'],
+      ...res.porCurso.map((c) => [c.nombre, c.folio, c.cantidad]),
+    ]
+    const wsResumen = XLSX.utils.aoa_to_sheet(aoaResumen)
+    wsResumen['!cols'] = [{ wch: 48 }, { wch: 22 }, { wch: 14 }]
+
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, wsDetalle, 'Detalle')
+    XLSX.utils.book_append_sheet(wb, wsResumen, 'Resumen')
+    XLSX.writeFile(wb, `Reporte_Personalizado_${persAnio}_${persTrimestre}.xlsx`)
+  }
+
+  async function descargarPersonalizadoPDF() {
+    let lista = persFilas !== null ? persFiltrado : null
+    if (lista === null) {
+      const crudas = await consultarPersonalizado()
+      if (!crudas) return
+      lista = filtrarFilasPersonalizado(crudas, persEstado)
+    }
+    if (lista.length === 0) {
+      setErrorMsg('No hay registros que coincidan con los filtros seleccionados para imprimir en PDF.')
+      return
+    }
+    const f = etiquetaFiltrosPers()
+    const res = calcularResumenPersonalizado(lista)
+    const doc = crearDocumentoCarta(jsPDF, { orientation: 'landscape' })
+    const startY = await dibujarEncabezadoPDF(
+      doc,
+      'Reporte Personalizado de Capacitación Docente',
+      [
+        `Año: ${f.anio} · Trimestre: ${f.trimestre} · Departamento: ${f.depto}`,
+        `Curso: ${f.curso} · Folio curso: ${f.folio} · Estatus: ${f.estado}`,
+        `Total inscripciones: ${res.total} · Docentes únicos: ${res.docentesUnicos} · Cursos: ${res.cursosUnicos} (Hombres: ${res.hombres} / Mujeres: ${res.mujeres})`,
+      ],
+      persAnio !== 'todos' ? Number(persAnio) : undefined
+    )
+
+    autoTable(doc, {
+      startY,
+      ...opcionesTablaMembrete(doc),
+      head: [['#', 'Folio Personal', 'Docente', 'Departamento', 'Folio Curso', 'Curso', 'Fecha', 'Horario', 'Hrs', 'Asistencia']],
+      body: lista.map((r, i) => [
+        String(i + 1),
+        r['Folio personal'] || '',
+        r.NombreCompleto || '',
+        r.Departamento || '',
+        r.Id_Curso || '',
+        r.Curso || '',
+        r.FechaCurso || '',
+        r.Horario || '',
+        r.Horas !== undefined && r.Horas !== '' ? String(r.Horas) : '',
+        r.Asistencia || r.Estado || '',
+      ]),
+      styles: { fontSize: 6.8, cellPadding: 1.5, overflow: 'linebreak' },
+      headStyles: { fillColor: [27, 57, 106], textColor: 255, fontStyle: 'bold' },
+      columnStyles: {
+        0: { cellWidth: 9, halign: 'center' },
+        1: { cellWidth: 28 },
+        2: { cellWidth: 42 },
+        3: { cellWidth: 38 },
+        4: { cellWidth: 27 },
+        5: { cellWidth: 46 },
+        6: { cellWidth: 23 },
+        7: { cellWidth: 17 },
+        8: { cellWidth: 8, halign: 'center' },
+        9: { cellWidth: 13.4, halign: 'center' },
+      },
+    })
+
+    const finalY = doc.lastAutoTable?.finalY ? doc.lastAutoTable.finalY + 6 : startY + 20
+    autoTable(doc, {
+      startY: finalY,
+      ...opcionesTablaMembrete(doc),
+      head: [['Resumen Estadístico del Reporte', 'Cantidad']],
+      body: [
+        ['Total de inscripciones encontradas', String(res.total)],
+        ['Docentes únicos', String(res.docentesUnicos)],
+        ['Cursos distintos incluidos', String(res.cursosUnicos)],
+        ['Hombres / Mujeres', `${res.hombres} hombres · ${res.mujeres} mujeres`],
+        ['Formación Docente / Actualización Profesional', `${res.docente} Docente · ${res.profesional} Profesional`],
+        ['Registros con asistencia aprobada', String(res.aprobados)],
+      ],
+      styles: { fontSize: 7.5, cellPadding: 1.8 },
+      headStyles: { fillColor: [128, 0, 32], textColor: 255, fontStyle: 'bold' },
+      columnStyles: { 0: { cellWidth: 95 }, 1: { cellWidth: 65, fontStyle: 'bold' } },
+      tableWidth: 160,
+    })
+
+    doc.save(`Reporte_Personalizado_${persAnio}_${persTrimestre}.pdf`)
   }
 
   function filasPlanas(r) {
@@ -751,6 +1109,20 @@ export default function AdminReportes() {
           <button
             type="button"
             onClick={() => {
+              setModoPantalla('personalizado')
+              setErrorMsg('')
+            }}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+              modoPantalla === 'personalizado'
+                ? 'bg-itd-guinda text-white shadow-xs'
+                : 'text-slate-700 hover:bg-white'
+            }`}
+          >
+            🎛️ Reporte Personalizado (PDF / Excel)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               setModoPantalla('padron')
               setErrorMsg('')
             }}
@@ -779,7 +1151,269 @@ export default function AdminReportes() {
         </div>
       )}
 
-      {modoPantalla === 'padron' ? (
+      {modoPantalla === 'personalizado' ? (
+        <div className="space-y-4">
+          <div className="bg-slate-50/70 p-4 sm:p-5 rounded-xl border border-slate-200 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-itd-navy">
+                  🎛️ Constructor de Reporte Personalizado
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Combina libremente Año, Trimestre, Curso, Folio del curso o Departamento para previsualizar e imprimir en PDF o Excel.
+                </p>
+              </div>
+              {persCatalogoCargando && (
+                <span className="text-[11px] font-semibold text-slate-500">Actualizando listas…</span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Año</label>
+                <select
+                  value={persAnio}
+                  onChange={(e) => {
+                    setPersAnio(e.target.value)
+                    setPersCurso('')
+                    setPersFolioCurso('')
+                    setPersFilas(null)
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
+                >
+                  <option value="todos">Todos los años</option>
+                  {ANIOS.map((a) => (
+                    <option key={a} value={String(a)}>{a}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Trimestre</label>
+                <select
+                  value={persTrimestre}
+                  onChange={(e) => {
+                    setPersTrimestre(e.target.value)
+                    setPersCurso('')
+                    setPersFolioCurso('')
+                    setPersFilas(null)
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
+                >
+                  <option value="todos">Todos los trimestres</option>
+                  <option value="1">Trimestre 1 (Ene - Mar)</option>
+                  <option value="2">Trimestre 2 (Abr - Jun)</option>
+                  <option value="3">Trimestre 3 (Jul - Sep)</option>
+                  <option value="4">Trimestre 4 (Oct - Dic)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Departamento</label>
+                <select
+                  value={persDepto}
+                  onChange={(e) => {
+                    setPersDepto(e.target.value)
+                    setPersFilas(null)
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
+                >
+                  <option value="">Todos los departamentos</option>
+                  {(persCatalogo.departamentos || CATALOGO_DEPARTAMENTOS_ITD).map((d) => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Curso ({persCatalogo.cursos?.length || 0})
+                </label>
+                <select
+                  value={persCurso}
+                  onChange={(e) => {
+                    setPersCurso(e.target.value)
+                    setPersFolioCurso('')
+                    setPersFilas(null)
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
+                >
+                  <option value="">Todos los cursos</option>
+                  {(persCatalogo.cursos || []).map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Folio del curso ({foliosDisponiblesPers.length})
+                </label>
+                <select
+                  value={persFolioCurso}
+                  onChange={(e) => {
+                    setPersFolioCurso(e.target.value)
+                    setPersFilas(null)
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 font-mono"
+                >
+                  <option value="">Todos los folios</option>
+                  {foliosDisponiblesPers.map((item) => (
+                    <option key={item.folio} value={item.folio}>
+                      {item.folio}{item.curso ? ` · ${item.curso.slice(0, 48)}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Estatus / Asistencia</label>
+                <select
+                  value={persEstado}
+                  onChange={(e) => setPersEstado(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
+                >
+                  <option value="activo">Solo activos</option>
+                  <option value="aprobada">Solo asistencia aprobada</option>
+                  <option value="todos">Todos (incluye cancelados)</option>
+                  <option value="cancelado">Cancelados / Baja</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={consultarPersonalizado}
+                  disabled={persCargando}
+                  className="rounded-lg bg-itd-navy hover:bg-itd-navyDark text-white px-4 py-2 text-xs font-bold shadow-xs disabled:opacity-50 cursor-pointer"
+                >
+                  {persCargando ? 'Consultando…' : '🔍 Generar vista previa'}
+                </button>
+                <button
+                  type="button"
+                  onClick={limpiarFiltrosPersonalizado}
+                  disabled={persCargando}
+                  className="rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 px-3 py-2 text-xs font-semibold cursor-pointer"
+                >
+                  🧹 Limpiar filtros
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={descargarPersonalizadoPDF}
+                  disabled={persCargando}
+                  className="rounded-lg bg-itd-guinda hover:bg-itd-guinda/90 text-white px-3.5 py-2 text-xs font-bold shadow-xs disabled:opacity-50 cursor-pointer"
+                >
+                  📕 Imprimir / Descargar PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={descargarPersonalizadoExcel}
+                  disabled={persCargando}
+                  className="rounded-lg bg-green-700 hover:bg-green-800 text-white px-3.5 py-2 text-xs font-bold shadow-xs disabled:opacity-50 cursor-pointer"
+                >
+                  📊 Descargar Excel (.xlsx)
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {persFilas === null && !persCargando ? (
+            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 p-10 text-center space-y-1.5">
+              <p className="text-sm font-semibold text-slate-700">
+                Selecciona cualquier combinación de Año, Trimestre, Curso, Folio o Departamento
+              </p>
+              <p className="text-xs text-slate-500">
+                Presiona <strong>Generar vista previa</strong> para revisar los resultados en pantalla, o descarga directamente en <strong>PDF</strong> o <strong>Excel</strong>.
+              </p>
+            </div>
+          ) : persCargando ? (
+            <p className="text-center text-sm text-slate-500 py-10">Consultando registros para tu reporte personalizado…</p>
+          ) : (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+                  <p className="text-xl font-bold text-itd-navy">{persResumen.total}</p>
+                  <p className="text-xs font-medium text-slate-500 mt-0.5">Registros encontrados</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+                  <p className="text-xl font-bold text-emerald-700">{persResumen.docentesUnicos}</p>
+                  <p className="text-xs font-medium text-slate-500 mt-0.5">Docentes únicos</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+                  <p className="text-xl font-bold text-amber-600">{persResumen.cursosUnicos}</p>
+                  <p className="text-xs font-medium text-slate-500 mt-0.5">Cursos incluidos</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+                  <p className="text-xl font-bold text-itd-guinda">
+                    H:{persResumen.hombres} · M:{persResumen.mujeres}
+                  </p>
+                  <p className="text-xs font-medium text-slate-500 mt-0.5">Distribución por género</p>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto max-h-[520px] overflow-y-auto rounded-xl border border-slate-200">
+                <table className="w-full text-xs border-collapse">
+                  <thead className="sticky top-0 bg-itd-navy text-white">
+                    <tr>
+                      <th className="text-left py-2.5 px-3">#</th>
+                      <th className="text-left py-2.5 px-3">Folio Personal</th>
+                      <th className="text-left py-2.5 px-3">Docente</th>
+                      <th className="text-left py-2.5 px-3">Departamento</th>
+                      <th className="text-left py-2.5 px-3">Folio Curso</th>
+                      <th className="text-left py-2.5 px-3">Curso</th>
+                      <th className="text-left py-2.5 px-3">Fecha</th>
+                      <th className="text-left py-2.5 px-3">Asistencia</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {persFiltrado.slice(0, 250).map((row, idx) => (
+                      <tr key={idx} className="hover:bg-slate-50/70">
+                        <td className="py-2 px-3 text-slate-500">{idx + 1}</td>
+                        <td className="py-2 px-3 font-mono whitespace-nowrap text-slate-700">{row['Folio personal'] || '—'}</td>
+                        <td className="py-2 px-3 font-semibold text-slate-800">{row.NombreCompleto}</td>
+                        <td className="py-2 px-3 text-slate-600">{row.Departamento}</td>
+                        <td className="py-2 px-3 font-mono whitespace-nowrap text-slate-700">{row.Id_Curso || '—'}</td>
+                        <td className="py-2 px-3 text-slate-700">{row.Curso}</td>
+                        <td className="py-2 px-3 text-slate-500 whitespace-nowrap">{row.FechaCurso || '—'}</td>
+                        <td className="py-2 px-3">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                              row.Asistencia === 'Aprobada'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : row.Asistencia === 'Cancelado'
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {row.Asistencia || row.Estado}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                    {persFiltrado.length === 0 && (
+                      <tr>
+                        <td colSpan={8} className="py-8 text-center text-slate-400">
+                          No se encontraron registros con los filtros seleccionados.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              {persFiltrado.length > 250 && (
+                <p className="text-[11px] text-slate-500 text-right">
+                  Mostrando primeros 250 en vista previa; las descargas PDF y Excel incluyen los {persFiltrado.length} registros.
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      ) : modoPantalla === 'padron' ? (
         <div className="space-y-4">
           <div className="bg-slate-50/70 p-4 rounded-xl border border-slate-200 space-y-3">
             <div className="flex flex-wrap items-end gap-3">

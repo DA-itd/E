@@ -696,34 +696,117 @@ function construirHorarioCurso(cur, fallbackHorario = '') {
   return ''
 }
 
+function inferirTrimestreDesdeFechaOTexto(fechaIso = '', fechaTexto = '') {
+  const f = String(fechaIso || '').trim()
+  if (/^\d{4}-\d{2}/.test(f)) {
+    const mes = Number(f.slice(5, 7))
+    if (mes >= 1 && mes <= 3) return 1
+    if (mes >= 4 && mes <= 6) return 2
+    if (mes >= 7 && mes <= 9) return 3
+    if (mes >= 10 && mes <= 12) return 4
+  }
+  const txt = normalizar(fechaTexto || '')
+  if (txt) {
+    for (const [t, nombres] of Object.entries(NOMBRES_MESES_TRIMESTRE)) {
+      if (nombres.some((nom) => txt.includes(nom))) return Number(t)
+    }
+  }
+  return null
+}
+
+async function traerTodosPaginado(consultaBase) {
+  let todos = []
+  let desde = 0
+  const paso = 1000
+  while (true) {
+    const { data, error } = await consultaBase.range(desde, desde + paso - 1)
+    if (error) {
+      console.warn('Aviso consulta Supabase:', error.message)
+      break
+    }
+    if (!data || data.length === 0) break
+    todos = todos.concat(data)
+    if (data.length < paso) break
+    desde += paso
+  }
+  return todos
+}
+
 /**
- * Obtiene el padrón de personal inscrito con los 17 campos requeridos,
- * filtrable por año, periodo (trimestre 1-4 o 'todos') y departamento.
+ * Obtiene catálogos únicos de cursos, folios de curso y departamentos
+ * para llenar los selectores del Reporte Personalizado según año/trimestre.
+ */
+export async function obtenerCatalogoFiltrosReporte({
+  anio = 'todos',
+  periodo = 'todos',
+} = {}) {
+  const anioNum = anio !== 'todos' ? Number(anio) : null
+  const periodoNum = periodo !== 'todos' ? Number(periodo) : null
+
+  const [{ data: cursosData }, histRows] = await Promise.all([
+    supabase.from('cursos').select('id, folio, nombre, fecha_inicio, departamento'),
+    traerTodosPaginado(
+      anioNum
+        ? supabase
+            .from('inscripciones_historial')
+            .select('anio, curso, folio_curso, fecha_curso_texto, departamento')
+            .eq('anio', anioNum)
+        : supabase
+            .from('inscripciones_historial')
+            .select('anio, curso, folio_curso, fecha_curso_texto, departamento')
+    ),
+  ])
+
+  const cursosSet = new Set()
+  const foliosMap = new Map() // folio -> nombre curso
+  const deptosSet = new Set(CATALOGO_DEPARTAMENTOS_ITD)
+
+  for (const c of cursosData || []) {
+    if (anioNum && c.fecha_inicio && Number(String(c.fecha_inicio).slice(0, 4)) !== anioNum) continue
+    if (periodoNum) {
+      const t = inferirTrimestreDesdeFechaOTexto(c.fecha_inicio, '')
+      if (t !== periodoNum) continue
+    }
+    const nombre = String(c.nombre || '').trim()
+    const folio = String(c.folio || '').trim()
+    if (nombre) cursosSet.add(nombre)
+    if (folio && !foliosMap.has(folio)) foliosMap.set(folio, nombre)
+    if (c.departamento) deptosSet.add(canonizarDepartamento(c.departamento))
+  }
+
+  for (const h of histRows || []) {
+    if (periodoNum) {
+      const t = inferirTrimestreDesdeFechaOTexto('', h.fecha_curso_texto)
+      if (t !== periodoNum) continue
+    }
+    const nombre = String(h.curso || '').trim()
+    const folio = String(h.folio_curso || '').trim()
+    if (nombre) cursosSet.add(nombre)
+    if (folio && !foliosMap.has(folio)) foliosMap.set(folio, nombre)
+    if (h.departamento) deptosSet.add(canonizarDepartamento(h.departamento))
+  }
+
+  const cursos = [...cursosSet].sort((a, b) => a.localeCompare(b, 'es'))
+  const folios = [...foliosMap.entries()]
+    .map(([folio, curso]) => ({ folio, curso }))
+    .sort((a, b) => a.folio.localeCompare(b.folio, 'es'))
+  const departamentos = [...deptosSet].sort((a, b) => a.localeCompare(b, 'es'))
+
+  return { cursos, folios, departamentos }
+}
+
+/**
+ * Obtiene el padrón de personal inscrito con todos los campos,
+ * filtrable por año, periodo (trimestre 1-4 o 'todos'), departamento, curso y folio.
  */
 export async function obtenerPadronInscritos({
   anio = 'todos',
   periodo = 'todos',
   departamento = '',
+  curso = '',
+  folioCurso = '',
   incluirCancelados = true,
 } = {}) {
-  async function traerTodos(consultaBase) {
-    let todos = []
-    let desde = 0
-    const paso = 1000
-    while (true) {
-      const { data, error } = await consultaBase.range(desde, desde + paso - 1)
-      if (error) {
-        console.warn('Aviso consulta Supabase:', error.message)
-        break
-      }
-      if (!data || data.length === 0) break
-      todos = todos.concat(data)
-      if (data.length < paso) break
-      desde += paso
-    }
-    return todos
-  }
-
   // Catálogos completos para enriquecer datos faltantes en registros históricos
   const [{ data: docentesData }, { data: cursosData }] = await Promise.all([
     supabase.from('docentes').select('*'),
@@ -766,7 +849,7 @@ export async function obtenerPadronInscritos({
       .lte('cursos.fecha_inicio', rango.fin)
   }
 
-  const actuales = await traerTodos(qAct)
+  const actuales = await traerTodosPaginado(qAct)
 
   // 2. Inscripciones históricas
   let qHist = supabase.from('inscripciones_historial').select('*')
@@ -774,7 +857,7 @@ export async function obtenerPadronInscritos({
     qHist = qHist.eq('anio', anioNum)
   }
 
-  const historicas = await traerTodos(qHist)
+  const historicas = await traerTodosPaginado(qHist)
   const rangoMesesCfg = periodoNum ? (RANGOS_TRIMESTRE_MES[periodoNum] || null) : null
   const nombresMesesPeriodo = periodoNum ? (NOMBRES_MESES_TRIMESTRE[periodoNum] || []) : []
 
@@ -789,9 +872,12 @@ export async function obtenerPadronInscritos({
       if (mesCurso < rangoMesesCfg.iniMes || mesCurso > rangoMesesCfg.finMes) continue
     }
 
+    const estadoActual = String(r.estado || 'activo').toLowerCase().trim()
     const deptoCanon = canonizarDepartamento(
       doc.departamento || cur.departamento || 'Sin especificar'
     )
+    const anioFila = cur.fecha_inicio ? Number(String(cur.fecha_inicio).slice(0, 4)) : ''
+    const trimestreFila = inferirTrimestreDesdeFechaOTexto(cur.fecha_inicio, '')
 
     filas.push({
       'Folio personal': r.folio_personal || '',
@@ -801,14 +887,23 @@ export async function obtenerPadronInscritos({
       Email: (doc.email || '').toLowerCase(),
       Genero: doc.genero || '',
       Departamento: deptoCanon,
+      DepartamentoOferente: canonizarDepartamento(cur.departamento || 'Sin especificar'),
       Id_Curso: cur.folio || cur.id || r.curso_id || '',
       Curso: cur.nombre || '',
+      Anio: anioFila,
+      Trimestre: trimestreFila,
       FechaCurso: construirFechaCurso(cur),
       Lugar: cur.lugar || '',
       Horario: construirHorarioCurso(cur),
       Horas: cur.horas ?? '',
       tipo: cur.tipo || '',
       Estado: r.estado || 'activo',
+      Asistencia:
+        estadoActual === 'cancelado' || estadoActual === 'baja'
+          ? 'Cancelado'
+          : r.asistencia_aprobada
+          ? 'Aprobada'
+          : 'En proceso',
       Nivel: doc.nivel || '',
       Telefono: doc.telefono || '',
     })
@@ -833,6 +928,14 @@ export async function obtenerPadronInscritos({
     const deptoCanon = canonizarDepartamento(
       h.departamento || doc.departamento || cur.departamento || 'Sin especificar'
     )
+    const anioFila = h.anio || (cur.fecha_inicio ? Number(String(cur.fecha_inicio).slice(0, 4)) : '')
+    const trimestreFila = inferirTrimestreDesdeFechaOTexto(cur.fecha_inicio, h.fecha_curso_texto)
+    const asistenciaHist =
+      estadoHist === 'cancelado' || estadoHist === 'baja'
+        ? 'Cancelado'
+        : h.asistencia_aprobada === false || String(h.asistencia_aprobada || '').toLowerCase() === 'no'
+        ? 'No aprobada'
+        : 'Aprobada'
 
     filas.push({
       'Folio personal': h.folio_personal || '',
@@ -842,22 +945,32 @@ export async function obtenerPadronInscritos({
       Email: emailNorm || (doc.email || '').toLowerCase(),
       Genero: h.genero || doc.genero || '',
       Departamento: deptoCanon,
+      DepartamentoOferente: canonizarDepartamento(cur.departamento || h.departamento || 'Sin especificar'),
       Id_Curso: h.folio_curso || h.id_curso || cur.folio || h.curso_id || '',
       Curso: h.curso || cur.nombre || '',
+      Anio: anioFila,
+      Trimestre: trimestreFila,
       FechaCurso: construirFechaCurso(cur, h.fecha_curso_texto),
       Lugar: h.lugar || cur.lugar || '',
       Horario: construirHorarioCurso(cur, h.horario),
       Horas: h.horas ?? cur.horas ?? '',
       tipo: h.tipo || cur.tipo || '',
       Estado: h.estado || 'activo',
+      Asistencia: asistenciaHist,
       Nivel: h.nivel || doc.nivel || '',
       Telefono: h.telefono || doc.telefono || '',
     })
   }
 
-  const resultado = departamento
-    ? filas.filter((f) => f.Departamento === departamento)
-    : filas
+  const cursoNorm = normalizar(curso || '').trim()
+  const folioNorm = normalizar(folioCurso || '').trim()
+
+  const resultado = filas.filter((f) => {
+    if (departamento && f.Departamento !== departamento) return false
+    if (cursoNorm && normalizar(f.Curso) !== cursoNorm) return false
+    if (folioNorm && normalizar(f.Id_Curso) !== folioNorm) return false
+    return true
+  })
 
   resultado.sort(
     (a, b) =>
