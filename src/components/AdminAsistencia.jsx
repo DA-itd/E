@@ -12,6 +12,7 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
   const [guardandoId, setGuardandoId] = useState(null)
   const [corrigiendoFolios, setCorrigiendoFolios] = useState(false)
   const [avisoFolios, setAvisoFolios] = useState(null)
+  const [errorMsg, setErrorMsg] = useState('')
 
   useEffect(() => {
     cargarConvocatorias()
@@ -23,20 +24,23 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
     setCursoId('')
     setInscritos([])
     setAvisoFolios(null)
+    setErrorMsg('')
   }, [convocatoriaId])
 
   useEffect(() => {
     setAvisoFolios(null)
+    setErrorMsg('')
     if (cursoId) cargarInscritos(cursoId)
     else setInscritos([])
   }, [cursoId])
 
   async function cargarConvocatorias() {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('convocatorias')
       .select('*')
       .eq('activo', true)
       .order('fecha_inicio', { ascending: false })
+    if (error) setErrorMsg('No se pudieron cargar las convocatorias: ' + error.message)
     setConvocatorias(data || [])
     if (data && data.length === 1) setConvocatoriaId(data[0].id)
   }
@@ -48,36 +52,63 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
     if (!esSuperAdmin && miDepartamento) {
       query = query.eq('departamento', miDepartamento)
     }
-    const { data } = await query.order('folio')
+    const { data, error } = await query.order('folio')
+    if (error) setErrorMsg('No se pudieron cargar los cursos: ' + error.message)
     setCursos(data || [])
   }
 
   async function cargarInscritos(cId) {
     setCargando(true)
-    const { data } = await supabase
+    setErrorMsg('')
+    const { data, error } = await supabase
       .from('inscripciones')
-      .select('id, estado, folio_personal, asistencia_aprobada, created_at, docentes(nombre_completo, email, departamento)')
+      .select('id, estado, docente_id, folio_personal, asistencia_aprobada, fecha_inscripcion, docentes(nombre_completo, email, departamento)')
       .eq('curso_id', cId)
-      .order('docentes(nombre_completo)')
-    setInscritos(data || [])
+      .order('fecha_inscripcion', { ascending: true })
+
+    if (error) {
+      console.error('Error al cargar inscritos:', error)
+      setErrorMsg('No se pudo cargar la lista de inscritos: ' + error.message)
+      setInscritos([])
+      setCargando(false)
+      return
+    }
+
+    const ordenados = [...(data || [])].sort((a, b) =>
+      (a.docentes?.nombre_completo || '').localeCompare(b.docentes?.nombre_completo || '', 'es')
+    )
+    setInscritos(ordenados)
     setCargando(false)
   }
 
   async function marcarAsistencia(insId, valor) {
     setGuardandoId(insId)
-    await supabase.from('inscripciones').update({ asistencia_aprobada: valor }).eq('id', insId)
-    setInscritos((prev) => prev.map((i) => (i.id === insId ? { ...i, asistencia_aprobada: valor } : i)))
+    setErrorMsg('')
+    const { error } = await supabase
+      .from('inscripciones')
+      .update({ asistencia_aprobada: valor })
+      .eq('id', insId)
+    if (error) {
+      setErrorMsg('No se pudo actualizar la asistencia: ' + error.message)
+    } else {
+      setInscritos((prev) => prev.map((i) => (i.id === insId ? { ...i, asistencia_aprobada: valor } : i)))
+    }
     setGuardandoId(null)
   }
 
   async function cancelarInscripcion(ins) {
     if (!confirm(`¿Cancelar la inscripción de ${ins.docentes?.nombre_completo} en este curso?`)) return
     setGuardandoId(ins.id)
-    await supabase
+    setErrorMsg('')
+    const { error } = await supabase
       .from('inscripciones')
       .update({ estado: 'cancelado', fecha_cancelacion: new Date().toISOString() })
       .eq('id', ins.id)
-    setInscritos((prev) => prev.map((i) => (i.id === ins.id ? { ...i, estado: 'cancelado' } : i)))
+    if (error) {
+      setErrorMsg('No se pudo cancelar la inscripción: ' + error.message)
+    } else {
+      setInscritos((prev) => prev.map((i) => (i.id === ins.id ? { ...i, estado: 'cancelado' } : i)))
+    }
     setGuardandoId(null)
   }
 
@@ -127,8 +158,8 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
       const estA = a.estado === 'activo' ? 0 : 1
       const estB = b.estado === 'activo' ? 0 : 1
       if (estA !== estB) return estA - estB
-      const fA = a.created_at || ''
-      const fB = b.created_at || ''
+      const fA = a.fecha_inscripcion || ''
+      const fB = b.fecha_inscripcion || ''
       if (fA !== fB) return fA < fB ? -1 : 1
       return String(a.id).localeCompare(String(b.id))
     })
@@ -216,6 +247,12 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
         </p>
       )}
 
+      {errorMsg && (
+        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs sm:text-sm text-red-800">
+          {errorMsg}
+        </div>
+      )}
+
       {avisoFolios && (
         <div
           className={`mb-4 rounded-xl border px-4 py-3 text-xs sm:text-sm ${
@@ -247,7 +284,7 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
 
       {cargando ? (
         <p className="text-center text-itd-navyDark/50 py-8">Cargando…</p>
-      ) : cursoId && inscritos.length === 0 ? (
+      ) : cursoId && !errorMsg && inscritos.length === 0 ? (
         <p className="text-center text-itd-navyDark/50 py-8">
           Nadie se ha inscrito a este curso todavía.
         </p>
