@@ -13,6 +13,18 @@ export const MESES_HASTA_TRIMESTRE = {
   3: [1, 6, 8],
   4: [1, 6, 8, 10],
 }
+const NOMBRES_MESES_TRIMESTRE = {
+  1: ['ENERO', 'FEBRERO', 'MARZO'],
+  2: ['ABRIL', 'MAYO', 'JUNIO'],
+  3: ['JULIO', 'AGOSTO', 'SEPTIEMBRE'],
+  4: ['OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'],
+}
+const RANGOS_TRIMESTRE_MES = {
+  1: { iniMes: 1, finMes: 3 },
+  2: { iniMes: 4, finMes: 6 },
+  3: { iniMes: 7, finMes: 9 },
+  4: { iniMes: 10, finMes: 12 },
+}
 const TOP_CURSOS_DEMANDADOS = 10
 const TOP_DEPARTAMENTOS = 15
 
@@ -34,6 +46,14 @@ export function rangoDelMes(anio, mes) {
   }
 
   return { inicio, fin }
+}
+
+function rangoDelTrimestre(anio, trimestre) {
+  const t = Number(trimestre) || 1
+  const cfg = RANGOS_TRIMESTRE_MES[t] || RANGOS_TRIMESTRE_MES[1]
+  const { inicio } = rangoDelMes(anio, cfg.iniMes)
+  const { fin } = rangoDelMes(anio, cfg.finMes)
+  return { inicio, fin, mesesNombres: NOMBRES_MESES_TRIMESTRE[t] || [] }
 }
 
 // "Actual" = el trimestre más reciente cuyo mes ya inició respecto a hoy.
@@ -83,14 +103,17 @@ export function calcularRango(periodo = {}) {
         trimestreAcumulado: t,
       }
     }
-    const mesFin = MESES_TRIMESTRE[t] || 10
-    const { fin } = rangoDelMes(anioBase, mesFin)
+    const { fin } = rangoDelTrimestre(anioBase, t)
+    const mesesNombres = []
+    for (let i = 1; i <= t; i++) {
+      mesesNombres.push(...(NOMBRES_MESES_TRIMESTRE[i] || []))
+    }
     return {
       inicio: `${anioBase}-01-01`,
       fin,
       anio: anioBase,
       trimestre: t,
-      mesesAcumulados: MESES_HASTA_TRIMESTRE[t] || [1],
+      mesesNombres,
       esAcumulado: true,
       trimestreAcumulado: t,
     }
@@ -99,26 +122,28 @@ export function calcularRango(periodo = {}) {
   if (periodo?.tipo === 'actual') {
     const actual = trimestreActual()
     const anioFinal = periodo?.anio ? Number(periodo.anio) : actual.anio
-    const { inicio, fin } = rangoDelMes(anioFinal, actual.mes)
+    const { inicio, fin, mesesNombres } = rangoDelTrimestre(anioFinal, actual.trimestre)
     return {
       inicio,
       fin,
       anio: anioFinal,
       mes: actual.mes,
       trimestre: actual.trimestre,
+      mesesNombres,
       esAcumulado: false,
     }
   }
 
   const t = Number(periodo?.trimestre) || 1
   const mes = MESES_TRIMESTRE[t] || 1
-  const { inicio, fin } = rangoDelMes(anioBase, mes)
+  const { inicio, fin, mesesNombres } = rangoDelTrimestre(anioBase, t)
   return {
     inicio,
     fin,
     anio: anioBase,
     mes,
     trimestre: t,
+    mesesNombres,
     esAcumulado: false,
   }
 }
@@ -129,6 +154,19 @@ function normalizar(texto) {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
 }
+
+export const CATALOGO_DEPARTAMENTOS_ITD = [
+  'DEPARTAMENTO DE CIENCIAS BÁSICAS',
+  'DEPARTAMENTO DE CIENCIAS DE LA TIERRA',
+  'DEPARTAMENTO DE CIENCIAS ECONÓMICO ADMINISTRATIVAS',
+  'DEPARTAMENTO DE DESARROLLO ACADÉMICO',
+  'DEPARTAMENTO DE INGENIERÍA INDUSTRIAL',
+  'DEPARTAMENTO DE INGENIERÍAS ELÉCTRICA - ELECTRÓNICA',
+  'DEPARTAMENTO DE INGENIERÍAS QUÍMICA-BIOQUÍMICA',
+  'DEPARTAMENTO DE METAL-MECÁNICA',
+  'DEPARTAMENTO DE SISTEMAS Y COMPUTACION',
+  'DIVISION DE ESTUDIOS DE POSGRADO E INVESTIGACION',
+]
 
 // Unifica nombres de departamento para evitar duplicados en conteos y rankings
 export function canonizarDepartamento(depto) {
@@ -203,7 +241,7 @@ function top(mapa, n) {
 }
 
 export async function calcularReporte(periodo) {
-  const { inicio, fin, anio, mes, trimestre, esAcumulado, mesesAcumulados, trimestreAcumulado } = calcularRango(periodo)
+  const { inicio, fin, anio, trimestre, esAcumulado, mesesNombres, trimestreAcumulado } = calcularRango(periodo)
 
   // Palabras clave por categoría (habilidades_digitales / salud_emocional).
   let palabrasPorCategoria = { habilidades_digitales: [], salud_emocional: [] }
@@ -289,24 +327,21 @@ export async function calcularReporte(periodo) {
   // --- Fuente 2: histórico 2022-2026 ---
   let historico = []
   try {
-    let queryHistorico = supabase
+    const queryHistorico = supabase
       .from('inscripciones_historial')
-      .select('email, genero, curso, tipo, folio_curso, folio_personal, anio, departamento, nombre_completo, asistencia_aprobada')
+      .select('email, genero, curso, tipo, folio_curso, folio_personal, anio, departamento, nombre_completo, asistencia_aprobada, estado, fecha_curso_texto')
       .eq('anio', anio)
-      .ilike('estado', 'activo')
 
-    if (mes && NOMBRE_MES[mes]) {
-      queryHistorico = queryHistorico.ilike('fecha_curso_texto', `%${NOMBRE_MES[mes]}%`)
-    }
-
-    historico = await traerTodosLosRegistros(queryHistorico)
-    if (mesesAcumulados && mesesAcumulados.length > 0) {
-      const nombresPermitidos = mesesAcumulados.map((m) => NOMBRE_MES[m]).filter(Boolean)
-      historico = historico.filter((h) => {
+    const todosHist = await traerTodosLosRegistros(queryHistorico)
+    historico = todosHist.filter((h) => {
+      const estadoNorm = String(h.estado || 'activo').toLowerCase().trim()
+      if (estadoNorm === 'cancelado' || estadoNorm === 'baja') return false
+      if (mesesNombres && mesesNombres.length > 0) {
         const txt = normalizar(h.fecha_curso_texto || '')
-        return nombresPermitidos.some((nom) => txt.includes(nom))
-      })
-    }
+        return mesesNombres.some((nom) => txt.includes(nom))
+      }
+      return true
+    })
   } catch (err) {
     console.warn('Consulta histórico omitida:', err)
   }
@@ -431,6 +466,7 @@ export async function calcularReporte(periodo) {
     }
 
     if (cursoNombre) {
+      const deptoCanon = canonizarDepartamento(departamento)
       detalleParticipantes.push({
         folio: folio || folioPersonal || folioCurso,
         folioPersonal: folioPersonal || folio || '',
@@ -438,6 +474,7 @@ export async function calcularReporte(periodo) {
         nombre,
         curso: cursoNombre,
         departamento,
+        departamentoCanon: deptoCanon,
         departamentoOferente,
         asistencia: asistenciaAprobada || 'Aprobada',
       })
@@ -487,6 +524,17 @@ export async function calcularReporte(periodo) {
     Mujer: generoPorCurso.get(c.nombre)?.Mujer || 0,
   }))
   reporte.porDepartamento = top(conteoPorDepartamento, TOP_DEPARTAMENTOS)
+  const setDeptos = new Set(CATALOGO_DEPARTAMENTOS_ITD)
+  for (const nombreDepto of conteoPorDepartamento.keys()) {
+    if (nombreDepto && nombreDepto !== 'Sin especificar') setDeptos.add(nombreDepto)
+  }
+  for (const d of docentesData) {
+    if (d.activo === false) continue
+    if (String(d.departamento || '').toUpperCase().startsWith('EXTERNO')) continue
+    const canon = canonizarDepartamento(d.departamento)
+    if (canon && canon !== 'Sin especificar') setDeptos.add(canon)
+  }
+  reporte.departamentosDisponibles = [...setDeptos].sort((a, b) => a.localeCompare(b, 'es'))
   reporte.cursosDistintosPorTipo = {
     Docente: cursosDistintosPorTipo.Docente.size,
     Profesional: cursosDistintosPorTipo.Profesional.size,
@@ -638,10 +686,14 @@ function construirFechaCurso(cur, fallbackTexto = '') {
 }
 
 function construirHorarioCurso(cur, fallbackHorario = '') {
+  const textoCur = String(cur?.horario || '').trim()
+  if (textoCur) return textoCur
+  const textoFallback = String(fallbackHorario || '').trim()
+  if (textoFallback) return textoFallback
   if (cur?.hora_inicio && cur?.hora_fin) {
     return `${formatearHora(cur.hora_inicio)} a ${formatearHora(cur.hora_fin)} hrs`
   }
-  return fallbackHorario || ''
+  return ''
 }
 
 /**
@@ -718,18 +770,13 @@ export async function obtenerPadronInscritos({
 
   // 2. Inscripciones históricas
   let qHist = supabase.from('inscripciones_historial').select('*')
-  if (!incluirCancelados) {
-    qHist = qHist.ilike('estado', 'activo')
-  }
   if (anioNum) {
     qHist = qHist.eq('anio', anioNum)
   }
-  if (periodoNum && MESES_TRIMESTRE[periodoNum]) {
-    const nomMes = NOMBRE_MES[MESES_TRIMESTRE[periodoNum]]
-    if (nomMes) qHist = qHist.ilike('fecha_curso_texto', `%${nomMes}%`)
-  }
 
   const historicas = await traerTodos(qHist)
+  const rangoMesesCfg = periodoNum ? (RANGOS_TRIMESTRE_MES[periodoNum] || null) : null
+  const nombresMesesPeriodo = periodoNum ? (NOMBRES_MESES_TRIMESTRE[periodoNum] || []) : []
 
   const filas = []
 
@@ -737,9 +784,9 @@ export async function obtenerPadronInscritos({
     const doc = r.docentes || docPorId.get(r.docente_id) || {}
     const cur = r.cursos || cursoPorId.get(r.curso_id) || {}
 
-    if (!anioNum && periodoNum && MESES_TRIMESTRE[periodoNum] && cur.fecha_inicio) {
+    if (!anioNum && rangoMesesCfg && cur.fecha_inicio) {
       const mesCurso = Number(String(cur.fecha_inicio).slice(5, 7))
-      if (mesCurso !== MESES_TRIMESTRE[periodoNum]) continue
+      if (mesCurso < rangoMesesCfg.iniMes || mesCurso > rangoMesesCfg.finMes) continue
     }
 
     const deptoCanon = canonizarDepartamento(
@@ -768,6 +815,9 @@ export async function obtenerPadronInscritos({
   }
 
   for (const h of historicas) {
+    const estadoHist = String(h.estado || 'activo').toLowerCase().trim()
+    if (!incluirCancelados && (estadoHist === 'cancelado' || estadoHist === 'baja')) continue
+
     const emailNorm = (h.email || '').toLowerCase().trim()
     const doc = docPorEmail.get(emailNorm) || docPorId.get(h.docente_id) || {}
     const cur =
@@ -775,9 +825,9 @@ export async function obtenerPadronInscritos({
       (h.folio_curso ? cursoPorFolio.get(String(h.folio_curso).trim()) : null) ||
       {}
 
-    if (!anioNum && periodoNum && MESES_TRIMESTRE[periodoNum]) {
-      const nomMes = NOMBRE_MES[MESES_TRIMESTRE[periodoNum]]
-      if (nomMes && !normalizar(h.fecha_curso_texto || '').includes(nomMes)) continue
+    if (nombresMesesPeriodo.length > 0) {
+      const txtCurso = normalizar(h.fecha_curso_texto || '')
+      if (!nombresMesesPeriodo.some((nom) => txtCurso.includes(nom))) continue
     }
 
     const deptoCanon = canonizarDepartamento(
