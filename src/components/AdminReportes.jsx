@@ -82,6 +82,16 @@ export default function AdminReportes() {
   const [persCatalogoCargando, setPersCatalogoCargando] = useState(false)
   const [persCargando, setPersCargando] = useState(false)
   const [persFilas, setPersFilas] = useState(null)
+  const [persColumnas, setPersColumnas] = useState({
+    folioCurso: true,
+    curso: true,
+    anio: true,
+    periodo: true,
+    departamento: false,
+    totalParticipantes: false,
+    horasTipo: false,
+    incluirPersonas: false,
+  })
 
   // Configuración personalizada para el Oficio Oficial Institucional (editable)
   const [numOficio, setNumOficio] = useState('416')
@@ -489,6 +499,210 @@ export default function AdminReportes() {
 
   const persResumen = useMemo(() => calcularResumenPersonalizado(persFiltrado), [persFiltrado])
 
+  function agruparPorCursoPersonalizado(lista, deptoFiltro = persDepto) {
+    const mapa = new Map()
+    const normKey = (v) =>
+      String(v || '')
+        .toUpperCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+
+    for (const r of lista) {
+      const k = `${normKey(r.Id_Curso || 'S/F')}|||${normKey(r.Curso || '')}|||${r.Anio || ''}|||${r.Trimestre || ''}`
+      if (!mapa.has(k)) {
+        const deptosParticipantes = new Set()
+        if (r.Departamento && r.Departamento !== 'Sin especificar') {
+          deptosParticipantes.add(r.Departamento)
+        }
+        mapa.set(k, {
+          Id_Curso: r.Id_Curso || '—',
+          Curso: r.Curso || '—',
+          Anio: r.Anio || '—',
+          Trimestre: r.Trimestre || null,
+          FechaCurso: r.FechaCurso || '',
+          PeriodoTexto: r.Trimestre
+            ? `Trimestre ${r.Trimestre}${r.FechaCurso ? ` · ${r.FechaCurso}` : ''}`
+            : r.FechaCurso || '—',
+          Departamento:
+            deptoFiltro ||
+            (r.DepartamentoOferente && r.DepartamentoOferente !== 'Sin especificar'
+              ? r.DepartamentoOferente
+              : r.Departamento || 'Sin especificar'),
+          _deptosParticipantes: deptosParticipantes,
+          Horas: r.Horas ?? '',
+          tipo: r.tipo || '',
+          Total: 0,
+        })
+      }
+      const item = mapa.get(k)
+      item.Total += 1
+      if (r.Departamento && r.Departamento !== 'Sin especificar') {
+        item._deptosParticipantes.add(r.Departamento)
+      }
+    }
+
+    const agrupados = [...mapa.values()].map((item) => {
+      if (!deptoFiltro && item.Departamento === 'Sin especificar' && item._deptosParticipantes.size > 0) {
+        const listaDeptos = [...item._deptosParticipantes]
+        item.Departamento =
+          listaDeptos.length <= 2 ? listaDeptos.join(' / ') : `${listaDeptos[0]} (+${listaDeptos.length - 1})`
+      }
+      delete item._deptosParticipantes
+      return item
+    })
+
+    agrupados.sort(
+      (a, b) =>
+        (Number(a.Anio) || 0) - (Number(b.Anio) || 0) ||
+        (Number(a.Trimestre) || 9) - (Number(b.Trimestre) || 9) ||
+        String(a.Id_Curso || '').localeCompare(String(b.Id_Curso || ''), 'es') ||
+        String(a.Curso || '').localeCompare(String(b.Curso || ''), 'es')
+    )
+    return agrupados
+  }
+
+  const persCursosAgrupados = useMemo(
+    () => agruparPorCursoPersonalizado(persFiltrado, persDepto),
+    [persFiltrado, persDepto]
+  )
+
+  function construirColumnasPersonalizadas(colsCfg = persColumnas) {
+    const cols = [
+      {
+        id: 'num',
+        label: '#',
+        wch: 6,
+        widthMm: 10,
+        align: 'center',
+        valor: (_r, i) => String(i + 1),
+      },
+    ]
+
+    if (colsCfg.incluirPersonas) {
+      cols.push({
+        id: 'folioPersonal',
+        label: 'Folio Personal',
+        wch: 22,
+        widthMm: 30,
+        valor: (r) => r['Folio personal'] || '—',
+      })
+      cols.push({
+        id: 'docente',
+        label: 'Docente',
+        wch: 32,
+        widthMm: 44,
+        valor: (r) => r.NombreCompleto || '—',
+      })
+    }
+
+    if (colsCfg.folioCurso) {
+      cols.push({
+        id: 'folioCurso',
+        label: 'ID / Folio Curso',
+        wch: 22,
+        widthMm: 34,
+        valor: (r) => r.Id_Curso || '—',
+      })
+    }
+
+    if (colsCfg.curso) {
+      cols.push({
+        id: 'curso',
+        label: 'Nombre del Curso',
+        wch: 48,
+        widthMm: 70,
+        valor: (r) => r.Curso || '—',
+      })
+    }
+
+    if (colsCfg.anio) {
+      cols.push({
+        id: 'anio',
+        label: 'Año',
+        wch: 9,
+        widthMm: 14,
+        align: 'center',
+        valor: (r) => (r.Anio ? String(r.Anio) : '—'),
+      })
+    }
+
+    if (colsCfg.periodo) {
+      cols.push({
+        id: 'periodo',
+        label: 'Periodo / Trimestre',
+        wch: 34,
+        widthMm: 44,
+        valor: (r) =>
+          r.PeriodoTexto ||
+          (r.Trimestre
+            ? `Trimestre ${r.Trimestre}${r.FechaCurso ? ` · ${r.FechaCurso}` : ''}`
+            : r.FechaCurso || '—'),
+      })
+    }
+
+    if (colsCfg.departamento) {
+      cols.push({
+        id: 'departamento',
+        label: 'Departamento',
+        wch: 38,
+        widthMm: 42,
+        valor: (r) => r.Departamento || '—',
+      })
+    }
+
+    if (colsCfg.horasTipo) {
+      cols.push({
+        id: 'horasTipo',
+        label: 'Horas / Tipo',
+        wch: 22,
+        widthMm: 26,
+        valor: (r) => {
+          const hrs = r.Horas !== undefined && r.Horas !== '' ? `${r.Horas} hrs` : ''
+          const tip = r.tipo || ''
+          return [hrs, tip].filter(Boolean).join(' · ') || '—'
+        },
+      })
+    }
+
+    if (colsCfg.totalParticipantes && !colsCfg.incluirPersonas) {
+      cols.push({
+        id: 'total',
+        label: 'Inscritos',
+        wch: 11,
+        widthMm: 16,
+        align: 'center',
+        valor: (r) => String(r.Total ?? 0),
+      })
+    }
+
+    if (colsCfg.incluirPersonas) {
+      cols.push({
+        id: 'asistencia',
+        label: 'Asistencia',
+        wch: 14,
+        widthMm: 20,
+        align: 'center',
+        valor: (r) => r.Asistencia || r.Estado || '—',
+      })
+    }
+
+    // Si desmarcó todas las columnas opcionales, al menos mostrar Nombre del Curso
+    if (cols.length === 1) {
+      cols.push({
+        id: 'curso',
+        label: 'Nombre del Curso',
+        wch: 48,
+        widthMm: 120,
+        valor: (r) => r.Curso || '—',
+      })
+    }
+
+    return cols
+  }
+
+  const persColumnasActivas = useMemo(() => construirColumnasPersonalizadas(persColumnas), [persColumnas])
+
   function etiquetaFiltrosPers() {
     return {
       anio: persAnio === 'todos' ? 'Todos los años' : persAnio,
@@ -553,111 +767,32 @@ export default function AdminReportes() {
       return
     }
     const f = etiquetaFiltrosPers()
-    const res = calcularResumenPersonalizado(lista)
-    const encabezados = [
-      'No.',
-      'Folio personal',
-      'NombreCompleto',
-      'Curp',
-      'Email',
-      'Género',
-      'Departamento',
-      'Folio curso',
-      'Curso',
-      'Año',
-      'Trimestre',
-      'Fecha curso',
-      'Lugar',
-      'Horario',
-      'Horas',
-      'Tipo',
-      'Asistencia',
-      'Estado',
-    ]
+    const filasSalida = persColumnas.incluirPersonas ? lista : agruparPorCursoPersonalizado(lista, persDepto)
+    const cols = construirColumnasPersonalizadas(persColumnas)
+
     const aoaDetalle = [
-      ['REPORTE PERSONALIZADO DE CAPACITACIÓN DOCENTE · ITD'],
-      [`Año: ${f.anio}`, `Trimestre: ${f.trimestre}`, `Departamento: ${f.depto}`],
-      [`Curso: ${f.curso}`, `Folio curso: ${f.folio}`, `Estado: ${f.estado}`],
       [
-        `Total registros: ${res.total}`,
-        `Docentes únicos: ${res.docentesUnicos}`,
-        `Cursos distintos: ${res.cursosUnicos}`,
-        `Hombres: ${res.hombres}`,
-        `Mujeres: ${res.mujeres}`,
+        persColumnas.incluirPersonas
+          ? 'REPORTE PERSONALIZADO DE CAPACITACIÓN DOCENTE (POR PARTICIPANTE) · ITD'
+          : 'REPORTE DE CURSOS DE CAPACITACIÓN DOCENTE · ITD',
       ],
+      [`Año: ${f.anio}`, `Trimestre: ${f.trimestre}`, `Departamento: ${f.depto}`],
+      [`Curso: ${f.curso}`, `Folio curso: ${f.folio}`, `Total de filas: ${filasSalida.length}`],
       [],
-      encabezados,
-      ...lista.map((r, i) => [
-        i + 1,
-        r['Folio personal'] || '',
-        r.NombreCompleto || '',
-        r.Curp || '',
-        r.Email || '',
-        r.Genero || '',
-        r.Departamento || '',
-        r.Id_Curso || '',
-        r.Curso || '',
-        r.Anio || '',
-        r.Trimestre ? `${r.Trimestre}°` : '',
-        r.FechaCurso || '',
-        r.Lugar || '',
-        r.Horario || '',
-        r.Horas ?? '',
-        r.tipo || '',
-        r.Asistencia || '',
-        r.Estado || '',
-      ]),
+      cols.map((c) => c.label),
+      ...filasSalida.map((r, i) => cols.map((c) => c.valor(r, i))),
     ]
 
     const wsDetalle = XLSX.utils.aoa_to_sheet(aoaDetalle)
-    wsDetalle['!cols'] = [
-      { wch: 6 },
-      { wch: 22 },
-      { wch: 32 },
-      { wch: 20 },
-      { wch: 28 },
-      { wch: 10 },
-      { wch: 38 },
-      { wch: 20 },
-      { wch: 42 },
-      { wch: 8 },
-      { wch: 10 },
-      { wch: 24 },
-      { wch: 22 },
-      { wch: 18 },
-      { wch: 8 },
-      { wch: 14 },
-      { wch: 14 },
-      { wch: 12 },
-    ]
-
-    const aoaResumen = [
-      ['RESUMEN DEL REPORTE PERSONALIZADO'],
-      [`Filtros aplicados: Año ${f.anio} | ${f.trimestre} | ${f.depto} | ${f.curso} | ${f.folio}`],
-      [],
-      ['Indicador', 'Cantidad'],
-      ['Total de inscripciones', res.total],
-      ['Docentes únicos', res.docentesUnicos],
-      ['Cursos incluidos', res.cursosUnicos],
-      ['Hombres', res.hombres],
-      ['Mujeres', res.mujeres],
-      ['Formación Docente', res.docente],
-      ['Actualización Profesional', res.profesional],
-      ['Asistencia aprobada', res.aprobados],
-      [],
-      ['DESGLOSE POR DEPARTAMENTO', 'Registros'],
-      ...res.porDepto,
-      [],
-      ['DESGLOSE POR CURSO', 'Folio Curso', 'Registros'],
-      ...res.porCurso.map((c) => [c.nombre, c.folio, c.cantidad]),
-    ]
-    const wsResumen = XLSX.utils.aoa_to_sheet(aoaResumen)
-    wsResumen['!cols'] = [{ wch: 48 }, { wch: 22 }, { wch: 14 }]
+    wsDetalle['!cols'] = cols.map((c) => ({ wch: c.wch || 20 }))
 
     const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, wsDetalle, 'Detalle')
-    XLSX.utils.book_append_sheet(wb, wsResumen, 'Resumen')
-    XLSX.writeFile(wb, `Reporte_Personalizado_${persAnio}_${persTrimestre}.xlsx`)
+    XLSX.utils.book_append_sheet(
+      wb,
+      wsDetalle,
+      persColumnas.incluirPersonas ? 'Detalle_Participantes' : 'Cursos'
+    )
+    XLSX.writeFile(wb, `Reporte_${persColumnas.incluirPersonas ? 'Detalle' : 'Cursos'}_${persAnio}_${persTrimestre}.xlsx`)
   }
 
   async function descargarPersonalizadoPDF() {
@@ -672,71 +807,52 @@ export default function AdminReportes() {
       return
     }
     const f = etiquetaFiltrosPers()
-    const res = calcularResumenPersonalizado(lista)
-    const doc = crearDocumentoCarta(jsPDF, { orientation: 'landscape' })
+    const filasSalida = persColumnas.incluirPersonas ? lista : agruparPorCursoPersonalizado(lista, persDepto)
+    const cols = construirColumnasPersonalizadas(persColumnas)
+
+    const usarHorizontal = persColumnas.incluirPersonas || cols.length > 6
+    const doc = crearDocumentoCarta(jsPDF, { orientation: usarHorizontal ? 'landscape' : 'portrait' })
+    const usableWidth = (usarHorizontal ? 279.4 : 215.9) - 28
+
+    const subtitulos = [
+      `Año: ${f.anio} · Trimestre: ${f.trimestre} · Departamento: ${f.depto}`,
+    ]
+    if (persCurso || persFolioCurso) {
+      subtitulos.push(`Curso: ${f.curso} · Folio curso: ${f.folio}`)
+    }
+    subtitulos.push(
+      `${persColumnas.incluirPersonas ? 'Total participantes' : 'Total de cursos'}: ${filasSalida.length}`
+    )
+
     const startY = await dibujarEncabezadoPDF(
       doc,
-      'Reporte Personalizado de Capacitación Docente',
-      [
-        `Año: ${f.anio} · Trimestre: ${f.trimestre} · Departamento: ${f.depto}`,
-        `Curso: ${f.curso} · Folio curso: ${f.folio} · Estatus: ${f.estado}`,
-        `Total inscripciones: ${res.total} · Docentes únicos: ${res.docentesUnicos} · Cursos: ${res.cursosUnicos} (Hombres: ${res.hombres} / Mujeres: ${res.mujeres})`,
-      ],
+      persColumnas.incluirPersonas
+        ? 'Reporte Personalizado de Capacitación Docente'
+        : 'Reporte de Cursos de Capacitación Docente',
+      subtitulos,
       persAnio !== 'todos' ? Number(persAnio) : undefined
     )
+
+    const sumaW = cols.reduce((acc, c) => acc + (c.widthMm || 25), 0)
+    const columnStyles = {}
+    cols.forEach((c, idx) => {
+      columnStyles[idx] = {
+        cellWidth: Number((((c.widthMm || 25) / sumaW) * usableWidth).toFixed(1)),
+        ...(c.align ? { halign: c.align } : {}),
+      }
+    })
 
     autoTable(doc, {
       startY,
       ...opcionesTablaMembrete(doc),
-      head: [['#', 'Folio Personal', 'Docente', 'Departamento', 'Folio Curso', 'Curso', 'Fecha', 'Horario', 'Hrs', 'Asistencia']],
-      body: lista.map((r, i) => [
-        String(i + 1),
-        r['Folio personal'] || '',
-        r.NombreCompleto || '',
-        r.Departamento || '',
-        r.Id_Curso || '',
-        r.Curso || '',
-        r.FechaCurso || '',
-        r.Horario || '',
-        r.Horas !== undefined && r.Horas !== '' ? String(r.Horas) : '',
-        r.Asistencia || r.Estado || '',
-      ]),
-      styles: { fontSize: 6.8, cellPadding: 1.5, overflow: 'linebreak' },
+      head: [cols.map((c) => c.label)],
+      body: filasSalida.map((r, i) => cols.map((c) => c.valor(r, i))),
+      styles: { fontSize: usarHorizontal ? 7 : 8, cellPadding: 2, overflow: 'linebreak' },
       headStyles: { fillColor: [27, 57, 106], textColor: 255, fontStyle: 'bold' },
-      columnStyles: {
-        0: { cellWidth: 9, halign: 'center' },
-        1: { cellWidth: 28 },
-        2: { cellWidth: 42 },
-        3: { cellWidth: 38 },
-        4: { cellWidth: 27 },
-        5: { cellWidth: 46 },
-        6: { cellWidth: 23 },
-        7: { cellWidth: 17 },
-        8: { cellWidth: 8, halign: 'center' },
-        9: { cellWidth: 13.4, halign: 'center' },
-      },
+      columnStyles,
     })
 
-    const finalY = doc.lastAutoTable?.finalY ? doc.lastAutoTable.finalY + 6 : startY + 20
-    autoTable(doc, {
-      startY: finalY,
-      ...opcionesTablaMembrete(doc),
-      head: [['Resumen Estadístico del Reporte', 'Cantidad']],
-      body: [
-        ['Total de inscripciones encontradas', String(res.total)],
-        ['Docentes únicos', String(res.docentesUnicos)],
-        ['Cursos distintos incluidos', String(res.cursosUnicos)],
-        ['Hombres / Mujeres', `${res.hombres} hombres · ${res.mujeres} mujeres`],
-        ['Formación Docente / Actualización Profesional', `${res.docente} Docente · ${res.profesional} Profesional`],
-        ['Registros con asistencia aprobada', String(res.aprobados)],
-      ],
-      styles: { fontSize: 7.5, cellPadding: 1.8 },
-      headStyles: { fillColor: [128, 0, 32], textColor: 255, fontStyle: 'bold' },
-      columnStyles: { 0: { cellWidth: 95 }, 1: { cellWidth: 65, fontStyle: 'bold' } },
-      tableWidth: 160,
-    })
-
-    doc.save(`Reporte_Personalizado_${persAnio}_${persTrimestre}.pdf`)
+    doc.save(`Reporte_${persColumnas.incluirPersonas ? 'Detalle' : 'Cursos'}_${persAnio}_${persTrimestre}.pdf`)
   }
 
   function filasPlanas(r) {
@@ -1281,6 +1397,50 @@ export default function AdminReportes() {
               </div>
             </div>
 
+            <div className="bg-white rounded-lg border border-slate-200 p-3 space-y-2">
+              <p className="text-xs font-bold text-slate-700">
+                Columnas a mostrar e imprimir (PDF y Excel):
+              </p>
+              <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs text-slate-700">
+                {[
+                  { key: 'folioCurso', label: 'ID / Folio del curso' },
+                  { key: 'curso', label: 'Nombre del curso' },
+                  { key: 'anio', label: 'Año' },
+                  { key: 'periodo', label: 'Periodo / Trimestre' },
+                  { key: 'departamento', label: 'Departamento' },
+                  { key: 'horasTipo', label: 'Horas / Tipo' },
+                  { key: 'totalParticipantes', label: 'Total inscritos' },
+                  { key: 'incluirPersonas', label: 'Incluir nombres de personas' },
+                ].map((opt) => {
+                  const disabled = opt.key === 'totalParticipantes' && persColumnas.incluirPersonas
+                  return (
+                    <label
+                      key={opt.key}
+                      className={`inline-flex items-center gap-1.5 select-none ${
+                        disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={Boolean(persColumnas[opt.key])}
+                        disabled={disabled}
+                        onChange={(e) =>
+                          setPersColumnas((prev) => ({
+                            ...prev,
+                            [opt.key]: e.target.checked,
+                          }))
+                        }
+                        className="rounded border-slate-300 text-itd-navy focus:ring-itd-navy"
+                      />
+                      <span className={opt.key === 'incluirPersonas' ? 'font-semibold text-itd-guinda' : ''}>
+                        {opt.label}
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -1328,88 +1488,76 @@ export default function AdminReportes() {
                 Selecciona cualquier combinación de Año, Trimestre, Curso, Folio o Departamento
               </p>
               <p className="text-xs text-slate-500">
-                Presiona <strong>Generar vista previa</strong> para revisar los resultados en pantalla, o descarga directamente en <strong>PDF</strong> o <strong>Excel</strong>.
+                Por defecto muestra solo la lista de <strong>Cursos</strong> (sin nombres de docentes). Presiona <strong>Generar vista previa</strong> o descarga directo en <strong>PDF</strong> / <strong>Excel</strong>.
               </p>
             </div>
           ) : persCargando ? (
             <p className="text-center text-sm text-slate-500 py-10">Consultando registros para tu reporte personalizado…</p>
           ) : (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
-                  <p className="text-xl font-bold text-itd-navy">{persResumen.total}</p>
-                  <p className="text-xs font-medium text-slate-500 mt-0.5">Registros encontrados</p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
-                  <p className="text-xl font-bold text-emerald-700">{persResumen.docentesUnicos}</p>
-                  <p className="text-xs font-medium text-slate-500 mt-0.5">Docentes únicos</p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
-                  <p className="text-xl font-bold text-amber-600">{persResumen.cursosUnicos}</p>
-                  <p className="text-xs font-medium text-slate-500 mt-0.5">Cursos incluidos</p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
-                  <p className="text-xl font-bold text-itd-guinda">
-                    H:{persResumen.hombres} · M:{persResumen.mujeres}
-                  </p>
-                  <p className="text-xs font-medium text-slate-500 mt-0.5">Distribución por género</p>
-                </div>
-              </div>
+              {(() => {
+                const filasVista = persColumnas.incluirPersonas ? persFiltrado : persCursosAgrupados
+                return (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5">
+                      <p className="text-xs font-bold text-itd-navy">
+                        {persColumnas.incluirPersonas
+                          ? `${filasVista.length} participante(s) encontrado(s) en ${persResumen.cursosUnicos} curso(s)`
+                          : `${filasVista.length} curso(s) encontrado(s)`}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Vista actual: {persColumnas.incluirPersonas ? 'Detalle por persona' : 'Solo cursos (sin nombres de docentes)'}
+                      </p>
+                    </div>
 
-              <div className="overflow-x-auto max-h-[520px] overflow-y-auto rounded-xl border border-slate-200">
-                <table className="w-full text-xs border-collapse">
-                  <thead className="sticky top-0 bg-itd-navy text-white">
-                    <tr>
-                      <th className="text-left py-2.5 px-3">#</th>
-                      <th className="text-left py-2.5 px-3">Folio Personal</th>
-                      <th className="text-left py-2.5 px-3">Docente</th>
-                      <th className="text-left py-2.5 px-3">Departamento</th>
-                      <th className="text-left py-2.5 px-3">Folio Curso</th>
-                      <th className="text-left py-2.5 px-3">Curso</th>
-                      <th className="text-left py-2.5 px-3">Fecha</th>
-                      <th className="text-left py-2.5 px-3">Asistencia</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {persFiltrado.slice(0, 250).map((row, idx) => (
-                      <tr key={idx} className="hover:bg-slate-50/70">
-                        <td className="py-2 px-3 text-slate-500">{idx + 1}</td>
-                        <td className="py-2 px-3 font-mono whitespace-nowrap text-slate-700">{row['Folio personal'] || '—'}</td>
-                        <td className="py-2 px-3 font-semibold text-slate-800">{row.NombreCompleto}</td>
-                        <td className="py-2 px-3 text-slate-600">{row.Departamento}</td>
-                        <td className="py-2 px-3 font-mono whitespace-nowrap text-slate-700">{row.Id_Curso || '—'}</td>
-                        <td className="py-2 px-3 text-slate-700">{row.Curso}</td>
-                        <td className="py-2 px-3 text-slate-500 whitespace-nowrap">{row.FechaCurso || '—'}</td>
-                        <td className="py-2 px-3">
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                              row.Asistencia === 'Aprobada'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : row.Asistencia === 'Cancelado'
-                                ? 'bg-rose-100 text-rose-800'
-                                : 'bg-amber-100 text-amber-800'
-                            }`}
-                          >
-                            {row.Asistencia || row.Estado}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                    {persFiltrado.length === 0 && (
-                      <tr>
-                        <td colSpan={8} className="py-8 text-center text-slate-400">
-                          No se encontraron registros con los filtros seleccionados.
-                        </td>
-                      </tr>
+                    <div className="overflow-x-auto max-h-[520px] overflow-y-auto rounded-xl border border-slate-200">
+                      <table className="w-full text-xs border-collapse">
+                        <thead className="sticky top-0 bg-itd-navy text-white">
+                          <tr>
+                            {persColumnasActivas.map((col) => (
+                              <th key={col.id} className="text-left py-2.5 px-3 whitespace-nowrap">
+                                {col.label}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {filasVista.slice(0, 250).map((row, idx) => (
+                            <tr key={idx} className="hover:bg-slate-50/70">
+                              {persColumnasActivas.map((col) => (
+                                <td
+                                  key={col.id}
+                                  className={`py-2 px-3 ${
+                                    col.id === 'folioCurso' || col.id === 'folioPersonal'
+                                      ? 'font-mono whitespace-nowrap text-slate-700'
+                                      : col.id === 'curso' || col.id === 'docente'
+                                      ? 'font-semibold text-slate-800'
+                                      : 'text-slate-600'
+                                  }`}
+                                >
+                                  {col.valor(row, idx)}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                          {filasVista.length === 0 && (
+                            <tr>
+                              <td colSpan={persColumnasActivas.length} className="py-8 text-center text-slate-400">
+                                No se encontraron registros con los filtros seleccionados.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                    {filasVista.length > 250 && (
+                      <p className="text-[11px] text-slate-500 text-right">
+                        Mostrando primeros 250 en vista previa; las descargas PDF y Excel incluyen los {filasVista.length} registros.
+                      </p>
                     )}
-                  </tbody>
-                </table>
-              </div>
-              {persFiltrado.length > 250 && (
-                <p className="text-[11px] text-slate-500 text-right">
-                  Mostrando primeros 250 en vista previa; las descargas PDF y Excel incluyen los {persFiltrado.length} registros.
-                </p>
-              )}
+                  </>
+                )
+              })()}
             </div>
           )}
         </div>
