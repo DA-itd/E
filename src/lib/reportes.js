@@ -732,30 +732,146 @@ async function traerTodosPaginado(consultaBase) {
   return todos
 }
 
+function claveCursoNormalizada(folio = '', nombre = '', anio = '') {
+  const f = normalizar(folio || '').trim()
+  if (f) return `F:${f}`
+  const n = normalizar(nombre || '').trim()
+  return `N:${n}|||${anio || ''}`
+}
+
+function construirMapasCursosYPreregistros(cursosData = [], preregistrosData = []) {
+  const cursoPorId = new Map()
+  const cursoPorFolio = new Map()
+  const cursoPorNombreAnio = new Map()
+  const cursoPorNombre = new Map()
+
+  for (const c of cursosData || []) {
+    if (c.id !== undefined && c.id !== null) cursoPorId.set(c.id, c)
+    const fNorm = normalizar(c.folio || '').trim()
+    if (fNorm) cursoPorFolio.set(fNorm, c)
+    const nNorm = normalizar(c.nombre || '').trim()
+    if (nNorm) {
+      const anioC = c.fecha_inicio ? String(c.fecha_inicio).slice(0, 4) : ''
+      if (anioC && !cursoPorNombreAnio.has(`${nNorm}|||${anioC}`)) {
+        cursoPorNombreAnio.set(`${nNorm}|||${anioC}`, c)
+      }
+      if (!cursoPorNombre.has(nNorm)) {
+        cursoPorNombre.set(nNorm, c)
+      }
+    }
+  }
+
+  const prereqPorFolio = new Map()
+  const prereqPorNombre = new Map()
+  for (const p of preregistrosData || []) {
+    const dep = String(p.dirigido_a || '').trim()
+    if (!dep) continue
+    const fNorm = normalizar(p.folio || '').trim()
+    const nNorm = normalizar(p.nombre_curso || '').trim()
+    if (fNorm && !prereqPorFolio.has(fNorm)) prereqPorFolio.set(fNorm, dep)
+    if (nNorm && !prereqPorNombre.has(nNorm)) prereqPorNombre.set(nNorm, dep)
+  }
+
+  return {
+    cursoPorId,
+    cursoPorFolio,
+    cursoPorNombreAnio,
+    cursoPorNombre,
+    prereqPorFolio,
+    prereqPorNombre,
+  }
+}
+
+function buscarCursoHistorico(h, mapas) {
+  const { cursoPorId, cursoPorFolio, cursoPorNombreAnio, cursoPorNombre } = mapas
+  if (h.curso_id && cursoPorId.has(h.curso_id)) return cursoPorId.get(h.curso_id)
+  const fNorm = normalizar(h.folio_curso || '').trim()
+  if (fNorm && cursoPorFolio.has(fNorm)) return cursoPorFolio.get(fNorm)
+  const nNorm = normalizar(h.curso || '').trim()
+  if (nNorm && h.anio && cursoPorNombreAnio.has(`${nNorm}|||${h.anio}`)) {
+    return cursoPorNombreAnio.get(`${nNorm}|||${h.anio}`)
+  }
+  if (nNorm && cursoPorNombre.has(nNorm)) return cursoPorNombre.get(nNorm)
+  return {}
+}
+
+function calcularDeptoMayoritarioHistorico(histRows = []) {
+  const conteosPorCurso = new Map() // clave -> Map<deptoCanon, count>
+  for (const h of histRows || []) {
+    const depRaw = h.departamento_oferente || h.depto_oferente || h.dirigido_a || h.departamento || ''
+    const depCanon = canonizarDepartamento(depRaw)
+    if (!depCanon || depCanon === 'Sin especificar' || depCanon.toUpperCase().startsWith('EXTERNO')) continue
+    const clave = claveCursoNormalizada(h.folio_curso, h.curso, h.anio)
+    if (!conteosPorCurso.has(clave)) conteosPorCurso.set(clave, new Map())
+    const mapaDep = conteosPorCurso.get(clave)
+    mapaDep.set(depCanon, (mapaDep.get(depCanon) || 0) + 1)
+  }
+
+  const ganador = new Map()
+  for (const [clave, mapaDep] of conteosPorCurso.entries()) {
+    let mejor = 'Sin especificar'
+    let max = -1
+    for (const [dep, n] of mapaDep.entries()) {
+      if (n > max) {
+        max = n
+        mejor = dep
+      }
+    }
+    ganador.set(clave, mejor)
+  }
+  return ganador
+}
+
+function resolverDeptoOferenteHistorico(h, cur, mapas, deptoMayoritarioMap) {
+  if (cur?.departamento) return canonizarDepartamento(cur.departamento)
+  const explicito = h.departamento_oferente || h.depto_oferente || h.dirigido_a
+  if (explicito) return canonizarDepartamento(explicito)
+
+  const fNorm = normalizar(h.folio_curso || '').trim()
+  if (fNorm && mapas.prereqPorFolio.has(fNorm)) {
+    return canonizarDepartamento(mapas.prereqPorFolio.get(fNorm))
+  }
+  const nNorm = normalizar(h.curso || '').trim()
+  if (nNorm && mapas.prereqPorNombre.has(nNorm)) {
+    return canonizarDepartamento(mapas.prereqPorNombre.get(nNorm))
+  }
+
+  const clave = claveCursoNormalizada(h.folio_curso, h.curso, h.anio)
+  if (deptoMayoritarioMap.has(clave)) {
+    return deptoMayoritarioMap.get(clave)
+  }
+  return canonizarDepartamento(h.departamento || 'Sin especificar')
+}
+
 /**
  * Obtiene catálogos únicos de cursos, folios de curso y departamentos
- * para llenar los selectores del Reporte Personalizado según año/trimestre.
+ * para llenar los selectores del Reporte Personalizado según año/trimestre/departamento oferente.
  */
 export async function obtenerCatalogoFiltrosReporte({
   anio = 'todos',
   periodo = 'todos',
+  departamento = '',
 } = {}) {
   const anioNum = anio !== 'todos' ? Number(anio) : null
   const periodoNum = periodo !== 'todos' ? Number(periodo) : null
 
-  const [{ data: cursosData }, histRows] = await Promise.all([
+  const [{ data: cursosData }, { data: preregData }, histRows] = await Promise.all([
     supabase.from('cursos').select('id, folio, nombre, fecha_inicio, departamento'),
+    supabase.from('preregistros').select('folio, nombre_curso, dirigido_a'),
     traerTodosPaginado(
       anioNum
         ? supabase
             .from('inscripciones_historial')
-            .select('anio, curso, folio_curso, fecha_curso_texto, departamento')
+            .select('*')
             .eq('anio', anioNum)
         : supabase
             .from('inscripciones_historial')
-            .select('anio, curso, folio_curso, fecha_curso_texto, departamento')
+            .select('*')
     ),
   ])
+
+  const mapas = construirMapasCursosYPreregistros(cursosData || [], preregData || [])
+  const deptoMayoritarioMap = calcularDeptoMayoritarioHistorico(histRows || [])
 
   const cursosSet = new Set()
   const foliosMap = new Map() // folio -> nombre curso
@@ -767,11 +883,14 @@ export async function obtenerCatalogoFiltrosReporte({
       const t = inferirTrimestreDesdeFechaOTexto(c.fecha_inicio, '')
       if (t !== periodoNum) continue
     }
+    const deptoOferente = canonizarDepartamento(c.departamento || 'Sin especificar')
+    if (c.departamento) deptosSet.add(deptoOferente)
+    if (departamento && deptoOferente !== departamento) continue
+
     const nombre = String(c.nombre || '').trim()
     const folio = String(c.folio || '').trim()
     if (nombre) cursosSet.add(nombre)
     if (folio && !foliosMap.has(folio)) foliosMap.set(folio, nombre)
-    if (c.departamento) deptosSet.add(canonizarDepartamento(c.departamento))
   }
 
   for (const h of histRows || []) {
@@ -779,11 +898,15 @@ export async function obtenerCatalogoFiltrosReporte({
       const t = inferirTrimestreDesdeFechaOTexto('', h.fecha_curso_texto)
       if (t !== periodoNum) continue
     }
-    const nombre = String(h.curso || '').trim()
-    const folio = String(h.folio_curso || '').trim()
+    const cur = buscarCursoHistorico(h, mapas)
+    const deptoOferente = resolverDeptoOferenteHistorico(h, cur, mapas, deptoMayoritarioMap)
+    if (deptoOferente && deptoOferente !== 'Sin especificar') deptosSet.add(deptoOferente)
+    if (departamento && deptoOferente !== departamento) continue
+
+    const nombre = String(h.curso || cur?.nombre || '').trim()
+    const folio = String(h.folio_curso || cur?.folio || '').trim()
     if (nombre) cursosSet.add(nombre)
     if (folio && !foliosMap.has(folio)) foliosMap.set(folio, nombre)
-    if (h.departamento) deptosSet.add(canonizarDepartamento(h.departamento))
   }
 
   const cursos = [...cursosSet].sort((a, b) => a.localeCompare(b, 'es'))
@@ -797,20 +920,23 @@ export async function obtenerCatalogoFiltrosReporte({
 
 /**
  * Obtiene el padrón de personal inscrito con todos los campos,
- * filtrable por año, periodo (trimestre 1-4 o 'todos'), departamento, curso y folio.
+ * filtrable por año, periodo (trimestre 1-4 o 'todos'), departamento ('participante' | 'oferente'),
+ * curso y folio.
  */
 export async function obtenerPadronInscritos({
   anio = 'todos',
   periodo = 'todos',
   departamento = '',
+  tipoFiltroDepartamento = 'participante',
   curso = '',
   folioCurso = '',
   incluirCancelados = true,
 } = {}) {
   // Catálogos completos para enriquecer datos faltantes en registros históricos
-  const [{ data: docentesData }, { data: cursosData }] = await Promise.all([
+  const [{ data: docentesData }, { data: cursosData }, { data: preregData }] = await Promise.all([
     supabase.from('docentes').select('*'),
     supabase.from('cursos').select('*'),
+    supabase.from('preregistros').select('folio, nombre_curso, dirigido_a'),
   ])
 
   const docPorId = new Map((docentesData || []).map((d) => [d.id, d]))
@@ -819,12 +945,7 @@ export async function obtenerPadronInscritos({
       .filter((d) => d.email)
       .map((d) => [d.email.toLowerCase().trim(), d])
   )
-  const cursoPorId = new Map((cursosData || []).map((c) => [c.id, c]))
-  const cursoPorFolio = new Map(
-    (cursosData || [])
-      .filter((c) => c.folio)
-      .map((c) => [String(c.folio).trim(), c])
-  )
+  const mapasCursos = construirMapasCursosYPreregistros(cursosData || [], preregData || [])
 
   const anioNum = anio !== 'todos' ? Number(anio) : null
   const periodoNum = periodo !== 'todos' ? Number(periodo) : null
@@ -858,6 +979,7 @@ export async function obtenerPadronInscritos({
   }
 
   const historicas = await traerTodosPaginado(qHist)
+  const deptoMayoritarioMap = calcularDeptoMayoritarioHistorico(historicas || [])
   const rangoMesesCfg = periodoNum ? (RANGOS_TRIMESTRE_MES[periodoNum] || null) : null
   const nombresMesesPeriodo = periodoNum ? (NOMBRES_MESES_TRIMESTRE[periodoNum] || []) : []
 
@@ -865,7 +987,7 @@ export async function obtenerPadronInscritos({
 
   for (const r of actuales) {
     const doc = r.docentes || docPorId.get(r.docente_id) || {}
-    const cur = r.cursos || cursoPorId.get(r.curso_id) || {}
+    const cur = r.cursos || mapasCursos.cursoPorId.get(r.curso_id) || {}
 
     if (!anioNum && rangoMesesCfg && cur.fecha_inicio) {
       const mesCurso = Number(String(cur.fecha_inicio).slice(5, 7))
@@ -915,10 +1037,7 @@ export async function obtenerPadronInscritos({
 
     const emailNorm = (h.email || '').toLowerCase().trim()
     const doc = docPorEmail.get(emailNorm) || docPorId.get(h.docente_id) || {}
-    const cur =
-      cursoPorId.get(h.curso_id) ||
-      (h.folio_curso ? cursoPorFolio.get(String(h.folio_curso).trim()) : null) ||
-      {}
+    const cur = buscarCursoHistorico(h, mapasCursos)
 
     if (nombresMesesPeriodo.length > 0) {
       const txtCurso = normalizar(h.fecha_curso_texto || '')
@@ -928,6 +1047,7 @@ export async function obtenerPadronInscritos({
     const deptoCanon = canonizarDepartamento(
       h.departamento || doc.departamento || cur.departamento || 'Sin especificar'
     )
+    const deptoOferenteCanon = resolverDeptoOferenteHistorico(h, cur, mapasCursos, deptoMayoritarioMap)
     const anioFila = h.anio || (cur.fecha_inicio ? Number(String(cur.fecha_inicio).slice(0, 4)) : '')
     const trimestreFila = inferirTrimestreDesdeFechaOTexto(cur.fecha_inicio, h.fecha_curso_texto)
     const asistenciaHist =
@@ -945,7 +1065,7 @@ export async function obtenerPadronInscritos({
       Email: emailNorm || (doc.email || '').toLowerCase(),
       Genero: h.genero || doc.genero || '',
       Departamento: deptoCanon,
-      DepartamentoOferente: canonizarDepartamento(cur.departamento || h.departamento || 'Sin especificar'),
+      DepartamentoOferente: deptoOferenteCanon,
       Id_Curso: h.folio_curso || h.id_curso || cur.folio || h.curso_id || '',
       Curso: h.curso || cur.nombre || '',
       Anio: anioFila,
@@ -966,7 +1086,11 @@ export async function obtenerPadronInscritos({
   const folioNorm = normalizar(folioCurso || '').trim()
 
   const resultado = filas.filter((f) => {
-    if (departamento && f.Departamento !== departamento) return false
+    if (departamento) {
+      const deptoComparar =
+        tipoFiltroDepartamento === 'oferente' ? f.DepartamentoOferente : f.Departamento
+      if (deptoComparar !== departamento) return false
+    }
     if (cursoNorm && normalizar(f.Curso) !== cursoNorm) return false
     if (folioNorm && normalizar(f.Id_Curso) !== folioNorm) return false
     return true

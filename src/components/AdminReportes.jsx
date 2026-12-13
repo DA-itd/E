@@ -125,7 +125,11 @@ export default function AdminReportes() {
     if (modoPantalla !== 'personalizado') return
     let cancelado = false
     setPersCatalogoCargando(true)
-    obtenerCatalogoFiltrosReporte({ anio: persAnio, periodo: persTrimestre })
+    obtenerCatalogoFiltrosReporte({
+      anio: persAnio,
+      periodo: persTrimestre,
+      departamento: persDepto,
+    })
       .then((cat) => {
         if (!cancelado) setPersCatalogo(cat)
       })
@@ -136,7 +140,7 @@ export default function AdminReportes() {
     return () => {
       cancelado = true
     }
-  }, [modoPantalla, persAnio, persTrimestre])
+  }, [modoPantalla, persAnio, persTrimestre, persDepto])
 
   async function cargarHistorialSupabase() {
     try {
@@ -532,10 +536,9 @@ export default function AdminReportes() {
             ? `Trimestre ${r.Trimestre}${r.FechaCurso ? ` · ${r.FechaCurso}` : ''}`
             : r.FechaCurso || '—',
           Departamento:
-            deptoFiltro ||
-            (r.DepartamentoOferente && r.DepartamentoOferente !== 'Sin especificar'
+            r.DepartamentoOferente && r.DepartamentoOferente !== 'Sin especificar'
               ? r.DepartamentoOferente
-              : r.Departamento || 'Sin especificar'),
+              : deptoFiltro || r.Departamento || 'Sin especificar',
           _deptosParticipantes: deptosParticipantes,
           Horas: r.Horas ?? '',
           tipo: r.tipo || '',
@@ -745,6 +748,7 @@ export default function AdminReportes() {
         anio: persAnio,
         periodo: persTrimestre,
         departamento: persDepto,
+        tipoFiltroDepartamento: 'oferente',
         curso: persCurso,
         folioCurso: persFolioCurso,
         incluirCancelados: true,
@@ -1304,7 +1308,7 @@ export default function AdminReportes() {
                   🎛️ Constructor de Reporte Personalizado
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Combina libremente Año, Trimestre, Curso, Folio del curso o Departamento para previsualizar e imprimir en PDF o Excel.
+                  Combina libremente Año, Trimestre, Departamento que ofrece el curso, Tipo, Curso o Folio para previsualizar e imprimir en PDF o Excel.
                 </p>
               </div>
               {persCatalogoCargando && (
@@ -1353,11 +1357,13 @@ export default function AdminReportes() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Departamento</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Departamento que ofrece el curso</label>
                 <select
                   value={persDepto}
                   onChange={(e) => {
                     setPersDepto(e.target.value)
+                    setPersCurso('')
+                    setPersFolioCurso('')
                     setPersFilas(null)
                   }}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
