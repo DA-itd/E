@@ -5,6 +5,9 @@ import { formatearRangoFechas, formatearHora } from '../lib/formatoFechas'
 import {
   esConvocatoriaExtemporanea,
   esPeriodoExtemporaneo,
+  inferirPeriodoPorFechas,
+  normalizarSemanaPeriodo,
+  normalizarTextoComparacion,
   seleccionarConvocatoriaPrincipal,
 } from '../lib/preregistroCursoMatch'
 import { obtenerEstadoRegistroExternoPublico } from '../lib/registroExterno'
@@ -16,9 +19,9 @@ const BASE = import.meta.env.BASE_URL?.endsWith('/') ? import.meta.env.BASE_URL 
 const LOGO_TECNM_LOCAL = `${BASE}logos/logo-tecnm.jpg`
 const LOGO_TECNM_REMOTE = 'https://raw.githubusercontent.com/DA-itd/E/main/public/logos/logo-tecnm.jpg'
 const LOGO_ITD_LOCAL = `${BASE}logo_itdurango.png`
-const LOGO_ITD_REMOTE = 'https://github.com/DA-itd/E/blob/main/logo_itdurango.png?raw=true'
+const LOGO_ITD_REMOTE = 'https://raw.githubusercontent.com/DA-itd/E/main/public/logo_itdurango.png'
 const FACHADA_ITD_LOCAL = `${BASE}FachadaITD.png`
-const FACHADA_ITD_REMOTE = 'https://github.com/DA-itd/E/blob/main/FachadaITD.png?raw=true'
+const FACHADA_ITD_REMOTE = 'https://raw.githubusercontent.com/DA-itd/E/main/public/FachadaITD.png'
 
 export default function Login({ onIrAValidar, onLoginDemo }) {
   const [cargando, setCargando] = useState(false)
@@ -81,6 +84,7 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
 
       setConvocatoriaActiva(seleccionarConvocatoriaPrincipal(convs))
       const convIdsActivas = convs.map((c) => c.id)
+      const convPorId = Object.fromEntries(convs.map((c) => [c.id, c]))
       const convExtemporaneaIds = new Set(
         convs.filter((c) => esConvocatoriaExtemporanea(c)).map((c) => c.id)
       )
@@ -98,14 +102,54 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
         .order('fecha_inicio', { ascending: true })
         .order('nombre', { ascending: true })
 
+      const MESES_TITULO = [
+        'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+        'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
+      ]
+
       if (!errCursos && cursos) {
         setCursosPublicos(
           cursos
             .filter((c) => !c.cerrado_manualmente)
-            .map((c) => ({
-              ...c,
-              esExtemporaneo: esPeriodoExtemporaneo(c.semana) || convExtemporaneaIds.has(c.convocatoria_id),
-            }))
+            .map((c) => {
+              const convCurso = convPorId[c.convocatoria_id] || null
+              const esExtemporaneo = esPeriodoExtemporaneo(c.semana) || convExtemporaneaIds.has(c.convocatoria_id)
+
+              let semanaNum = null
+              if (!esExtemporaneo) {
+                const rawSem = String(c.semana || '')
+                const normSem = normalizarSemanaPeriodo(rawSem)
+                if (normSem === 'PERIODO_1' || /SEMANA\s*1|PERIODO\s*1/i.test(rawSem)) {
+                  semanaNum = 1
+                } else if (normSem === 'PERIODO_2' || /SEMANA\s*2|PERIODO\s*2/i.test(rawSem)) {
+                  semanaNum = 2
+                } else {
+                  const inferido = inferirPeriodoPorFechas(c.fecha_inicio, c.fecha_fin, convCurso, c.semana)
+                  if (inferido === 'PERIODO_1') semanaNum = 1
+                  else if (inferido === 'PERIODO_2') semanaNum = 2
+                }
+              }
+
+              let mesEtiqueta = null
+              if (!esExtemporaneo) {
+                const mesFecha = Number(String(c.fecha_inicio || '').slice(5, 7))
+                const nombreConv = normalizarTextoComparacion(convCurso?.nombre)
+                if (mesFecha === 1 || convCurso?.mes === 1 || nombreConv.includes('ENERO')) {
+                  mesEtiqueta = 'Enero'
+                } else if (mesFecha >= 1 && mesFecha <= 12) {
+                  mesEtiqueta = MESES_TITULO[mesFecha - 1]
+                } else if (convCurso?.mes >= 1 && convCurso?.mes <= 12) {
+                  mesEtiqueta = MESES_TITULO[convCurso.mes - 1]
+                }
+              }
+
+              return {
+                ...c,
+                esExtemporaneo,
+                semanaNum,
+                mesEtiqueta,
+              }
+            })
         )
       } else {
         setCursosPublicos([])
@@ -163,12 +207,12 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
   }
 
   return (
-    <div className="min-h-screen bg-[#F4F6F9] text-slate-800 flex flex-col justify-between selection:bg-itd-gold selection:text-itd-navy font-sans">
+    <div className="min-h-screen bg-[#F3F4F6] text-slate-800 flex flex-col justify-between selection:bg-itd-gold selection:text-itd-navy font-sans">
 
       {/* ========================================================================= */}
       {/* 1. ENCABEZADO SUPERIOR INSTITUCIONAL                                      */}
       {/* ========================================================================= */}
-      <header className="w-full bg-white border-b border-slate-200 shadow-2xs">
+      <header className="w-full bg-white border-b-2 border-[#C9A227]/60 shadow-2xs">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between gap-4">
           {/* Logo TecNM Izquierda */}
           <div className="flex items-center">
@@ -186,10 +230,10 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
 
           {/* Título Central */}
           <div className="text-center flex-1 px-2">
-            <h1 className="font-serif font-black text-sm sm:text-xl md:text-2xl text-[#1B396A] tracking-tight uppercase leading-tight">
+            <h1 className="font-serif font-black text-sm sm:text-xl md:text-2xl text-[#581C87] tracking-tight uppercase leading-tight">
               Instituto Tecnológico<br className="sm:hidden" /> de Durango
             </h1>
-            <p className="text-[9px] sm:text-[11px] font-bold text-slate-500 uppercase tracking-widest mt-0.5">
+            <p className="text-[9px] sm:text-[11px] font-bold text-slate-600 uppercase tracking-widest mt-0.5">
               Desarrollo Académico · Actualización Docente
             </p>
           </div>
@@ -197,10 +241,10 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
           {/* Escudo Circular ITD Derecha */}
           <div className="flex items-center">
             <img
-              src={LOGO_ITD_REMOTE}
+              src={LOGO_ITD_LOCAL}
               onError={(e) => {
-                if (e.currentTarget.src !== LOGO_ITD_LOCAL) {
-                  e.currentTarget.src = LOGO_ITD_LOCAL
+                if (e.currentTarget.src !== LOGO_ITD_REMOTE) {
+                  e.currentTarget.src = LOGO_ITD_REMOTE
                 }
               }}
               alt="Instituto Tecnológico de Durango"
@@ -221,47 +265,47 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
       {/* ========================================================================= */}
       {/* 2. HERO PRINCIPAL: FACHADA ITD CON GRADIENTE Y TIPOGRAFÍA DESTACADA        */}
       {/* ========================================================================= */}
-      <div className="w-full relative overflow-hidden bg-slate-900 border-b border-slate-200">
+      <div className="w-full relative overflow-hidden bg-[#2E064D] border-b-2 border-[#C9A227]/50">
         {/* Imagen de fondo de la fachada */}
         <div className="absolute inset-0">
           <img
-            src={FACHADA_ITD_REMOTE}
+            src={FACHADA_ITD_LOCAL}
             onError={(e) => {
-              if (e.currentTarget.src !== FACHADA_ITD_LOCAL) {
-                e.currentTarget.src = FACHADA_ITD_LOCAL
+              if (e.currentTarget.src !== FACHADA_ITD_REMOTE) {
+                e.currentTarget.src = FACHADA_ITD_REMOTE
               }
             }}
             alt="Fachada del Instituto Tecnológico de Durango"
             className="w-full h-full object-cover object-center"
           />
-          {/* Overlay de gradiente azul institucional profundo hacia la izquierda */}
-          <div className="absolute inset-0 bg-gradient-to-r from-[#0C1E3C]/95 via-[#0C1E3C]/80 sm:via-[#0C1E3C]/70 to-transparent" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0C1E3C]/90 via-transparent to-black/20" />
+          {/* Overlay de gradiente morado profundo hacia la izquierda dejando ver la fachada */}
+          <div className="absolute inset-0 bg-gradient-to-r from-[#2E064D]/90 via-[#4A126E]/65 sm:via-[#581C87]/45 to-[#1F2937]/20" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#2E064D]/80 via-transparent to-black/15" />
         </div>
 
         {/* Contenido textual del Hero */}
         <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 md:py-20 lg:py-24 text-white">
           <div className="max-w-xl space-y-4">
-            {/* Pequeña barra bicolor superior (rojo / dorado) */}
+            {/* Pequeña barra bicolor superior (dorado / gris) */}
             <div className="flex items-center gap-1.5 mb-2">
-              <span className="w-8 h-1 bg-[#D9383A] rounded-full" />
-              <span className="w-6 h-1 bg-[#E5B537] rounded-full" />
+              <span className="w-8 h-1 bg-[#C9A227] rounded-full" />
+              <span className="w-6 h-1 bg-slate-300 rounded-full" />
             </div>
 
             {/* Categoría */}
-            <p className="text-xs sm:text-sm font-black tracking-widest text-slate-200 uppercase">
+            <p className="text-xs sm:text-sm font-black tracking-widest text-[#E5C158] uppercase">
               Actualización Docente
             </p>
 
             {/* Titular Principal */}
             <h2 className="font-serif font-black text-2xl sm:text-4xl md:text-5xl leading-tight tracking-tight drop-shadow-sm">
               Formación hoy,<br />
-              <span className="text-[#FF6584]">mejores docentes</span><br />
+              <span className="text-[#F3C969]">mejores docentes</span><br />
               mañana.
             </h2>
 
             {/* Subtítulo de 3 conceptos */}
-            <p className="text-xs sm:text-sm text-slate-200 font-medium tracking-wide pt-1 opacity-90">
+            <p className="text-xs sm:text-sm text-slate-200 font-medium tracking-wide pt-1 opacity-95">
               Capacitación &nbsp;·&nbsp; Formación &nbsp;·&nbsp; Desarrollo profesional
             </p>
           </div>
@@ -276,28 +320,28 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
 
           {/* COLUMNA IZQUIERDA: TARJETA DE ACCESO DOCENTE */}
           <div id="seccion-login-card" className="lg:col-span-6 w-full">
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 sm:p-8 space-y-6">
+            <div className="bg-white rounded-2xl border border-slate-300 border-t-4 border-t-[#C9A227] shadow-sm p-6 sm:p-8 space-y-6">
 
               {/* Cabecera de la tarjeta: Avatar e Introducción */}
               <div className="flex items-start gap-4">
-                <div className="w-12 h-12 rounded-full bg-[#781834] text-white flex items-center justify-center shrink-0 shadow-xs">
+                <div className="w-12 h-12 rounded-full bg-[#581C87] text-white ring-2 ring-[#C9A227]/60 flex items-center justify-center shrink-0 shadow-xs">
                   <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
                   </svg>
                 </div>
 
                 <div className="flex-1 min-w-0">
-                  <h3 className="font-serif text-lg sm:text-xl font-bold text-[#1B396A]">
+                  <h3 className="font-serif text-lg sm:text-xl font-bold text-[#581C87]">
                     Acceso docente
                   </h3>
-                  <p className="text-xs sm:text-sm text-slate-500 mt-0.5 leading-relaxed">
+                  <p className="text-xs sm:text-sm text-slate-600 mt-0.5 leading-relaxed">
                     Ingresa con tu cuenta institucional para acceder a los servicios de Actualización Docente.
                   </p>
                 </div>
               </div>
 
               {cursoDestino && (
-                <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-950 text-xs leading-relaxed space-y-2">
+                <div className="p-3 rounded-xl bg-purple-50 border border-purple-200 text-purple-950 text-xs leading-relaxed space-y-2">
                   <p>
                     <strong>📌 Para inscribirte a «{cursoDestino.nombre}»:</strong>{' '}
                     si eres docente o personal del ITD, inicia sesión abajo con tu cuenta{' '}
@@ -308,7 +352,7 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
                       <button
                         type="button"
                         onClick={() => abrirModalExterno(cursoDestino.id || '')}
-                        className="w-full py-2 px-3 rounded-lg bg-cyan-700 hover:bg-cyan-800 text-white font-bold text-xs shadow-2xs transition cursor-pointer"
+                        className="w-full py-2 px-3 rounded-lg bg-[#6B21A8] hover:bg-[#581C87] text-white font-bold text-xs shadow-2xs transition cursor-pointer"
                       >
                         🌐 Soy participante externo (sin cuenta ITD): abrir formulario →
                       </button>
@@ -362,13 +406,13 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
                 </p>
 
                 {registroExterno.habilitado && registroExterno.cursos.length > 0 && (
-                  <div className="mt-4 pt-4 border-t border-slate-200/80 space-y-2.5">
+                  <div className="mt-4 pt-4 border-t border-slate-200 space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <p className="text-xs font-bold text-[#1B396A]">
+                        <p className="text-xs font-bold text-[#581C87]">
                           ¿Participas desde otro estado o fuera del ITD?
                         </p>
-                        <p className="text-[11px] text-slate-500 leading-snug mt-0.5">
+                        <p className="text-[11px] text-slate-600 leading-snug mt-0.5">
                           Registro especial sin cuenta institucional para los{' '}
                           {registroExterno.cursos.length === 1
                             ? `curso «${registroExterno.cursos[0].nombre}»`
@@ -381,7 +425,7 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
                       id="btn-registro-externo"
                       type="button"
                       onClick={() => abrirModalExterno('')}
-                      className="w-full flex items-center justify-center gap-2 rounded-xl border-2 border-[#1B396A] bg-[#F0F5FA] hover:bg-[#E1ECF7] text-[#1B396A] py-2.5 px-4 text-xs sm:text-sm font-bold shadow-2xs transition-colors cursor-pointer"
+                      className="w-full flex items-center justify-center gap-2 rounded-xl border-2 border-[#6B21A8] bg-purple-50 hover:bg-purple-100 text-[#581C87] py-2.5 px-4 text-xs sm:text-sm font-bold shadow-2xs transition-colors cursor-pointer"
                     >
                       <span>🌐</span>
                       <span>Registro participantes externos (fuera del ITD)</span>
@@ -393,22 +437,22 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
 
               {/* Separador sutil con "o" */}
               <div className="relative flex items-center justify-center my-3">
-                <div className="w-full border-t border-slate-200" />
-                <span className="bg-white px-3 text-xs text-slate-400 font-medium uppercase absolute">
+                <div className="w-full border-t border-slate-300" />
+                <span className="bg-white px-3 text-xs text-slate-500 font-medium uppercase absolute">
                   o
                 </span>
               </div>
 
-              {/* Módulo Interior de Validación de Documentos */}
-              <div className="rounded-xl bg-[#F0F5FA] border border-[#D5E3F0] p-4 sm:p-5 space-y-3">
+              {/* Módulo Interior de Validación de Documentos (Gris + Dorado + Morado) */}
+              <div className="rounded-xl bg-slate-100 border border-slate-300 p-4 sm:p-5 space-y-3">
                 <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-full bg-white text-[#1B396A] border border-[#CBDCE9] flex items-center justify-center shrink-0 shadow-2xs">
+                  <div className="w-9 h-9 rounded-full bg-white text-[#581C87] border border-[#C9A227]/60 flex items-center justify-center shrink-0 shadow-2xs">
                     <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                     </svg>
                   </div>
                   <div>
-                    <h4 className="font-bold text-xs sm:text-sm text-[#1B396A]">
+                    <h4 className="font-bold text-xs sm:text-sm text-[#581C87]">
                       ¿Necesitas verificar un documento?
                     </h4>
                     <p className="text-[11px] sm:text-xs text-slate-600 mt-0.5 leading-snug">
@@ -420,13 +464,13 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
                 <button
                   type="button"
                   onClick={abrirValidador}
-                  className="w-full flex items-center justify-between rounded-lg border border-[#B8D2E8] bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-bold text-[#1B396A] shadow-2xs transition-colors cursor-pointer"
+                  className="w-full flex items-center justify-between rounded-lg border border-slate-300 hover:border-[#C9A227] bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-bold text-[#581C87] shadow-2xs transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-2">
                     <span>🔍</span>
                     <span>Verificar folio</span>
                   </div>
-                  <span className="text-[#1B396A] font-bold">›</span>
+                  <span className="text-[#C9A227] font-black text-sm">›</span>
                 </button>
               </div>
 
@@ -436,13 +480,13 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
           {/* COLUMNA DERECHA: LOS 3 PILARES INSTITUCIONALES */}
           <div className="lg:col-span-6 flex flex-col justify-center space-y-6 pt-2 lg:pt-4">
 
-            {/* Pilar 1: Formación de calidad */}
+            {/* Pilar 1: Formación de calidad (Morado) */}
             <div className="flex items-start gap-4 group">
-              <div className="w-13 h-13 rounded-full bg-[#E5EEF9] border border-[#CCE0F5] text-[#1B396A] flex items-center justify-center text-2xl shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
+              <div className="w-13 h-13 rounded-full bg-purple-100 border border-purple-300 text-[#581C87] flex items-center justify-center text-2xl shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
                 🎓
               </div>
               <div className="pt-0.5">
-                <h4 className="font-bold text-sm sm:text-base text-[#1B396A]">
+                <h4 className="font-bold text-sm sm:text-base text-[#581C87]">
                   Formación de calidad
                 </h4>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed mt-0.5">
@@ -451,13 +495,13 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
               </div>
             </div>
 
-            {/* Pilar 2: Innovación educativa */}
+            {/* Pilar 2: Innovación educativa (Dorado) */}
             <div className="flex items-start gap-4 group">
-              <div className="w-13 h-13 rounded-full bg-[#FFF7E6] border border-[#FFE7B3] text-[#B88710] flex items-center justify-center text-2xl shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
+              <div className="w-13 h-13 rounded-full bg-amber-50 border border-[#C9A227]/60 text-[#A67C00] flex items-center justify-center text-2xl shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
                 💡
               </div>
               <div className="pt-0.5">
-                <h4 className="font-bold text-sm sm:text-base text-[#1B396A]">
+                <h4 className="font-bold text-sm sm:text-base text-[#581C87]">
                   Innovación educativa
                 </h4>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed mt-0.5">
@@ -466,13 +510,13 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
               </div>
             </div>
 
-            {/* Pilar 3: Compromiso institucional */}
+            {/* Pilar 3: Compromiso institucional (Gris) */}
             <div className="flex items-start gap-4 group">
-              <div className="w-13 h-13 rounded-full bg-[#E9F7EF] border border-[#CEEFE0] text-[#1D7D4D] flex items-center justify-center text-2xl shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
+              <div className="w-13 h-13 rounded-full bg-slate-200/80 border border-slate-300 text-slate-700 flex items-center justify-center text-2xl shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
                 👥
               </div>
               <div className="pt-0.5">
-                <h4 className="font-bold text-sm sm:text-base text-[#1B396A]">
+                <h4 className="font-bold text-sm sm:text-base text-[#581C87]">
                   Compromiso institucional
                 </h4>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed mt-0.5">
@@ -490,14 +534,14 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
       {/* 4. CARTELERA PÚBLICA (SOLO SI HAY CURSOS ACTIVOS REGISTRADOS)             */}
       {/* ========================================================================= */}
       {!cargandoCursos && cursosPublicos.length > 0 && (
-        <section id="oferta-cursos" className="max-w-6xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 border-t border-slate-200">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-4">
+        <section id="oferta-cursos" className="max-w-6xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 border-t border-slate-300">
+          <div className="bg-white rounded-2xl border border-slate-300 shadow-sm p-6 space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200 pb-4">
               <div>
-                <h3 className="font-serif text-lg font-bold text-[#1B396A]">
+                <h3 className="font-serif text-lg font-bold text-[#581C87]">
                   Oferta de Cursos de Actualización Docente
                 </h3>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-600">
                   {convocatoriaActiva ? `Convocatoria Abierta: ${convocatoriaActiva.nombre}` : 'Cursos abiertos para este ciclo'}
                 </p>
               </div>
@@ -506,10 +550,26 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
                   cargarOfertaCursos()
                   cargarEstadoRegistroExterno()
                 }}
-                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition cursor-pointer"
+                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 transition cursor-pointer"
               >
                 🔄 Actualizar
               </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+              <span className="text-slate-500 mr-1">Identificador por periodo:</span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-purple-50 text-[#581C87] border border-purple-300">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#6B21A8]" />
+                Semana 1
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 text-amber-950 border border-[#C9A227]/70">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#C9A227]" />
+                Semana 2
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 border border-slate-300">
+                <span className="w-2.5 h-2.5 rounded-full bg-slate-500" />
+                Extemporáneo (Nov–Dic)
+              </span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -517,36 +577,68 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
                 const permiteExterno =
                   registroExterno.habilitado &&
                   registroExterno.cursos.some((ce) => ce.id === curso.id)
+
+                const estiloTarjeta = curso.esExtemporaneo
+                  ? 'border-slate-300 border-t-4 border-t-slate-500 bg-slate-50/70 hover:border-slate-400'
+                  : curso.semanaNum === 1
+                    ? 'border-purple-300 border-t-4 border-t-[#6B21A8] bg-purple-50/80 hover:border-[#581C87]'
+                    : curso.semanaNum === 2
+                      ? 'border-[#C9A227]/70 border-t-4 border-t-[#C9A227] bg-amber-50/85 hover:border-[#B45309]'
+                      : 'border-slate-300 bg-white hover:border-[#C9A227]'
+
+                const estiloDepto = curso.esExtemporaneo
+                  ? 'text-slate-800 bg-white border-slate-300'
+                  : curso.semanaNum === 1
+                    ? 'text-[#581C87] bg-white border-purple-200'
+                    : 'text-amber-950 bg-white border-[#C9A227]/50'
+
                 return (
-                  <div key={curso.id} className="rounded-xl border border-slate-200 p-4 bg-white flex flex-col justify-between hover:border-blue-400 transition-all">
+                  <div key={curso.id} className={`rounded-xl border p-4 flex flex-col justify-between transition-all ${estiloTarjeta}`}>
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2 text-[10px]">
-                        <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded font-bold text-slate-700">{curso.folio || 'CURSO'}</span>
-                        <div className="flex items-center gap-1.5">
-                          {curso.esExtemporaneo && (
-                            <span className="bg-purple-100 text-purple-800 border border-purple-200 px-2 py-0.5 rounded-full font-bold">
+                      <div className="flex items-start justify-between gap-2 text-[10px]">
+                        <span className="font-mono bg-white border border-slate-300 px-1.5 py-0.5 rounded font-bold text-slate-700 shrink-0">{curso.folio || 'CURSO'}</span>
+                        <div className="flex flex-wrap items-center justify-end gap-1">
+                          {curso.esExtemporaneo ? (
+                            <span className="bg-purple-100 text-[#581C87] border border-purple-200 px-2 py-0.5 rounded-full font-bold">
                               📌 Extemporáneo
                             </span>
-                          )}
+                          ) : curso.semanaNum === 1 ? (
+                            <span className="bg-[#6B21A8] text-white px-2 py-0.5 rounded-full font-bold">
+                              Semana 1
+                            </span>
+                          ) : curso.semanaNum === 2 ? (
+                            <span className="bg-[#B45309] text-white px-2 py-0.5 rounded-full font-bold">
+                              Semana 2
+                            </span>
+                          ) : null}
                           <span className="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold">Activo</span>
+                          {curso.mesEtiqueta && (
+                            <span className="bg-red-600 text-white px-2 py-0.5 rounded-full font-bold shadow-2xs">
+                              {curso.mesEtiqueta}
+                            </span>
+                          )}
                         </div>
                       </div>
-                      <h4 className="font-bold text-sm text-[#1B396A] leading-snug">{curso.nombre}</h4>
+                      <h4 className="font-bold text-sm text-[#581C87] leading-snug">{curso.nombre}</h4>
                       {curso.departamento && (
-                        <p className="text-[11px] text-amber-900 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">{curso.departamento}</p>
+                        <p className={`text-[11px] px-2 py-0.5 rounded border font-medium ${estiloDepto}`}>{curso.departamento}</p>
                       )}
-                      <div className="text-[11px] text-slate-500 space-y-0.5 pt-1">
+                      <div className="text-[11px] text-slate-700 space-y-0.5 pt-1">
                         {curso.instructor && <p>👨‍🏫 <strong>{curso.instructor}</strong></p>}
                         {curso.fecha_inicio && <p>📅 {formatearRangoFechas(curso.fecha_inicio, curso.fecha_fin)}</p>}
                         {curso.horario && <p>⏰ {curso.horario}</p>}
                       </div>
                     </div>
 
-                    <div className="pt-3 mt-3 border-t border-slate-100 space-y-2">
+                    <div className="pt-3 mt-3 border-t border-slate-300/70 space-y-2">
                       <button
                         type="button"
                         onClick={() => scrollHaciaLogin(curso)}
-                        className="w-full py-1.5 px-3 rounded-lg bg-[#1B396A] hover:bg-[#122748] text-white text-xs font-bold transition cursor-pointer"
+                        className={`w-full py-1.5 px-3 rounded-lg text-white text-xs font-bold transition cursor-pointer ${
+                          curso.semanaNum === 2
+                            ? 'bg-[#B45309] hover:bg-[#92400E]'
+                            : 'bg-[#6B21A8] hover:bg-[#581C87]'
+                        }`}
                       >
                         {permiteExterno ? 'Inscribirme (Personal ITD) →' : 'Inscribirme a este curso →'}
                       </button>
@@ -554,7 +646,7 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
                         <button
                           type="button"
                           onClick={() => abrirModalExterno(curso.id)}
-                          className="w-full py-1.5 px-3 rounded-lg border border-cyan-600 bg-cyan-50 hover:bg-cyan-100 text-cyan-900 text-xs font-bold transition cursor-pointer"
+                          className="w-full py-1.5 px-3 rounded-lg border border-[#C9A227] bg-white hover:bg-amber-50 text-[#581C87] text-xs font-bold transition cursor-pointer"
                         >
                           🌐 Inscribirme como externo (sin cuenta ITD) →
                         </button>
@@ -569,16 +661,16 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
       )}
 
       {/* ========================================================================= */}
-      {/* 5. CINTILLO / LEMAS OFICIALES TECNM (IDÉNTICO A PANTALLA 1)               */}
+      {/* 5. CINTILLO / LEMAS OFICIALES TECNM                                       */}
       {/* ========================================================================= */}
-      <div className="w-full py-4 bg-white border-t border-slate-200/80">
+      <div className="w-full py-4 bg-white border-t border-slate-300/80">
         <div className="max-w-6xl mx-auto px-4 flex flex-col items-center justify-center gap-1 text-center">
-          {/* Cintas estilizadas en rojo, dorado y azul marino */}
-          <div className="w-48 h-1 bg-gradient-to-r from-[#781834] via-[#D6A01D] to-[#1B396A] rounded-full mb-2" />
+          {/* Cintas estilizadas en morado, dorado y gris */}
+          <div className="w-48 h-1 bg-gradient-to-r from-[#581C87] via-[#C9A227] to-[#64748B] rounded-full mb-2" />
           <p className="font-serif italic font-bold text-base sm:text-lg text-[#781834] tracking-wider">
             TecNM
           </p>
-          <p className="font-serif italic text-xs sm:text-sm text-[#1B396A] tracking-wide">
+          <p className="font-serif italic text-xs sm:text-sm text-[#581C87] tracking-wide">
             «La Técnica al Servicio de la Patria®»
           </p>
         </div>
