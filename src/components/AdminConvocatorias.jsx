@@ -133,6 +133,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
   const [modalExternoPreviewAbierto, setModalExternoPreviewAbierto] = useState(false)
   const [enlaceExternoCopiado, setEnlaceExternoCopiado] = useState(false)
   const [editandoCupoExterno, setEditandoCupoExterno] = useState(null)
+  const [editandoCupoCurso, setEditandoCupoCurso] = useState(null)
 
   // Octubre a diciembre se lanza la convocatoria de enero del año siguiente,
   // así que en esos meses hay que poder elegir el año del folio. El resto
@@ -975,27 +976,47 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
   async function actualizarCupoCurso(curso, nuevoCupo) {
     const cupoNum = Number(nuevoCupo)
     if (!Number.isFinite(cupoNum) || cupoNum < 1) return
+    const cupoEntero = Math.floor(cupoNum)
     setErrorMsg('')
     setAvisoMsg('')
     const { error } = await supabase
       .from('cursos')
-      .update({ cupo_max: cupoNum })
+      .update({ cupo_max: cupoEntero })
       .eq('id', curso.id)
     if (error) {
       setErrorMsg('No se pudo actualizar el cupo del curso: ' + error.message)
       return
     }
+    let inscritosActivos = 0
+    try {
+      const { count } = await supabase
+        .from('inscripciones')
+        .select('id', { count: 'exact', head: true })
+        .eq('curso_id', curso.id)
+        .eq('estado', 'activo')
+      inscritosActivos = count || 0
+    } catch {}
     setTodosLosCursos((prev) =>
-      prev.map((c) => (c.id === curso.id ? { ...c, cupo_max: cupoNum } : c))
+      prev.map((c) => (c.id === curso.id ? { ...c, cupo_max: cupoEntero } : c))
     )
     setCursosPorConvocatoria((prev) => ({
       ...prev,
       [curso.convocatoria_id]: (prev[curso.convocatoria_id] || []).map((c) =>
-        c.id === curso.id ? { ...c, cupo_max: cupoNum } : c
+        c.id === curso.id ? { ...c, cupo_max: cupoEntero } : c
       ),
     }))
+    setFormCurso((prev) => (prev && prev.id === curso.id ? { ...prev, cupo_max: cupoEntero } : prev))
     setEditandoCupoExterno(null)
-    setAvisoMsg(`✅ Cupo de "${curso.nombre}" actualizado a ${cupoNum} lugares.`)
+    setEditandoCupoCurso(null)
+    if (inscritosActivos > cupoEntero) {
+      setAvisoMsg(
+        `✅ Cupo de "${curso.nombre}" actualizado a ${cupoEntero} lugares. Nota: ya cuenta con ${inscritosActivos} inscritos activos, por lo que aparecerá como cupo lleno y no admitirá más registros nuevos.`
+      )
+    } else {
+      setAvisoMsg(
+        `✅ Cupo de "${curso.nombre}" actualizado a ${cupoEntero} lugares (${Math.max(cupoEntero - inscritosActivos, 0)} disponibles).`
+      )
+    }
   }
 
   if (cargando) return <p className="text-center text-itd-navyDark/50 py-12">Cargando…</p>
@@ -1175,12 +1196,12 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                           Cupo: {ce.cupo_max ?? 30}
                         </span>
                         <div className="inline-flex items-center gap-1">
-                          {[50, 100, 200].map((val) => (
+                          {[20, 30, 50, 100, 200].map((val) => (
                             <button
                               key={val}
                               type="button"
                               onClick={() => actualizarCupoCurso(ce, val)}
-                              title={`Ampliar cupo máximo de este curso a ${val} lugares`}
+                              title={`Ajustar cupo máximo de este curso a ${val} lugares`}
                               className={`text-[10px] font-bold px-1.5 py-0.5 rounded border cursor-pointer ${
                                 Number(ce.cupo_max) === val
                                   ? 'bg-[#1B396A] text-white border-[#1B396A]'
@@ -1220,13 +1241,13 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                               onClick={() =>
                                 setEditandoCupoExterno({
                                   id: ce.id,
-                                  valor: String((Number(ce.cupo_max) || 30) < 50 ? 60 : Number(ce.cupo_max) + 20),
+                                  valor: String(Number(ce.cupo_max) || 30),
                                 })
                               }
-                              title="Escribir cualquier cupo personalizado mayor a 30"
+                              title="Escribir cualquier cupo personalizado (ej. 15, 20, 60)"
                               className="text-[10px] font-bold px-1.5 py-0.5 rounded border border-cyan-300 bg-cyan-50 hover:bg-cyan-100 text-cyan-900 cursor-pointer"
                             >
-                              + Otro
+                              Otro
                             </button>
                           )}
                         </div>
@@ -1783,21 +1804,21 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                           required
                           type="number"
                           min={1}
-                          placeholder="Cupo máximo (puede ser > 30)"
+                          placeholder="Cupo máximo (ej. 20, 30, 50…)"
                           value={formCurso.cupo_max || ''}
                           onChange={(e) => setFormCurso({ ...formCurso, cupo_max: e.target.value })}
                           className="w-full rounded-lg border border-itd-navy/20 px-3 py-2 text-sm"
                         />
                         <div className="flex flex-wrap items-center gap-1 text-[11px] text-slate-500">
                           <span>Cupo rápido:</span>
-                          {[30, 50, 100, 200].map((cVal) => (
+                          {[15, 20, 25, 30, 50, 100].map((cVal) => (
                             <button
                               key={cVal}
                               type="button"
                               onClick={() => setFormCurso({ ...formCurso, cupo_max: cVal })}
                               className={`px-1.5 py-0.5 rounded border font-semibold cursor-pointer ${
                                 Number(formCurso.cupo_max) === cVal
-                                  ? 'bg-[#1B396A] text-white border-[#1B396A]'
+                                  ? 'bg-itd-navy text-white border-itd-navy'
                                   : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
                               }`}
                             >
@@ -1923,8 +1944,74 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                               {!esExtemporaneo && curso.semana && <span>· {etiquetaPeriodoCorto(curso.semana)}</span>}
                               {rangoCurso && <span className="font-medium text-slate-700">· 📅 {rangoCurso}</span>}
                               {curso.instructor && <span className="font-medium text-slate-700">· 👨‍🏫 {curso.instructor}</span>}
-                              <span>· {curso.tipo} · {curso.horas} hrs · {curso.horario || 'sin horario'} · cupo <strong className="text-itd-navy">{curso.cupo_max}</strong></span>
+                              <span>· {curso.tipo} · {curso.horas} hrs · {curso.horario || 'sin horario'} · cupo <strong className="text-itd-navy">{curso.cupo_max ?? 30}</strong></span>
                             </p>
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                              <span className="text-slate-500 font-medium">Ajustar cupo:</span>
+                              {[15, 20, 25, 30, 50].map((val) => (
+                                <button
+                                  key={val}
+                                  type="button"
+                                  onClick={() => actualizarCupoCurso(curso, val)}
+                                  title={`Cambiar cupo máximo de este curso a ${val} lugares`}
+                                  className={`px-2 py-0.5 rounded border font-semibold transition cursor-pointer ${
+                                    Number(curso.cupo_max ?? 30) === val
+                                      ? 'bg-itd-navy text-white border-itd-navy'
+                                      : 'bg-slate-50 hover:bg-purple-50 text-slate-700 border-slate-300'
+                                  }`}
+                                >
+                                  {val}
+                                </button>
+                              ))}
+                              {editandoCupoCurso?.id === curso.id ? (
+                                <span className="inline-flex items-center gap-1">
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    value={editandoCupoCurso.valor}
+                                    onChange={(e) => setEditandoCupoCurso({ id: curso.id, valor: e.target.value })}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault()
+                                        actualizarCupoCurso(curso, editandoCupoCurso.valor)
+                                      } else if (e.key === 'Escape') {
+                                        setEditandoCupoCurso(null)
+                                      }
+                                    }}
+                                    className="w-16 rounded border border-itd-navy/40 px-1.5 py-0.5 text-[11px] bg-white"
+                                    autoFocus
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => actualizarCupoCurso(curso, editandoCupoCurso.valor)}
+                                    className="px-2 py-0.5 rounded bg-itd-navy text-white font-semibold cursor-pointer"
+                                  >
+                                    Guardar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditandoCupoCurso(null)}
+                                    className="px-1 text-slate-500 hover:text-slate-700 font-bold cursor-pointer"
+                                  >
+                                    ✕
+                                  </button>
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditandoCupoCurso({
+                                      id: curso.id,
+                                      valor: String(Number(curso.cupo_max ?? 30)),
+                                    })
+                                  }
+                                  title="Escribir cualquier cantidad de cupo (ej. 10, 18, 20, 40)"
+                                  className="px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-semibold cursor-pointer"
+                                >
+                                  ✏️ Otro
+                                </button>
+                              )}
+                            </div>
                             {(() => {
                               const evCurso = preregistroVinculado ? evaluacionesPorPreregistro[preregistroVinculado.id] : null
                               const instructorEv = (evCurso?.instructor_nombre || '').trim()
@@ -2039,7 +2126,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
                         )}
                         
                         {gestionInscritosCursoId === curso.id && (
-                          <GestionInscritosCurso cursoId={curso.id} />
+                          <GestionInscritosCurso cursoId={curso.id} cupoMax={curso.cupo_max} />
                         )}
                       </div>
                     )

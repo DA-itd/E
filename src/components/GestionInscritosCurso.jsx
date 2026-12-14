@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabaseClient';
 
-export default function GestionInscritosCurso({ cursoId }) {
+export default function GestionInscritosCurso({ cursoId, cupoMax = null }) {
   const [inscritos, setInscritos] = useState([]);
   const [cargando, setCargando] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
@@ -37,9 +37,24 @@ export default function GestionInscritosCurso({ cursoId }) {
 
   if (cargando) return <p className="text-xs text-gray-500 mt-2 p-2">Cargando inscritos...</p>;
 
+  const activosCount = inscritos.filter(ins => ins.estado === 'activo').length;
+
   return (
     <div className="mt-3 bg-gray-50 rounded-lg p-4 border border-gray-100">
-      <h4 className="font-semibold text-sm text-itd-navyDark mb-3">Docentes Inscritos ({inscritos.length})</h4>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h4 className="font-semibold text-sm text-itd-navyDark">
+          Docentes Inscritos ({inscritos.length})
+        </h4>
+        {cupoMax != null && (
+          <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full border ${
+            activosCount >= Number(cupoMax)
+              ? 'bg-rose-50 text-rose-800 border-rose-200'
+              : 'bg-purple-50 text-itd-navy border-purple-200'
+          }`}>
+            Activos: {activosCount} / {cupoMax} lugares
+          </span>
+        )}
+      </div>
       {errorMsg && <p className="text-xs text-red-600 bg-red-50 p-2 rounded mb-3">{errorMsg}</p>}
       
       {inscritos.length === 0 ? (
