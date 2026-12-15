@@ -34,6 +34,7 @@ import {
   verificarYEnviarRecordatorios24h,
 } from '../lib/recordatorioPreregistro'
 import AutocompleteInput from './AutocompleteInput'
+import EvaluacionInstructor from './EvaluacionInstructor'
 import ModalExpedientePDF from './ModalExpedientePDF'
 
 const LIMITE_MB = 3
@@ -99,6 +100,7 @@ export default function AdminPreregistro({ onAprobar, esSuperAdmin = false }) {
     cvu: { error: null, peso: null },
     fichaTecnica: { error: null, peso: null },
   })
+  const [editandoCriterios, setEditandoCriterios] = useState(null) // { item, evaluacion }
   const [guardandoEdit, setGuardandoEdit] = useState(false)
   const [errorEdit, setErrorEdit] = useState('')
   const [avisoExito, setAvisoExito] = useState('')
@@ -976,17 +978,41 @@ export default function AdminPreregistro({ onAprobar, esSuperAdmin = false }) {
           )}
 
           {ev ? (
-            <button
-              type="button"
-              onClick={() => descargarCriteriosDeItem(item, ev)}
-              className="text-xs text-green-700 bg-green-50 border border-green-200 px-3 py-1.5 rounded-lg hover:bg-green-100 transition cursor-pointer"
-            >
-              📄 2. Criterios Evaluados
-            </button>
+            <div className="inline-flex items-center rounded-lg border border-green-200 bg-green-50 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => descargarCriteriosDeItem(item, ev)}
+                className="text-xs text-green-700 px-3 py-1.5 hover:bg-green-100 transition cursor-pointer"
+              >
+                📄 2. Criterios Evaluados
+              </button>
+              {esSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setEditandoCriterios({ item, evaluacion: ev })}
+                  className="text-[11px] font-semibold text-green-800 border-l border-green-200 px-2.5 py-1.5 hover:bg-green-100 transition cursor-pointer"
+                  title="Editar criterios evaluados (Superadministrador)"
+                >
+                  ✏️ Editar
+                </button>
+              )}
+            </div>
           ) : (
-            <span className="text-xs text-red-500 font-medium px-2 py-1.5 bg-red-50 rounded-lg border border-red-100">
-              ⚠️ El jefe aún no evalúa los criterios
-            </span>
+            <div className="inline-flex items-center gap-1.5">
+              <span className="text-xs text-red-500 font-medium px-2 py-1.5 bg-red-50 rounded-lg border border-red-100">
+                ⚠️ El jefe aún no evalúa los criterios
+              </span>
+              {esSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setEditandoCriterios({ item, evaluacion: null })}
+                  className="text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-lg hover:bg-emerald-100 transition cursor-pointer"
+                  title="Capturar criterios evaluados (Superadministrador)"
+                >
+                  ✏️ Evaluar
+                </button>
+              )}
+            </div>
           )}
 
           {(() => {
@@ -1707,22 +1733,39 @@ export default function AdminPreregistro({ onAprobar, esSuperAdmin = false }) {
                   📄 1. Oficio de Registro
                 </button>
                 {evaluaciones[editandoItem.item.id] && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const ev = evaluaciones[editandoItem.item.id]
-                      descargarCriteriosInstructor({
-                        ...ev,
-                        curso_nombre: formEdit.curso || ev.curso_nombre,
-                        instructor_nombre: ev.instructor_nombre || editandoItem.item.docentes?.nombre_completo,
-                        jefe_departamento: formEdit.nombre_jefe || ev.jefe_departamento,
-                        cargo_evaluador: formEdit.jefatura_cargo || ev.cargo_evaluador,
-                      })
-                    }}
-                    className="text-[11px] font-semibold bg-white border border-emerald-200 text-emerald-700 hover:bg-emerald-50 px-2.5 py-1 rounded-lg cursor-pointer"
-                  >
-                    📄 2. Criterios Evaluados
-                  </button>
+                  <div className="inline-flex items-center rounded-lg border border-emerald-200 bg-white overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ev = evaluaciones[editandoItem.item.id]
+                        descargarCriteriosInstructor({
+                          ...ev,
+                          curso_nombre: formEdit.curso || ev.curso_nombre,
+                          instructor_nombre: ev.instructor_nombre || editandoItem.item.docentes?.nombre_completo,
+                          jefe_departamento: ev.jefe_departamento || formEdit.nombre_jefe,
+                          cargo_evaluador: ev.cargo_evaluador || formEdit.jefatura_cargo,
+                        })
+                      }}
+                      className="text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 px-2.5 py-1 cursor-pointer"
+                    >
+                      📄 2. Criterios Evaluados
+                    </button>
+                    {esSuperAdmin && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditandoCriterios({
+                            item: editandoItem.item,
+                            evaluacion: evaluaciones[editandoItem.item.id],
+                          })
+                        }
+                        className="text-[11px] font-semibold text-emerald-800 border-l border-emerald-200 hover:bg-emerald-50 px-2 py-1 cursor-pointer"
+                        title="Editar criterios evaluados"
+                      >
+                        ✏️ Editar
+                      </button>
+                    )}
+                  </div>
                 )}
                 {(() => {
                   const listaStorageEdit = archivosStorageMap[editandoItem.item.id]
@@ -2044,6 +2087,25 @@ export default function AdminPreregistro({ onAprobar, esSuperAdmin = false }) {
         expediente={expedienteModal}
         onCerrar={cerrarExpedienteModal}
       />
+
+      {editandoCriterios && (
+        <EvaluacionInstructor
+          preregistro={editandoCriterios.item}
+          docente={{ id: editandoCriterios.item.docente_id }}
+          evaluacionExistente={editandoCriterios.evaluacion}
+          permitirEdicion={esSuperAdmin}
+          onCerrar={() => setEditandoCriterios(null)}
+          onEvaluacionGuardada={async (saved) => {
+            if (saved?.preregistro_id) {
+              setEvaluaciones((prev) => ({ ...prev, [saved.preregistro_id]: saved }))
+            }
+            setAvisoExito(
+              `✅ Criterios evaluados de "${editandoCriterios.item.curso}" actualizados correctamente.`
+            )
+            await cargar()
+          }}
+        />
+      )}
     </div>
   )
 }

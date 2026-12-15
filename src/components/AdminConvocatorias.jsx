@@ -22,6 +22,7 @@ import {
   guardarConfigRegistroExternoAdmin,
   obtenerConfigRegistroExternoAdmin,
 } from '../lib/registroExterno'
+import EvaluacionInstructor from './EvaluacionInstructor'
 import GestionInscritosCurso from './GestionInscritosCurso'
 import ModalExpedientePDF from './ModalExpedientePDF'
 import RegistroExternoModal from './RegistroExternoModal'
@@ -102,7 +103,7 @@ function formVacioCurso(convocatoriaId) {
 
 const HORARIOS = ['09:00 A 15:00 HRS', '15:00 A 20:00 HRS']
 
-export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
+export default function AdminConvocatorias({ prefill, onPrefillConsumido, esSuperAdmin = false }) {
   const [convocatorias, setConvocatorias] = useState([])
   const [cargando, setCargando] = useState(true)
   const [expandidaId, setExpandidaId] = useState(null)
@@ -134,6 +135,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
   const [enlaceExternoCopiado, setEnlaceExternoCopiado] = useState(false)
   const [editandoCupoExterno, setEditandoCupoExterno] = useState(null)
   const [editandoCupoCurso, setEditandoCupoCurso] = useState(null)
+  const [editandoCriterios, setEditandoCriterios] = useState(null)
 
   // Octubre a diciembre se lanza la convocatoria de enero del año siguiente,
   // así que en esos meses hay que poder elegir el año del folio. El resto
@@ -308,25 +310,61 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
             </button>
           )}
           {ev ? (
-            <button
-              type="button"
-              onClick={() =>
-                descargarCriteriosInstructor({
-                  ...ev,
-                  curso_nombre: itemParaOficio.curso || ev.curso_nombre,
-                  instructor_nombre: ev.instructor_nombre || curso.instructor || preregistro.docentes?.nombre_completo,
-                  jefe_departamento: ev.jefe_departamento || preregistro.nombre_jefe,
-                  cargo_evaluador: ev.cargo_evaluador || preregistro.jefatura_cargo,
-                })
-              }
-              className="text-xs text-green-700 bg-green-50 border border-green-200 px-3 py-1.5 rounded-lg hover:bg-green-100 transition cursor-pointer"
-            >
-              📄 2. Criterios Evaluados
-            </button>
+            <div className="inline-flex items-center rounded-lg border border-green-200 bg-green-50 overflow-hidden">
+              <button
+                type="button"
+                onClick={() =>
+                  descargarCriteriosInstructor({
+                    ...ev,
+                    curso_nombre: itemParaOficio.curso || ev.curso_nombre,
+                    instructor_nombre: ev.instructor_nombre || curso.instructor || preregistro.docentes?.nombre_completo,
+                    jefe_departamento: ev.jefe_departamento || preregistro.nombre_jefe,
+                    cargo_evaluador: ev.cargo_evaluador || preregistro.jefatura_cargo,
+                  })
+                }
+                className="text-xs text-green-700 px-3 py-1.5 hover:bg-green-100 transition cursor-pointer"
+              >
+                📄 2. Criterios Evaluados
+              </button>
+              {esSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditandoCriterios({
+                      preregistro,
+                      evaluacion: ev,
+                      convocatoriaId: curso.convocatoria_id,
+                    })
+                  }
+                  className="text-[11px] font-semibold text-green-800 border-l border-green-200 px-2.5 py-1.5 hover:bg-green-100 transition cursor-pointer"
+                  title="Editar criterios evaluados (Superadministrador)"
+                >
+                  ✏️ Editar
+                </button>
+              )}
+            </div>
           ) : (
-            <span className="text-xs text-amber-700 font-medium px-2.5 py-1.5 bg-amber-50 rounded-lg border border-amber-200">
-              ⚠️ Sin evaluación de criterios registrada
-            </span>
+            <div className="inline-flex items-center gap-1.5">
+              <span className="text-xs text-amber-700 font-medium px-2.5 py-1.5 bg-amber-50 rounded-lg border border-amber-200">
+                ⚠️ Sin evaluación de criterios registrada
+              </span>
+              {esSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditandoCriterios({
+                      preregistro,
+                      evaluacion: null,
+                      convocatoriaId: curso.convocatoria_id,
+                    })
+                  }
+                  className="text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-lg hover:bg-emerald-100 transition cursor-pointer"
+                  title="Capturar criterios evaluados (Superadministrador)"
+                >
+                  ✏️ Evaluar
+                </button>
+              )}
+            </div>
           )}
           <a
             href={obtenerUrlArchivo(preregistro.id, '1_cvu_instructor.pdf')}
@@ -2161,6 +2199,31 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido }) {
           if (expandidaId) cargarCursos(expandidaId)
         }}
       />
+
+      {editandoCriterios && (
+        <EvaluacionInstructor
+          preregistro={editandoCriterios.preregistro}
+          docente={{ id: editandoCriterios.preregistro.docente_id }}
+          evaluacionExistente={editandoCriterios.evaluacion}
+          permitirEdicion={esSuperAdmin}
+          onCerrar={() => setEditandoCriterios(null)}
+          onEvaluacionGuardada={async (saved) => {
+            if (saved?.preregistro_id) {
+              setEvaluacionesPorPreregistro((prev) => ({
+                ...prev,
+                [saved.preregistro_id]: saved,
+              }))
+            }
+            setAvisoMsg(
+              `✅ Criterios evaluados de "${editandoCriterios.preregistro.curso}" actualizados correctamente.`
+            )
+            await Promise.all([
+              cargarDocumentosVinculados(),
+              editandoCriterios.convocatoriaId ? cargarCursos(editandoCriterios.convocatoriaId) : Promise.resolve(),
+            ])
+          }}
+        />
+      )}
     </div>
   )
 }

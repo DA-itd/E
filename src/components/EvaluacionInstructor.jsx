@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { descargarCriteriosInstructor } from '../lib/criteriosInstructor';
+import { normalizarTextoComparacion } from '../lib/preregistroCursoMatch';
 import AutocompleteInput from './AutocompleteInput';
 
 const CRITERIOS_LIST = [
@@ -30,16 +31,16 @@ function formInicial(preregistro, evaluacionExistente) {
     return {
       instructor_nombre: evaluacionExistente.instructor_nombre || '',
       fecha_evaluacion: evaluacionExistente.fecha_evaluacion || new Date().toISOString().split('T')[0],
-      curso_nombre: evaluacionExistente.curso_nombre || '',
+      curso_nombre: evaluacionExistente.curso_nombre || preregistro?.curso || '',
       empresa_plantel: evaluacionExistente.empresa_plantel || ITD_LABEL,
-      criterio_1: evaluacionExistente.criterio_1 ?? null,
-      criterio_2: evaluacionExistente.criterio_2 ?? null,
-      criterio_3: evaluacionExistente.criterio_3 ?? null,
-      criterio_4: evaluacionExistente.criterio_4 ?? null,
-      criterio_5: evaluacionExistente.criterio_5 ?? null,
+      criterio_1: evaluacionExistente.criterio_1 != null ? Number(evaluacionExistente.criterio_1) : null,
+      criterio_2: evaluacionExistente.criterio_2 != null ? Number(evaluacionExistente.criterio_2) : null,
+      criterio_3: evaluacionExistente.criterio_3 != null ? Number(evaluacionExistente.criterio_3) : null,
+      criterio_4: evaluacionExistente.criterio_4 != null ? Number(evaluacionExistente.criterio_4) : null,
+      criterio_5: evaluacionExistente.criterio_5 != null ? Number(evaluacionExistente.criterio_5) : null,
       aceptado: !!evaluacionExistente.aceptado,
-      jefe_departamento: evaluacionExistente.jefe_departamento || '',
-      cargo_evaluador: evaluacionExistente.cargo_evaluador || '',
+      jefe_departamento: evaluacionExistente.jefe_departamento || preregistro?.nombre_jefe || '',
+      cargo_evaluador: evaluacionExistente.cargo_evaluador || preregistro?.jefatura_cargo || '',
     };
   }
   // Autocompletado a partir del preregistro ya capturado
@@ -65,14 +66,17 @@ export default function EvaluacionInstructor({
   onCerrar,
   onEvaluacionGuardada,
   evaluacionExistente,
+  permitirEdicion = false,
 }) {
-  const soloLectura = !!evaluacionExistente;
+  const soloLectura = !!evaluacionExistente && !permitirEdicion;
+  const esEdicionExistente = !!evaluacionExistente && permitirEdicion;
 
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState('');
   const [guardadoOk, setGuardadoOk] = useState(null); // null = no guardado aún; objeto = evaluación recién guardada
   const [form, setForm] = useState(() => formInicial(preregistro, evaluacionExistente));
   const [docentesSugeridos, setDocentesSugeridos] = useState([]);
+  const [voboInfo, setVoboInfo] = useState({ nombre: '', cargo: '' });
   const [empresaEsOtra, setEmpresaEsOtra] = useState(() => {
     const inicial = formInicial(preregistro, evaluacionExistente).empresa_plantel;
     return !!inicial && inicial !== ITD_LABEL;
@@ -80,6 +84,7 @@ export default function EvaluacionInstructor({
 
   useEffect(() => {
     cargarDocentesSugeridos();
+    cargarConfigVoBo();
   }, []);
 
   async function cargarDocentesSugeridos() {
@@ -89,6 +94,20 @@ export default function EvaluacionInstructor({
       .eq('activo', true)
       .order('nombre_completo');
     if (data) setDocentesSugeridos(data.map((d) => d.nombre_completo));
+  }
+
+  async function cargarConfigVoBo() {
+    try {
+      const { data } = await supabase
+        .from('configuracion')
+        .select('clave, valor')
+        .in('clave', ['vobo_nombre', 'vobo_cargo']);
+      const map = Object.fromEntries((data || []).map((r) => [r.clave, r.valor]));
+      setVoboInfo({
+        nombre: map.vobo_nombre || '',
+        cargo: map.vobo_cargo || '',
+      });
+    } catch {}
   }
 
   function handleChange(campo, valor) {
@@ -106,29 +125,43 @@ export default function EvaluacionInstructor({
     setGuardando(true);
 
     try {
+      const docenteIdFinal =
+        evaluacionExistente?.docente_id || docente?.id || preregistro?.docente_id || null;
+      const preregistroIdFinal =
+        preregistro?.id || evaluacionExistente?.preregistro_id || null;
+
       const dataToSave = {
-        preregistro_id: preregistro?.id || null,
-        docente_id: docente.id,
+        preregistro_id: preregistroIdFinal,
+        docente_id: docenteIdFinal,
         instructor_nombre: form.instructor_nombre.toUpperCase(),
         fecha_evaluacion: form.fecha_evaluacion,
         curso_nombre: form.curso_nombre.toUpperCase(),
         empresa_plantel: form.empresa_plantel.toUpperCase(),
-        criterio_1: parseInt(form.criterio_1),
-        criterio_2: parseInt(form.criterio_2),
-        criterio_3: parseInt(form.criterio_3),
-        criterio_4: parseInt(form.criterio_4),
-        criterio_5: parseInt(form.criterio_5),
+        criterio_1: parseInt(form.criterio_1, 10),
+        criterio_2: parseInt(form.criterio_2, 10),
+        criterio_3: parseInt(form.criterio_3, 10),
+        criterio_4: parseInt(form.criterio_4, 10),
+        criterio_5: parseInt(form.criterio_5, 10),
         puntuacion_total: calcularTotal(),
         aceptado: form.aceptado,
         jefe_departamento: form.jefe_departamento,
         cargo_evaluador: form.cargo_evaluador,
       };
 
-      const { data: saved, error: dbError } = await supabase
-        .from('evaluaciones_instructores')
-        .upsert(dataToSave, { onConflict: 'preregistro_id' })
-        .select()
-        .single();
+      const consulta = evaluacionExistente?.id
+        ? supabase
+            .from('evaluaciones_instructores')
+            .update(dataToSave)
+            .eq('id', evaluacionExistente.id)
+            .select()
+            .single()
+        : supabase
+            .from('evaluaciones_instructores')
+            .upsert(dataToSave, { onConflict: 'preregistro_id' })
+            .select()
+            .single();
+
+      const { data: saved, error: dbError } = await consulta;
 
       if (dbError) throw dbError;
 
@@ -147,11 +180,18 @@ export default function EvaluacionInstructor({
         }
       } catch {}
 
-      setGuardadoOk(dataToSave);
-      if (onEvaluacionGuardada) onEvaluacionGuardada(saved);
+      setGuardadoOk(saved || dataToSave);
+      if (onEvaluacionGuardada) onEvaluacionGuardada(saved || dataToSave);
     } catch (err) {
       console.error('Error al guardar evaluación:', err);
-      setError(err.message || 'No se pudo guardar la evaluación');
+      const rawMsg = err?.message || 'No se pudo guardar la evaluación';
+      if (err?.code === '42501' || err?.code === 'PGRST116' || rawMsg.toLowerCase().includes('row-level security')) {
+        setError(
+          'Permisos insuficientes en Supabase para editar evaluaciones existentes. Ejecuta el script actualizado supabase/storage_superadmin_permisos.sql en el SQL Editor de Supabase.'
+        );
+      } else {
+        setError(rawMsg);
+      }
     } finally {
       setGuardando(false);
     }
@@ -168,7 +208,7 @@ export default function EvaluacionInstructor({
         <div className="bg-white rounded-2xl max-w-md w-full p-6 text-center">
           <div className="text-4xl mb-2">✅</div>
           <h2 className="font-display text-xl font-semibold text-itd-navy mb-1">
-            ¡Evaluación Registrada!
+            {esEdicionExistente ? '¡Criterios Evaluados Actualizados!' : '¡Evaluación Registrada!'}
           </h2>
           <p className="text-sm text-itd-navyDark/60 mb-6">
             Descarga el PDF, imprímelo, fírmalo y séllalo para que tenga validez oficial. Puedes
@@ -202,7 +242,9 @@ export default function EvaluacionInstructor({
         <p className="text-xs text-itd-navyDark/50 mb-4">
           {soloLectura
             ? 'Esta evaluación ya fue registrada. Puedes volver a descargar el PDF.'
-            : 'Se autocompleta con los datos del curso propuesto en el preregistro.'}
+            : esEdicionExistente
+              ? 'Modo Superadministrador: puedes corregir los datos de Evaluó, cargo, instructor o puntajes y volver a generar el PDF.'
+              : 'Se autocompleta con los datos del curso propuesto en el preregistro.'}
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -249,9 +291,10 @@ export default function EvaluacionInstructor({
               <input
                 type="text"
                 value={form.curso_nombre}
-                className="w-full rounded-lg border p-2 text-sm uppercase bg-gray-100"
-                disabled
-                title="Tomado del Preregistro de este curso"
+                onChange={(e) => handleChange('curso_nombre', e.target.value)}
+                className="w-full rounded-lg border p-2 text-sm uppercase disabled:bg-gray-100"
+                disabled={!esEdicionExistente}
+                title={esEdicionExistente ? 'Nombre del curso en el formato de criterios' : 'Tomado del Preregistro de este curso'}
               />
             </div>
             <div>
@@ -387,7 +430,7 @@ export default function EvaluacionInstructor({
           </div>
 
           {/* JEFE(A) DE DEPARTAMENTO / FIRMANTE */}
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium">Jefe(a) de Departamento *</label>
               <AutocompleteInput
@@ -398,6 +441,12 @@ export default function EvaluacionInstructor({
                 disabled={soloLectura}
                 required
               />
+              {voboInfo.nombre &&
+                normalizarTextoComparacion(form.jefe_departamento) === normalizarTextoComparacion(voboInfo.nombre) && (
+                  <p className="mt-1.5 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5">
+                    ⚠️ Coincide con quien firma el <strong>Vo.Bo.</strong> ({voboInfo.nombre} · {voboInfo.cargo}). Si evaluó una persona distinta, corrige este nombre.
+                  </p>
+                )}
             </div>
             <div>
               <label className="block text-sm font-medium">Cargo *</label>
@@ -409,10 +458,18 @@ export default function EvaluacionInstructor({
                 required
               >
                 <option value="">Seleccione Cargo</option>
+                {form.cargo_evaluador && !CARGOS_EVALUADOR.includes(form.cargo_evaluador) && (
+                  <option value={form.cargo_evaluador}>{form.cargo_evaluador}</option>
+                )}
                 {CARGOS_EVALUADOR.map((c) => (
                   <option key={c} value={c}>{c}</option>
                 ))}
               </select>
+              {voboInfo.nombre && (
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Vo.Bo. institucional en PDF: <strong>{voboInfo.nombre}</strong> ({voboInfo.cargo})
+                </p>
+              )}
             </div>
           </div>
 
@@ -440,9 +497,13 @@ export default function EvaluacionInstructor({
               <button
                 type="submit"
                 disabled={guardando}
-                className="flex-1 px-6 py-2 rounded-lg bg-itd-navy text-white font-semibold disabled:opacity-50"
+                className="flex-1 px-6 py-2 rounded-lg bg-itd-navy text-white font-semibold disabled:opacity-50 cursor-pointer"
               >
-                {guardando ? 'Guardando...' : '📄 Generar Evaluación'}
+                {guardando
+                  ? 'Guardando...'
+                  : esEdicionExistente
+                    ? '💾 Guardar cambios de Criterios'
+                    : '📄 Generar Evaluación'}
               </button>
             )}
           </div>
