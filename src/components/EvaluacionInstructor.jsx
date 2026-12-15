@@ -386,10 +386,10 @@ export default function EvaluacionInstructor({
             </div>
           </div>
 
-          {/* EVALUADOR */}
+          {/* JEFE(A) DE DEPARTAMENTO / FIRMANTE */}
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium">Jefe(a) de Departamento que Evalúa *</label>
+              <label className="block text-sm font-medium">Jefe(a) de Departamento *</label>
               <AutocompleteInput
                 value={form.jefe_departamento}
                 onChange={(v) => handleChange('jefe_departamento', v)}
@@ -400,7 +400,7 @@ export default function EvaluacionInstructor({
               />
             </div>
             <div>
-              <label className="block text-sm font-medium">Cargo del Evaluador *</label>
+              <label className="block text-sm font-medium">Cargo *</label>
               <select
                 value={form.cargo_evaluador}
                 onChange={(e) => handleChange('cargo_evaluador', e.target.value)}
