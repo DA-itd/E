@@ -640,7 +640,7 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
                             : 'bg-[#6B21A8] hover:bg-[#581C87]'
                         }`}
                       >
-                        {permiteExterno ? 'Inscribirme (Personal ITD) →' : 'Inscribirme a este curso →'}
+                        {permiteExterno ? 'Inscribirme - Docentes →' : 'Inscribirme a este curso →'}
                       </button>
                       {permiteExterno && (
                         <button
@@ -648,7 +648,7 @@ export default function Login({ onIrAValidar, onLoginDemo }) {
                           onClick={() => abrirModalExterno(curso.id)}
                           className="w-full py-1.5 px-3 rounded-lg border border-[#C9A227] bg-white hover:bg-amber-50 text-[#581C87] text-xs font-bold transition cursor-pointer"
                         >
-                          🌐 Inscribirme como externo (sin cuenta ITD) →
+                          🌐 Inscribirme - Administrativo - Externo →
                         </button>
                       )}
                     </div>
