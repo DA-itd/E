@@ -16,6 +16,7 @@ import { imprimirExpedienteCompletoPDF } from '../lib/expedientePreregistro';
 import AutocompleteInput from './AutocompleteInput';
 import EvaluacionInstructor from './EvaluacionInstructor';
 import ModalExpedientePDF from './ModalExpedientePDF';
+import EvidenciasDrivePanel from './EvidenciasDrivePanel';
 
 const DEPARTAMENTOS = [
   'DEPARTAMENTO DE CIENCIAS BÁSICAS',
@@ -1855,6 +1856,14 @@ export default function PreregistroCurso({ docente, onSalir }) {
                       })()}
 
                     </div>
+
+                    <EvidenciasDrivePanel
+                      item={item}
+                      cursoAsociado={cursoAsociado}
+                      convocatoria={
+                        convocatoriasExtemporaneas.find((c) => c.id === item.convocatoria_id) || convocatoria
+                      }
+                    />
                   </div>
                 </div>
               );

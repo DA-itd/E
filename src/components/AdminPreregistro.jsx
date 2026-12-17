@@ -20,6 +20,7 @@ import {
   CARGOS_JEFATURA_SUGERIDOS,
 } from '../lib/preregistroCursoMatch'
 import { imprimirExpedienteCompletoPDF } from '../lib/expedientePreregistro'
+import EvidenciasDrivePanel from './EvidenciasDrivePanel'
 import {
   construirGmailRecordatorioLink,
   construirMailtoRecordatorioLink,
@@ -1118,6 +1119,13 @@ export default function AdminPreregistro({ onAprobar, esSuperAdmin = false }) {
             )
           })()}
         </div>
+
+        <EvidenciasDrivePanel
+          item={item}
+          cursoAsociado={cursosAsociados[item.id] || null}
+          convocatoria={convocatoriasActivas.find((c) => c.id === item.convocatoria_id) || convActiva}
+          compact
+        />
       </div>
     )
   }

@@ -27,6 +27,7 @@ import GestionInscritosCurso from './GestionInscritosCurso'
 import ModalExpedientePDF from './ModalExpedientePDF'
 import MultiInstructorInput from './MultiInstructorInput'
 import RegistroExternoModal from './RegistroExternoModal'
+import EvidenciasDrivePanel from './EvidenciasDrivePanel'
 import { cargarCatalogoDocentesNombres, separarInstructores } from '../lib/instructores'
 
 const STORAGE_UNDO_KEY = 'itd_ultimo_curso_eliminado'
@@ -387,6 +388,13 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido, esSupe
             📄 4. Ver Ficha Técnica (PDF)
           </a>
         </div>
+
+        <EvidenciasDrivePanel
+          item={preregistro}
+          cursoAsociado={curso}
+          convocatoria={conv}
+          compact
+        />
       </div>
     )
   }
