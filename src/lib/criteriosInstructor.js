@@ -82,7 +82,14 @@ function descargarPDFLocal(bytes, nombreArchivo) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+function sanitizarTextoPDF(str) {
+  return String(str ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .replace(/[\u{10000}-\u{10FFFF}]/gu, '');
 }
 
 function y(top) {
@@ -91,12 +98,15 @@ function y(top) {
 
 function texto(page, str, x, top, font, tam, color = NEGRO) {
   if (str === null || str === undefined || str === '') return;
-  page.drawText(String(str), { x, y: y(top), size: tam, font, color });
+  const limpio = sanitizarTextoPDF(str);
+  if (!limpio) return;
+  page.drawText(limpio, { x, y: y(top), size: tam, font, color });
 }
 
 function textoCentrado(page, str, xIzq, xDer, top, font, tam, color = NEGRO) {
   if (str === null || str === undefined || str === '') return;
-  const s = String(str);
+  const s = sanitizarTextoPDF(str);
+  if (!s) return;
   const ancho = font.widthOfTextAtSize(s, tam);
   const x = xIzq + (xDer - xIzq - ancho) / 2;
   page.drawText(s, { x, y: y(top), size: tam, font, color });
@@ -160,6 +170,83 @@ const TABLA = {
 };
 const Y_SCORE = [315.4, 353.2, 380.2, 419.7, 457.5];
 
+function ajustarTamanoUnaLinea(str, font, tamInicial, tamMinimo, maxWidth) {
+  let tam = tamInicial;
+  while (tam > tamMinimo && font.widthOfTextAtSize(str, tam) > maxWidth) {
+    tam -= 0.5;
+  }
+  return tam;
+}
+
+function partirEnDosLineas(str, font, size, maxWidth1, maxWidth2) {
+  const palabras = sanitizarTextoPDF(str).trim().split(/\s+/).filter(Boolean);
+  if (palabras.length === 0) return { ok: true, linea1: '', linea2: '' };
+
+  let linea1 = '';
+  let idx = 0;
+  while (idx < palabras.length) {
+    const candidato = linea1 ? `${linea1} ${palabras[idx]}` : palabras[idx];
+    if (font.widthOfTextAtSize(candidato, size) <= maxWidth1) {
+      linea1 = candidato;
+      idx++;
+    } else {
+      break;
+    }
+  }
+
+  // Si la primera palabra por sí sola es más ancha que maxWidth1, cortar por caracteres
+  if (!linea1 && palabras.length > 0) {
+    let corte = palabras[0];
+    while (corte.length > 1 && font.widthOfTextAtSize(corte, size) > maxWidth1) {
+      corte = corte.slice(0, -1);
+    }
+    linea1 = corte;
+    const resto = palabras[0].slice(corte.length);
+    palabras.splice(0, 1, ...(resto ? [resto] : []));
+  }
+
+  const linea2 = palabras.slice(idx).join(' ');
+  const ok = !linea2 || font.widthOfTextAtSize(linea2, size) <= maxWidth2;
+  return { ok, linea1, linea2 };
+}
+
+function resolverLayoutCurso(cursoTxt, font) {
+  const limpio = sanitizarTextoPDF(cursoTxt).trim();
+  const maxAnchoCol = 344; // de x=212 hasta x=556
+  if (!limpio || font.widthOfTextAtSize(limpio, 9.5) <= maxAnchoCol) {
+    return { lineas: [limpio], tam: 9.5, x2: 212 };
+  }
+
+  // 1. Intentar acomodar en 2 líneas alineadas a x=212 reduciendo gradualmente el tamaño
+  for (const tam of [8.5, 8.0, 7.5, 7.0]) {
+    const res = partirEnDosLineas(limpio, font, tam, maxAnchoCol, maxAnchoCol);
+    if (res.ok) {
+      return { lineas: res.linea2 ? [res.linea1, res.linea2] : [res.linea1], tam, x2: 212 };
+    }
+  }
+
+  // 2. Si aún es muy largo, usar todo el ancho disponible en la 2da línea (x=70 hasta x=556)
+  const maxAnchoCompleto = 486;
+  for (const tam of [7.5, 7.0, 6.5, 6.0]) {
+    const res = partirEnDosLineas(limpio, font, tam, maxAnchoCol, maxAnchoCompleto);
+    if (res.ok) {
+      return { lineas: res.linea2 ? [res.linea1, res.linea2] : [res.linea1], tam, x2: 70 };
+    }
+  }
+
+  // 3. Respaldo final para títulos extremadamente extensos
+  const res = partirEnDosLineas(limpio, font, 6.0, maxAnchoCol, maxAnchoCompleto);
+  let linea2Final = res.linea2;
+  while (linea2Final.length > 3 && font.widthOfTextAtSize(`${linea2Final}...`, 6.0) > maxAnchoCompleto) {
+    linea2Final = linea2Final.slice(0, -1).trimEnd();
+  }
+  return {
+    lineas: linea2Final ? [res.linea1, `${linea2Final}...`] : [res.linea1],
+    tam: 6.0,
+    x2: 70,
+  };
+}
+
 export async function descargarCriteriosInstructor(item) {
   try {
     // 1. Cargar plantilla segura con fallback
@@ -177,7 +264,9 @@ export async function descargarCriteriosInstructor(item) {
 
     // DATOS GENERALES
     texto(page, 'Nombre del instructor (a):', 56.8, 187.2, fB, 11);
-    texto(page, (item.instructor_nombre || '').toUpperCase(), 197, 186, fN, 10.5, AZUL);
+    const instructorTxt = sanitizarTextoPDF((item.instructor_nombre || '').toUpperCase());
+    const tamInstructor = ajustarTamanoUnaLinea(instructorTxt, fN, 10.5, 7.5, 350);
+    texto(page, instructorTxt, 197, 186, fN, tamInstructor, AZUL);
     linea(page, 186.6, 189.5, 548.0);
 
     texto(page, 'Fecha de evaluación:', 56.8, 206.4, fN, 11);
@@ -186,12 +275,26 @@ export async function descargarCriteriosInstructor(item) {
     linea(page, 163.2, 206.9, 550.2);
 
     texto(page, 'Nombre del curso a impartir:', 56.8, 225.4, fB, 11);
-    texto(page, (item.curso_nombre || '').toUpperCase(), 212, 224, fN, 9.5, AZUL);
-    linea(page, 173.7, 225.0, 560.8);
+    const cursoTxt = (item.curso_nombre || '').toUpperCase();
+    const layoutCurso = resolverLayoutCurso(cursoTxt, fN);
+    const esDosLineas = layoutCurso.lineas.length > 1;
 
-    texto(page, 'Nombre de la empresa o plantel:', 56.8, 244.4, fN, 11);
-    texto(page, (item.empresa_plantel || 'ITD').toUpperCase(), 221, 243, fN, 9.5);
-    linea(page, 217.9, 246.2, 550.2);
+    if (esDosLineas) {
+      texto(page, layoutCurso.lineas[0], 212, 223.5, fN, layoutCurso.tam, AZUL);
+      linea(page, 210.0, 225.5, 558.0);
+      texto(page, layoutCurso.lineas[1], layoutCurso.x2, 234.5, fN, layoutCurso.tam, AZUL);
+      linea(page, layoutCurso.x2 === 212 ? 210.0 : 68.0, 236.5, 558.0);
+    } else {
+      texto(page, layoutCurso.lineas[0], 212, 224, fN, layoutCurso.tam, AZUL);
+      linea(page, 210.0, 226.2, 558.0);
+    }
+
+    const offsetEmpresa = esDosLineas ? 8.0 : 0;
+    texto(page, 'Nombre de la empresa o plantel:', 56.8, 244.4 + offsetEmpresa, fN, 11);
+    const empresaTxt = sanitizarTextoPDF((item.empresa_plantel || 'ITD').toUpperCase());
+    const tamEmpresa = ajustarTamanoUnaLinea(empresaTxt, fN, 9.5, 7.0, 329);
+    texto(page, empresaTxt, 221, 243 + offsetEmpresa, fN, tamEmpresa);
+    linea(page, 217.9, 246.2 + offsetEmpresa, 550.2);
 
     // TABLA DE CRITERIOS
     linea(page, TABLA.xIzq, TABLA.yTop, TABLA.xDer, 1);
