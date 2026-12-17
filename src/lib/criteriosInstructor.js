@@ -265,7 +265,7 @@ export async function descargarCriteriosInstructor(item) {
     // DATOS GENERALES
     texto(page, 'Nombre del instructor (a):', 56.8, 187.2, fB, 11);
     const instructorTxt = sanitizarTextoPDF((item.instructor_nombre || '').toUpperCase());
-    const tamInstructor = ajustarTamanoUnaLinea(instructorTxt, fN, 10.5, 7.5, 350);
+    const tamInstructor = ajustarTamanoUnaLinea(instructorTxt, fN, 10.5, 6.5, 350);
     texto(page, instructorTxt, 197, 186, fN, tamInstructor, AZUL);
     linea(page, 186.6, 189.5, 548.0);
 

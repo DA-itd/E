@@ -3,6 +3,8 @@ import { supabase } from '../lib/supabaseClient'
 import { obtenerHistorialDocente, obtenerResumenNoTerminadosGlobal } from '../lib/historial'
 import { descargarKardexPDF } from '../lib/kardex'
 import { descargarConstancia } from '../lib/constancias'
+import { dividirCoInstructores, esInstructorEnCampo } from '../lib/instructores'
+import { formatearRangoFechas } from '../lib/formatoFechas'
 
 // Quita acentos y pasa a minúsculas, para que "jose", "José" y "JOSÉ"
 // encuentren lo mismo al buscar.
@@ -38,6 +40,7 @@ export default function AdminBuscarDocente({ esSuperAdmin = false }) {
 
   const [docenteSel, setDocenteSel] = useState(null)
   const [historial, setHistorial] = useState([])
+  const [cursosComoInstructor, setCursosComoInstructor] = useState([])
   const [cargandoHistorial, setCargandoHistorial] = useState(false)
   const [filtroHistorial, setFiltroHistorial] = useState('todos') // 'todos' | 'acreditados' | 'no_terminados'
   const [generandoId, setGenerandoId] = useState(null)
@@ -107,9 +110,50 @@ export default function AdminBuscarDocente({ esSuperAdmin = false }) {
     setDocenteSel(doc)
     setFiltroHistorial('todos')
     setCargandoHistorial(true)
-    const datos = await obtenerHistorialDocente(doc.id, doc.email)
+    const [datos, { data: cursosData }] = await Promise.all([
+      obtenerHistorialDocente(doc.id, doc.email),
+      supabase
+        .from('cursos')
+        .select('id, folio, nombre, instructor, departamento, fecha_inicio, fecha_fin, horas, tipo, status, convocatorias(nombre, mes, anio, fecha_inicio)')
+        .not('instructor', 'is', null)
+        .order('fecha_inicio', { ascending: false })
+        .limit(2000),
+    ])
     setHistorial(datos)
+    setCursosComoInstructor(
+      (cursosData || []).filter(
+        (c) => c.status !== 'borrador' && esInstructorEnCampo(c.instructor, doc.nombre_completo)
+      )
+    )
     setCargandoHistorial(false)
+  }
+
+  async function descargarReconocimientoInstructor(curso) {
+    const key = `rec_inst_${curso.id}`
+    setGenerandoId(key)
+    try {
+      const conv = curso?.convocatorias
+      await descargarConstancia('reconocimiento', {
+        docenteId: docenteSel.id,
+        cursoId: curso.id,
+        nombreCompleto: docenteSel.nombre_completo,
+        curso: curso.nombre,
+        fechaInicio: curso.fecha_inicio,
+        fechaFin: curso.fecha_fin,
+        convocatoriaNombre: conv?.nombre,
+        convocatoriaMes: conv?.mes,
+        convocatoriaAnio: conv?.anio,
+        horas: curso.horas,
+        departamento: curso.departamento || docenteSel.departamento,
+        folioPersonal: curso.folio,
+        tipo: curso.tipo,
+      })
+    } catch (err) {
+      console.error(err)
+      alert('No se pudo generar el reconocimiento: ' + err.message)
+    } finally {
+      setGenerandoId(null)
+    }
   }
 
   async function generarConstancia(fila, tipoDocumento) {
@@ -334,6 +378,7 @@ export default function AdminBuscarDocente({ esSuperAdmin = false }) {
                 onClick={() => {
                   setDocenteSel(null)
                   setHistorial([])
+                  setCursosComoInstructor([])
                   setBusqueda('')
                 }}
                 className="rounded-lg border border-itd-navy/20 text-itd-navyDark/70 px-3 py-2 text-xs font-medium hover:bg-itd-sand whitespace-nowrap"
@@ -407,13 +452,54 @@ export default function AdminBuscarDocente({ esSuperAdmin = false }) {
             </div>
           )}
 
+          {!cargandoHistorial && cursosComoInstructor.length > 0 && (
+            <div className="mb-5 rounded-xl border border-purple-200 bg-purple-50/50 p-4 space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-purple-900 flex items-center gap-2">
+                <span>👨‍🏫</span>
+                <span>Reconocimientos como Instructor ({cursosComoInstructor.length})</span>
+              </h3>
+              <div className="space-y-2">
+                {cursosComoInstructor.map((c) => {
+                  const key = `rec_inst_${c.id}`
+                  const coInstructores = dividirCoInstructores(c.instructor)
+                  return (
+                    <div
+                      key={c.id}
+                      className="rounded-lg border border-purple-200 bg-white px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+                    >
+                      <div>
+                        <p className="text-sm font-medium text-itd-navyDark">{c.nombre}</p>
+                        <p className="text-xs text-itd-navyDark/60 mt-0.5">
+                          Folio {c.folio} · {c.fecha_inicio && c.fecha_fin ? formatearRangoFechas(c.fecha_inicio, c.fecha_fin) : 'Sin fechas'} · {c.horas || 0} hrs
+                          {coInstructores.length > 1 && (
+                            <span className="ml-2 text-purple-700 font-medium">
+                              · 👥 {coInstructores.length} instructores
+                            </span>
+                          )}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => descargarReconocimientoInstructor(c)}
+                        disabled={generandoId === key}
+                        className="shrink-0 rounded-lg bg-purple-700 hover:bg-purple-800 text-white px-3 py-1.5 text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                      >
+                        {generandoId === key ? 'Generando…' : '⬇ Reconocimiento'}
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
           {cargandoHistorial ? (
             <p className="text-center text-itd-navyDark/50 py-8">Cargando historial…</p>
           ) : historialVisible.length === 0 ? (
             <p className="text-center text-itd-navyDark/50 py-8">
               {esSuperAdmin && historial.length > 0
                 ? 'No hay cursos en esta categoría.'
-                : 'Sin cursos registrados.'}
+                : 'Sin cursos registrados como participante.'}
             </p>
           ) : (
             <div className="space-y-2">

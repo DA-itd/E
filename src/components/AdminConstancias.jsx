@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import { formatearRangoFechas } from '../lib/formatoFechas'
 import { descargarConstancia } from '../lib/constancias'
+import { dividirCoInstructores, esInstructorEnCampo } from '../lib/instructores'
 
 function normalizar(texto) {
   if (texto === null || texto === undefined) return ''
@@ -118,6 +119,7 @@ function normalizarCurso(cursoRaw, fallback = {}) {
       id: c.id || fallback.id || 'curso',
       nombre: c.nombre || fallback.nombre || 'Curso Registrado',
       folio: c.folio || fallback.folio || 'S/F',
+      instructor: c.instructor || fallback.instructor || '',
       horas: c.horas ?? fallback.horas ?? 30,
       fecha_inicio: c.fecha_inicio ?? fallback.fecha_inicio ?? null,
       fecha_fin: c.fecha_fin ?? fallback.fecha_fin ?? null,
@@ -132,6 +134,7 @@ function normalizarCurso(cursoRaw, fallback = {}) {
     id: fallback.id || 'curso',
     nombre: fallback.nombre || 'Curso Registrado',
     folio: fallback.folio || 'S/F',
+    instructor: fallback.instructor || '',
     horas: fallback.horas ?? 30,
     fecha_inicio: fallback.fecha_inicio ?? null,
     fecha_fin: fallback.fecha_fin ?? null,
@@ -173,7 +176,8 @@ export default function AdminConstancias() {
             .from('cursos')
             .select('id, folio, nombre, instructor, departamento, fecha_inicio, fecha_fin, horas, tipo, status, convocatorias(nombre, mes, anio, fecha_inicio)')
             .not('instructor', 'is', null)
-            .order('fecha_inicio', { ascending: false }),
+            .order('fecha_inicio', { ascending: false })
+            .limit(2000),
         ])
 
       if (errDoc) console.warn('Error al cargar docentes:', errDoc)
@@ -216,34 +220,38 @@ export default function AdminConstancias() {
         badge: 'Docente registrado',
       }))
 
-    // 2. Instructores de cursos
+    // 2. Instructores de cursos (dividiendo co-instructores para que cada uno tenga búsqueda y Reconocimiento propio)
     const mapaInstructores = new Map()
     for (const c of todosCursos) {
       if (!c.instructor) continue
-      const instNorm = normalizar(c.instructor)
       const nomCurso = normalizar(c.nombre)
       const folioCurso = normalizar(c.folio)
+      const listaInd = dividirCoInstructores(c.instructor)
 
-      let coincide = instNorm.includes(q) || nomCurso.includes(q) || folioCurso.includes(q)
-      if (!coincide && tokensQ.length > 1) {
-        const aciertos = tokensQ.filter((t) => instNorm.includes(t) || nomCurso.includes(t)).length
-        if (aciertos >= Math.max(2, Math.ceil(tokensQ.length * 0.6))) {
-          coincide = true
+      for (const instIndividual of listaInd) {
+        const instNorm = normalizar(instIndividual)
+        let coincide = instNorm.includes(q) || nomCurso.includes(q) || folioCurso.includes(q)
+        if (!coincide && tokensQ.length > 1) {
+          const aciertos = tokensQ.filter((t) => instNorm.includes(t) || nomCurso.includes(t)).length
+          if (aciertos >= Math.max(2, Math.ceil(tokensQ.length * 0.6))) {
+            coincide = true
+          }
         }
-      }
 
-      if (coincide) {
-        const instructorClave = String(c.instructor).trim()
-        if (!mapaInstructores.has(instructorClave)) {
-          mapaInstructores.set(instructorClave, {
-            id: `inst_${c.id}`,
-            tipoElemento: 'instructor',
-            nombre_completo: instructorClave,
-            email: `Instructor del curso: ${c.nombre || ''}`,
-            departamento: c.departamento || 'Desarrollo Académico',
-            badge: 'Instructor de Curso',
-            cursoDirecto: c,
-          })
+        if (coincide) {
+          const instructorClave = String(instIndividual).trim()
+          const keyNorm = normalizar(instructorClave)
+          if (instructorClave && !mapaInstructores.has(keyNorm)) {
+            mapaInstructores.set(keyNorm, {
+              id: `inst_${c.id}_${keyNorm}`,
+              tipoElemento: 'instructor',
+              nombre_completo: instructorClave,
+              email: `Instructor del curso: ${c.nombre || ''}`,
+              departamento: c.departamento || 'Desarrollo Académico',
+              badge: 'Instructor de Curso',
+              cursoDirecto: c,
+            })
+          }
         }
       }
     }
@@ -398,10 +406,14 @@ export default function AdminConstancias() {
     const cursoObj = normalizarCurso(curso)
     setGenerando(cursoObj.id)
     try {
+      const instructoresCurso = dividirCoInstructores(cursoObj.instructor)
+      const nombreTitular =
+        docenteSel?.nombre_completo ||
+        (instructoresCurso.length === 1 ? instructoresCurso[0] : cursoObj.instructor)
       await descargarConstancia('reconocimiento', {
         docenteId: docenteSel?.id || cursoObj.id,
         cursoId: cursoObj.id,
-        nombreCompleto: cursoObj.instructor || docenteSel?.nombre_completo,
+        nombreCompleto: nombreTitular,
         curso: cursoObj.nombre,
         fechaInicio: cursoObj.fecha_inicio,
         fechaFin: cursoObj.fecha_fin,
@@ -609,6 +621,11 @@ export default function AdminConstancias() {
                           <p className="text-xs text-slate-600 mt-1">
                             📅 {formatearFechasSeguro(curso.fecha_inicio, curso.fecha_fin)} · ⏱️ {curso.horas} hrs · 🏛️ {curso.departamento}
                           </p>
+                          {dividirCoInstructores(curso.instructor).length > 1 && (
+                            <p className="text-[11px] text-purple-800 mt-1 font-medium">
+                              👥 Instructores registrados: {curso.instructor} (se emitirá reconocimiento individual para {docenteSel.nombre_completo})
+                            </p>
+                          )}
                         </div>
 
                         <button

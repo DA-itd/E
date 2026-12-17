@@ -7,7 +7,9 @@ import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { descargarCriteriosInstructor } from '../lib/criteriosInstructor';
 import { normalizarTextoComparacion } from '../lib/preregistroCursoMatch';
+import { cargarCatalogoDocentesNombres, unirInstructores, separarInstructores } from '../lib/instructores';
 import AutocompleteInput from './AutocompleteInput';
+import MultiInstructorInput from './MultiInstructorInput';
 
 const CRITERIOS_LIST = [
   'Formación profesional relacionada a la capacitación a impartir.',
@@ -88,12 +90,8 @@ export default function EvaluacionInstructor({
   }, []);
 
   async function cargarDocentesSugeridos() {
-    const { data } = await supabase
-      .from('docentes')
-      .select('nombre_completo')
-      .eq('activo', true)
-      .order('nombre_completo');
-    if (data) setDocentesSugeridos(data.map((d) => d.nombre_completo));
+    const nombres = await cargarCatalogoDocentesNombres();
+    setDocentesSugeridos(nombres);
   }
 
   async function cargarConfigVoBo() {
@@ -130,10 +128,17 @@ export default function EvaluacionInstructor({
       const preregistroIdFinal =
         preregistro?.id || evaluacionExistente?.preregistro_id || null;
 
+      const instructorNormalizado = unirInstructores(separarInstructores(form.instructor_nombre));
+      if (!instructorNormalizado) {
+        setError('Captura al menos un nombre de instructor.');
+        setGuardando(false);
+        return;
+      }
+
       const dataToSave = {
         preregistro_id: preregistroIdFinal,
         docente_id: docenteIdFinal,
-        instructor_nombre: form.instructor_nombre.toUpperCase(),
+        instructor_nombre: instructorNormalizado,
         fecha_evaluacion: form.fecha_evaluacion,
         curso_nombre: form.curso_nombre.toUpperCase(),
         empresa_plantel: form.empresa_plantel.toUpperCase(),
@@ -253,27 +258,25 @@ export default function EvaluacionInstructor({
           )}
 
           {/* DATOS DEL INSTRUCTOR — el curso ya viene del Preregistro; el instructor se
-              captura aquí porque puede ser un docente de la institución o alguien externo */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium">Nombre del Instructor *</label>
-              <AutocompleteInput
+              captura aquí porque puede ser un docente de la institución, externo o varios */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="sm:col-span-2">
+              <label className="block text-sm font-medium mb-1">Nombre del Instructor *</label>
+              <MultiInstructorInput
                 value={form.instructor_nombre}
                 onChange={(v) => handleChange('instructor_nombre', v)}
                 sugerencias={docentesSugeridos}
-                placeholder="Escribe el nombre; si es externo, captúralo completo"
-                className="w-full rounded-lg border p-2 text-sm uppercase disabled:bg-gray-100"
                 disabled={soloLectura}
                 required
               />
               {!soloLectura && (
-                <p className="text-xs text-itd-navyDark/40 mt-1">
-                  Si aparece en la lista, selecciónalo; si no, escribe el nombre completo (instructor externo).
+                <p className="text-xs text-itd-navyDark/45 mt-1">
+                  Escribe las primeras letras para elegir de la base de datos o escribe el nombre completo si es externo.
                 </p>
               )}
             </div>
             <div>
-              <label className="block text-sm font-medium">Fecha de Evaluación *</label>
+              <label className="block text-sm font-medium mb-1">Fecha de Evaluación *</label>
               <input
                 type="date"
                 value={form.fecha_evaluacion}

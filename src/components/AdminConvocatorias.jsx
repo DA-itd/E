@@ -25,7 +25,9 @@ import {
 import EvaluacionInstructor from './EvaluacionInstructor'
 import GestionInscritosCurso from './GestionInscritosCurso'
 import ModalExpedientePDF from './ModalExpedientePDF'
+import MultiInstructorInput from './MultiInstructorInput'
 import RegistroExternoModal from './RegistroExternoModal'
+import { cargarCatalogoDocentesNombres, separarInstructores } from '../lib/instructores'
 
 const STORAGE_UNDO_KEY = 'itd_ultimo_curso_eliminado'
 
@@ -136,6 +138,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido, esSupe
   const [editandoCupoExterno, setEditandoCupoExterno] = useState(null)
   const [editandoCupoCurso, setEditandoCupoCurso] = useState(null)
   const [editandoCriterios, setEditandoCriterios] = useState(null)
+  const [docentesNombres, setDocentesNombres] = useState([])
 
   // Octubre a diciembre se lanza la convocatoria de enero del año siguiente,
   // así que en esos meses hay que poder elegir el año del folio. El resto
@@ -155,6 +158,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido, esSupe
     cargarConvocatorias()
     cargarDocumentosVinculados()
     cargarConfigExterno()
+    cargarCatalogoDocentesNombres().then(setDocentesNombres)
   }, [])
 
   async function cargarConfigExterno() {
@@ -1793,8 +1797,18 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido, esSupe
                         )
                       })()}
                       <input required placeholder="Nombre del curso" value={formCurso.nombre || ''} onChange={(e) => setFormCurso({ ...formCurso, nombre: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm sm:col-span-2" />
-                      <input placeholder="Instructor" value={formCurso.instructor || ''} onChange={(e) => setFormCurso({ ...formCurso, instructor: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm" />
-                      <input placeholder="Departamento" value={formCurso.departamento || ''} onChange={(e) => setFormCurso({ ...formCurso, departamento: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm" />
+                      <div className="sm:col-span-2 rounded-lg border border-itd-navy/15 bg-slate-50/70 p-2.5">
+                        <label className="block text-xs font-semibold text-itd-navyDark/80 mb-1.5">
+                          Instructor(es)
+                        </label>
+                        <MultiInstructorInput
+                          value={formCurso.instructor || ''}
+                          onChange={(val) => setFormCurso({ ...formCurso, instructor: val })}
+                          sugerencias={docentesNombres}
+                          compact
+                        />
+                      </div>
+                      <input placeholder="Departamento" value={formCurso.departamento || ''} onChange={(e) => setFormCurso({ ...formCurso, departamento: e.target.value })} className="rounded-lg border border-itd-navy/20 px-3 py-2 text-sm sm:col-span-2" />
                       <textarea
                         placeholder="Objetivo del curso (aparece en el Programa Institucional)"
                         value={formCurso.objetivo || ''}
@@ -1981,7 +1995,16 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido, esSupe
                               <span>Folio {curso.folio}</span>
                               {!esExtemporaneo && curso.semana && <span>· {etiquetaPeriodoCorto(curso.semana)}</span>}
                               {rangoCurso && <span className="font-medium text-slate-700">· 📅 {rangoCurso}</span>}
-                              {curso.instructor && <span className="font-medium text-slate-700">· 👨‍🏫 {curso.instructor}</span>}
+                              {curso.instructor && (
+                                <span className="font-medium text-slate-700 inline-flex items-center gap-1">
+                                  · 👨‍🏫 {curso.instructor}
+                                  {separarInstructores(curso.instructor).length > 1 && (
+                                    <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-purple-100 text-purple-800 border border-purple-200">
+                                      👥 {separarInstructores(curso.instructor).length} instructores
+                                    </span>
+                                  )}
+                                </span>
+                              )}
                               <span>· {curso.tipo} · {curso.horas} hrs · {curso.horario || 'sin horario'} · cupo <strong className="text-itd-navy">{curso.cupo_max ?? 30}</strong></span>
                             </p>
                             <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">

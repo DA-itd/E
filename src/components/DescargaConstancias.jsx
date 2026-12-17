@@ -265,6 +265,7 @@ export default function DescargaConstancias({ docente }) {
         .select('id, folio, nombre, instructor, departamento, fecha_inicio, fecha_fin, horas, tipo, status, convocatorias(nombre, mes, anio, fecha_inicio)')
         .not('instructor', 'is', null)
         .order('fecha_inicio', { ascending: false })
+        .limit(2000)
 
       const histPromise = emailDocente
         ? supabase
