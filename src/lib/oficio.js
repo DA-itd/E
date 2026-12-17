@@ -19,10 +19,56 @@ function partesFecha(fechaISO) {
   return { anio, mes, dia };
 }
 
-function normalizarTexto(texto) {
+const SIGLAS_Y_PROPIOS = [
+  [/\bitd\b/gi, 'ITD'],
+  [/\btecnm\b/gi, 'TecNM'],
+  [/\bsep\b/gi, 'SEP'],
+  [/\bmexico\b/gi, 'México'],
+  [/\bméxico\b/gi, 'México'],
+  [/\bdurango\b/gi, 'Durango'],
+  [/\bcacei\b/gi, 'CACEI'],
+  [/\bciees\b/gi, 'CIEES'],
+  [/\biso\b/gi, 'ISO'],
+  [/\btic\b/gi, 'TIC'],
+  [/\btics\b/gi, 'TICs'],
+  [/\bia\b/gi, 'IA'],
+  [/\bcad\b/gi, 'CAD'],
+  [/\bcnc\b/gi, 'CNC'],
+  [/\bplc\b/gi, 'PLC'],
+  [/\bbim\b/gi, 'BIM'],
+  [/\bstem\b/gi, 'STEM'],
+  [/\bsql\b/gi, 'SQL'],
+  [/\bpdf\b/gi, 'PDF'],
+  [/\binstituto tecnológico de durango\b/gi, 'Instituto Tecnológico de Durango'],
+  [/\btecnológico nacional de méxico\b/gi, 'Tecnológico Nacional de México'],
+];
+
+function normalizarDesdeMayusculas(texto) {
   if (!texto) return '';
-  const minusculas = String(texto).toLowerCase();
-  return minusculas.replace(/(^\s*[a-záéíóúñü]|[.!?]\s+[a-záéíóúñü])/g, (m) => m.toUpperCase());
+  const limpio = String(texto).trim();
+  // Si ya mezcla mayúsculas y minúsculas, conservar tal cual lo escribió el docente
+  if (/[a-záéíóúñü]/.test(limpio)) {
+    return limpio;
+  }
+  const minusculas = limpio.toLowerCase();
+  let resultado = minusculas.replace(
+    /(^\s*[a-záéíóúñü]|[.!?]\s+[a-záéíóúñü])/g,
+    (m) => m.toUpperCase()
+  );
+  for (const [patron, reemplazo] of SIGLAS_Y_PROPIOS) {
+    resultado = resultado.replace(patron, reemplazo);
+  }
+  return resultado;
+}
+
+function normalizarObjetivo(texto) {
+  if (!texto) return '';
+  const limpio = String(texto).trim();
+  // Respetar exactamente mayúsculas, nombres propios y siglas si no está todo en MAYÚSCULAS
+  if (/[a-záéíóúñü]/.test(limpio)) {
+    return limpio;
+  }
+  return normalizarDesdeMayusculas(limpio);
 }
 
 const DEPTO_HEADER = 'de Desarrollo Académico';
@@ -84,48 +130,77 @@ async function cargarFuente(pdfDoc, nombreFuente, fallback) {
   return await pdfDoc.embedFont(fallback);
 }
 
+function sanitizarLineaPDF(texto) {
+  return String(texto ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .replace(/[\u{10000}-\u{10FFFF}]/gu, '');
+}
+
+function sanitizarMultilineaPDF(texto) {
+  return String(texto ?? '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/\t/g, ' ')
+    .replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, '')
+    .replace(/[\u{10000}-\u{10FFFF}]/gu, '');
+}
+
 function y(top) {
   return ALTO_PAGINA - top;
 }
 
 function dibujarTexto(page, texto, x, top, font, tam) {
-  page.drawText(String(texto || ''), { x, y: y(top), size: tam, font, color: NEGRO });
+  const limpio = sanitizarLineaPDF(texto);
+  if (!limpio) return;
+  page.drawText(limpio, { x, y: y(top), size: tam, font, color: NEGRO });
 }
 
 function dibujarTextoDerecha(page, texto, xDerecha, top, font, tam) {
-  const ancho = font.widthOfTextAtSize(String(texto || ''), tam);
-  dibujarTexto(page, texto, xDerecha - ancho, top, font, tam);
+  const limpio = sanitizarLineaPDF(texto);
+  const ancho = font.widthOfTextAtSize(limpio, tam);
+  dibujarTexto(page, limpio, xDerecha - ancho, top, font, tam);
 }
 
 function armarLineasConEstilo(segmentos, fontNormal, fontNegrita, tam, anchoMax) {
-  const parrafos = [[]];
+  // Cada elemento de parrafos es un arreglo de sublíneas explícitas (saltos simples \n),
+  // y las separaciones \n\n generan un nuevo párrafo con línea en blanco.
+  const parrafos = [[[]]];
   for (const seg of segmentos) {
-    seg.texto.split('\n\n').forEach((parte, i) => {
-      if (i > 0) parrafos.push([]);
-      parte.split(' ').filter(Boolean).forEach((palabra) => {
-        parrafos[parrafos.length - 1].push({ texto: palabra, negrita: seg.negrita });
+    const limpio = sanitizarMultilineaPDF(seg.texto);
+    limpio.split('\n\n').forEach((parte, i) => {
+      if (i > 0) parrafos.push([[]]);
+      parte.split('\n').forEach((sublinea, j) => {
+        if (j > 0) parrafos[parrafos.length - 1].push([]);
+        const bloqueActual = parrafos[parrafos.length - 1];
+        const palabrasActuales = bloqueActual[bloqueActual.length - 1];
+        sublinea.split(' ').filter(Boolean).forEach((palabra) => {
+          palabrasActuales.push({ texto: palabra, negrita: seg.negrita });
+        });
       });
     });
   }
   const espacio = fontNormal.widthOfTextAtSize(' ', tam);
   const lineas = [];
-  parrafos.forEach((palabras, i) => {
-    let actual = [];
-    let ancho = 0;
-    for (const palabra of palabras) {
-      const font = palabra.negrita ? fontNegrita : fontNormal;
-      const anchoPalabra = font.widthOfTextAtSize(palabra.texto, tam);
-      const anchoNuevo = actual.length ? ancho + espacio + anchoPalabra : anchoPalabra;
-      if (anchoNuevo > anchoMax && actual.length > 0) {
-        lineas.push(actual);
-        actual = [palabra];
-        ancho = anchoPalabra;
-      } else {
-        actual.push(palabra);
-        ancho = anchoNuevo;
+  parrafos.forEach((sublineas, i) => {
+    sublineas.forEach((palabras) => {
+      let actual = [];
+      let ancho = 0;
+      for (const palabra of palabras) {
+        const font = palabra.negrita ? fontNegrita : fontNormal;
+        const anchoPalabra = font.widthOfTextAtSize(palabra.texto, tam);
+        const anchoNuevo = actual.length ? ancho + espacio + anchoPalabra : anchoPalabra;
+        if (anchoNuevo > anchoMax && actual.length > 0) {
+          lineas.push(actual);
+          actual = [palabra];
+          ancho = anchoPalabra;
+        } else {
+          actual.push(palabra);
+          ancho = anchoNuevo;
+        }
       }
-    }
-    if (actual.length) lineas.push(actual);
+      if (actual.length) lineas.push(actual);
+    });
     if (i < parrafos.length - 1) lineas.push([]);
   });
   return lineas;
@@ -167,7 +242,7 @@ function descargarBytes(bytes, nombreArchivo) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 export async function descargarOficioRegistro(item, convocatoria) {
@@ -183,7 +258,7 @@ export async function descargarOficioRegistro(item, convocatoria) {
     const fechaEmision = new Date(item.fecha_emision || item.updated_at || item.created_at || Date.now());
     const fechaTexto = fechaEmision.toLocaleDateString('es-MX', { year: 'numeric', month: 'long', day: 'numeric' });
     const anioEmision = fechaEmision.getFullYear();
-    const numeroOficio = String(item.oficio_no || '').split('/')[0].trim();
+    const numeroOficio = String(item.oficio_no ?? '').split('/')[0].trim();
     const oficioNoCompleto = `${numeroOficio || '1'}/${anioEmision}`;
 
     const xDerecha = 569.5;
@@ -220,10 +295,10 @@ export async function descargarOficioRegistro(item, convocatoria) {
     const diaMes2 = fin ? `${fin.dia} de ${MESES[fin.mes - 1]}` : '';
 
     const CUERPO = { top: 275, izquierda: 56.7, derecha: 555, tam: 10.5, interlineado: 15 };
-    const cursoTexto = normalizarTexto(item.curso);
-    const dirigidoATexto = normalizarTexto(item.dirigido_a);
-    const objetivoTexto = normalizarTexto(item.objetivo);
-    const lugarTexto = normalizarTexto(item.lugar || 'ITD');
+    const cursoTexto = normalizarDesdeMayusculas(item.curso);
+    const dirigidoATexto = normalizarDesdeMayusculas(item.dirigido_a);
+    const objetivoTexto = normalizarObjetivo(item.objetivo);
+    const lugarTexto = normalizarDesdeMayusculas(item.lugar || 'ITD');
     const modalidadTexto = item.modalidad || 'Presencial';
 
     const segmentos = [
@@ -259,6 +334,7 @@ export async function descargarOficioRegistro(item, convocatoria) {
     descargarBytes(bytes, `Oficio_registro_${oficioNoCompleto.replace('/', '-')}.pdf`);
   } catch (error) {
     console.error('❌ Error al generar Oficio de Registro:', error);
+    if (item?.retornarBytes) throw error;
     alert('No se pudo generar el oficio: ' + error.message);
   }
 }
