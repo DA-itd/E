@@ -118,9 +118,9 @@ export default function PreregistroCurso({ docente, onSalir }) {
   const [preregistroSeleccionado, setPreregistroSeleccionado] = useState(null);
   const [evaluacionesExistentes, setEvaluacionesExistentes] = useState({});
 
-  // Estado para formatos descargables
+  // Estado para formatos descargables (visible por defecto para que el docente los ubique fácil)
   const [formatosDescargables, setFormatosDescargables] = useState([]);
-  const [mostrarFormatos, setMostrarFormatos] = useState(false);
+  const [mostrarFormatos, setMostrarFormatos] = useState(true);
 
   // Estado real de PDFs existentes en Storage por preregistro_id y estado de subida rápida en tarjeta
   const [archivosPorPreregistro, setArchivosPorPreregistro] = useState({});
@@ -861,18 +861,20 @@ export default function PreregistroCurso({ docente, onSalir }) {
             }
           }}
           disabled={!convocatoria && convocatoriasExtemporaneas.length === 0}
-          className={`shrink-0 rounded-xl px-5 py-3.5 text-sm font-bold shadow-md transition-all flex items-center justify-center gap-2.5 cursor-pointer transform hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-40 disabled:cursor-not-allowed ${
+          className={`shrink-0 rounded-lg px-5 py-3.5 text-sm font-bold shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer transform hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-40 disabled:cursor-not-allowed ${
             formAbierto
               ? 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-300'
-              : 'bg-gradient-to-r from-[#1B396A] via-[#21437d] to-[#781834] text-white hover:from-[#152e55] hover:to-[#5e1329] hover:shadow-lg border border-white/20'
+              : 'bg-red-600 hover:bg-red-700 text-white font-bold hover:shadow-lg border-2 border-red-700'
           }`}
         >
-          <span className="text-base">{formAbierto ? '✕' : '✨'}</span>
-          <span>
-            {formAbierto
-              ? (editandoItem ? 'Cancelar edición' : 'Cancelar propuesta')
-              : '➕ Proponer nuevo curso'}
-          </span>
+          {formAbierto ? (
+            <>
+              <span className="text-base font-bold">✕</span>
+              <span className="font-bold">{editandoItem ? 'Cancelar edición' : 'Cancelar propuesta'}</span>
+            </>
+          ) : (
+            <span className="font-bold tracking-wide text-white">+ Proponer Nuevo Curso</span>
+          )}
         </button>
       </div>
 
@@ -957,39 +959,40 @@ export default function PreregistroCurso({ docente, onSalir }) {
         </div>
       )}
 
-      {/* SECCIÓN DISCRETA Y PLEGABLE: FORMATOS EN BLANCO (SOLO SI LE FALTAN AL DOCENTE) */}
+      {/* SECCIÓN DESTACADA: FORMATOS Y PLANTILLAS EN BLANCO PARA DESCARGA */}
       {formatosDescargables.length > 0 && (
-        <div className="mb-6 rounded-xl border border-slate-200/80 bg-slate-50/60 transition-all">
+        <div className="mb-6 rounded-xl border-2 border-amber-400 bg-gradient-to-r from-amber-50 via-yellow-50/90 to-amber-50 shadow-sm transition-all overflow-hidden">
           <button
             type="button"
             onClick={() => setMostrarFormatos(!mostrarFormatos)}
-            className="w-full p-3 sm:px-4 sm:py-3 flex items-center justify-between text-left cursor-pointer group hover:bg-slate-100/60 rounded-xl transition-colors"
+            className="w-full p-3.5 sm:px-5 sm:py-3.5 flex items-center justify-between text-left cursor-pointer group hover:bg-amber-100/60 transition-colors"
           >
-            <div className="flex items-center gap-2.5">
-              <span className="text-base">📁</span>
+            <div className="flex items-start sm:items-center gap-3">
+              <span className="text-2xl shrink-0">📥</span>
               <div>
-                <p className="text-xs font-bold text-slate-700 group-hover:text-itd-navy transition-colors">
-                  ¿Te falta el formato de CVU o Ficha Técnica? (Plantillas descargables en blanco)
+                <p className="text-sm font-bold text-amber-950 flex flex-wrap items-center gap-2">
+                  <span>Descarga aquí los Formatos y Plantillas (CVU y Ficha Técnica)</span>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500 text-white shadow-2xs">
+                    Plantillas en blanco ({formatosDescargables.length})
+                  </span>
                 </p>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  {mostrarFormatos
-                    ? 'Haz clic para ocultar formatos'
-                    : 'Si te falta el formato de CVU o Ficha, aquí puedes descargarlos y guardarlos como PDF para que hagas tu carga al sistema.'}
+                <p className="text-xs text-amber-900/90 mt-0.5 font-medium">
+                  ¿Te falta el formato de CVU o Ficha Técnica? Descárgalos aquí, llénalos y guárdalos en PDF antes de subir tu propuesta.
                 </p>
               </div>
             </div>
-            <span className="text-[11px] font-semibold text-slate-500 group-hover:text-itd-navy px-2.5 py-1 bg-white rounded-lg border border-slate-200 shadow-2xs shrink-0 ml-2">
+            <span className="text-xs font-bold text-amber-950 px-3 py-1.5 bg-white rounded-lg border border-amber-300 shadow-2xs shrink-0 ml-2 group-hover:bg-amber-100">
               {mostrarFormatos ? '▲ Ocultar' : '▼ Ver plantillas'}
             </span>
           </button>
 
           {mostrarFormatos && (
-            <div className="px-4 pb-4 pt-1 border-t border-slate-200/70 space-y-3">
-              <div className="p-2.5 rounded-lg bg-blue-50/80 border border-blue-200/60 text-xs text-blue-900 leading-relaxed">
-                ℹ️ <strong>Instrucciones:</strong> Si te falta el formato de CVU o Ficha Técnica, aquí puedes descargarlos y guardarlos como PDF para que hagas tu carga al sistema. Una vez que tengas listos tus 2 PDFs, presiona el botón principal <strong>"➕ Proponer nuevo curso"</strong>.
+            <div className="px-4 sm:px-5 pb-4 pt-3 border-t border-amber-300/70 bg-white/75 space-y-3">
+              <div className="p-2.5 rounded-lg bg-purple-50 border border-purple-200 text-xs text-purple-950 leading-relaxed">
+                ℹ️ <strong>Pasos:</strong> Descarga el formato que necesites, complétalo y guárdalo en <strong>PDF</strong>. Cuando tengas listos tus 2 PDFs, presiona el botón rojo <strong>"+ Proponer Nuevo Curso"</strong>.
               </div>
 
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2.5">
                 {formatosDescargables.map((f) => {
                   const nombreMinusculas = f.name.toLowerCase();
                   const esRequerido = nombreMinusculas.includes('cvu') || nombreMinusculas.includes('ficha');
@@ -998,17 +1001,17 @@ export default function PreregistroCurso({ docente, onSalir }) {
                       key={f.name}
                       type="button"
                       onClick={() => descargarFormatoOPlantilla(f.name)}
-                      className={`text-xs px-3 py-1.5 rounded-lg border shadow-2xs flex items-center gap-2 transition-all cursor-pointer ${
+                      className={`text-xs px-3.5 py-2 rounded-lg border-2 shadow-xs flex items-center gap-2 transition-all cursor-pointer ${
                         esRequerido
-                          ? 'bg-white border-blue-300 text-blue-800 hover:bg-blue-50 font-bold'
-                          : 'bg-white/90 border-slate-200 text-slate-600 hover:bg-slate-100 font-medium'
+                          ? 'bg-purple-800 border-purple-900 text-white hover:bg-purple-900 font-bold'
+                          : 'bg-white border-amber-300 text-amber-950 hover:bg-amber-50 font-semibold'
                       }`}
                       title={`Descargar ${f.name}`}
                     >
-                      <span>📄</span>
+                      <span>⬇️</span>
                       <span>{f.name}</span>
                       {esRequerido && (
-                        <span className="text-[9px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded font-bold uppercase tracking-wider">
+                        <span className="text-[9px] bg-amber-400 text-purple-950 px-1.5 py-0.5 rounded font-extrabold uppercase tracking-wider">
                           Requerido
                         </span>
                       )}
