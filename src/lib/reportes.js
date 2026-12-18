@@ -3,30 +3,199 @@ import { supabase } from './supabaseClient.js'
 import { formatearRangoFechas, formatearHora } from './formatoFechas.js'
 
 // ---------------------------------------------------------------
-// Determina el rango de fechas (mes exacto) según el periodo elegido.
-// Los 4 trimestres de capacitación institucional TecNM / ITD
-export const MESES_TRIMESTRE = { 1: 1, 2: 6, 3: 8, 4: 10 }
-export const NOMBRE_MES = { 1: 'ENERO', 6: 'JUNIO', 8: 'AGOSTO', 10: 'OCTUBRE' }
+// Periodos oficiales institucionales TecNM / ITD: únicamente 3 al año
+//   1 = ENERO  (incluye extemporáneos de Septiembre - Diciembre del año calendario previo)
+//   2 = JUNIO  (incluye extemporáneos de Febrero - Mayo del mismo año)
+//   3 = AGOSTO (incluye extemporáneos de Julio del mismo año)
+export const MESES_TRIMESTRE = { 1: 1, 2: 6, 3: 8 }
+export const NOMBRE_MES = { 1: 'ENERO', 6: 'JUNIO', 8: 'AGOSTO' }
+export const NOMBRE_PERIODO_OFICIAL = { 1: 'ENERO', 2: 'JUNIO', 3: 'AGOSTO' }
 export const MESES_HASTA_TRIMESTRE = {
   1: [1],
   2: [1, 6],
   3: [1, 6, 8],
-  4: [1, 6, 8, 10],
 }
-const NOMBRES_MESES_TRIMESTRE = {
-  1: ['ENERO', 'FEBRERO', 'MARZO'],
-  2: ['ABRIL', 'MAYO', 'JUNIO'],
-  3: ['JULIO', 'AGOSTO', 'SEPTIEMBRE'],
-  4: ['OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'],
+const NOMBRES_MESES_PERIODO = {
+  1: ['ENERO'],
+  2: ['FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO'],
+  3: ['JULIO', 'AGOSTO'],
 }
-const RANGOS_TRIMESTRE_MES = {
-  1: { iniMes: 1, finMes: 3 },
-  2: { iniMes: 4, finMes: 6 },
-  3: { iniMes: 7, finMes: 9 },
-  4: { iniMes: 10, finMes: 12 },
-}
+const MESES_EXTEMP_ANIO_PREVIO_ENERO = ['SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE']
 const TOP_CURSOS_DEMANDADOS = 10
 const TOP_DEPARTAMENTOS = 15
+
+const MAPA_MESES_TEXTO = [
+  ['ENERO', 1],
+  ['FEBRERO', 2],
+  ['MARZO', 3],
+  ['ABRIL', 4],
+  ['MAYO', 5],
+  ['JUNIO', 6],
+  ['JULIO', 7],
+  ['AGOSTO', 8],
+  ['SEPTIEMBRE', 9],
+  ['OCTUBRE', 10],
+  ['NOVIEMBRE', 11],
+  ['DICIEMBRE', 12],
+]
+
+export function extraerAnioDeFolio(folio = '') {
+  const m = String(folio || '').trim().match(/-(20\d{2})(?:-|$)/)
+  return m ? Number(m[1]) : null
+}
+
+/**
+ * Mapea un mes calendario (1..12) + su año calendario al periodo oficial inmediato:
+ *  - Ene (1)       -> Periodo 1 (ENERO) del mismo año
+ *  - Feb..Jun (2-6)-> Periodo 2 (JUNIO) del mismo año (Feb-May extemporáneos)
+ *  - Jul..Ago (7-8)-> Periodo 3 (AGOSTO) del mismo año (Jul extemporáneo)
+ *  - Sep..Dic (9-12)-> Periodo 1 (ENERO) del año siguiente (Sep-Dic extemporáneos)
+ */
+export function mapearMesCalendarioAPeriodoOficial(mes, anioCalendario) {
+  const m = Number(mes)
+  const a = Number(anioCalendario)
+  if (!m || m < 1 || m > 12 || !a) return null
+
+  if (m === 1) {
+    return { periodoOficial: 1, clavePeriodo: 'ENERO', anioOficial: a, esExtemporaneo: false }
+  }
+  if (m >= 2 && m <= 6) {
+    return { periodoOficial: 2, clavePeriodo: 'JUNIO', anioOficial: a, esExtemporaneo: m < 6 }
+  }
+  if (m >= 7 && m <= 8) {
+    return { periodoOficial: 3, clavePeriodo: 'AGOSTO', anioOficial: a, esExtemporaneo: m < 8 }
+  }
+  // Septiembre a Diciembre -> Periodo inmediato: ENERO del año siguiente
+  return { periodoOficial: 1, clavePeriodo: 'ENERO', anioOficial: a + 1, esExtemporaneo: true }
+}
+
+function extraerMesYAnioDeTextoFecha(fechaTexto = '') {
+  const txt = normalizar(fechaTexto || '')
+  if (!txt) return { mes: null, anio: null }
+
+  let mes = null
+  let menorIdx = Infinity
+  for (const [nombre, num] of MAPA_MESES_TEXTO) {
+    const idx = txt.indexOf(nombre)
+    if (idx !== -1 && idx < menorIdx) {
+      menorIdx = idx
+      mes = num
+    }
+  }
+
+  const mAnio = txt.match(/\b(20\d{2})\b/)
+  const anio = mAnio ? Number(mAnio[1]) : null
+  return { mes, anio }
+}
+
+function periodoDesdeConvocatoria(conv = null) {
+  if (!conv) return null
+  const convAnio = Number(conv.anio) || null
+  const convMes = Number(conv.mes) || null
+  const nom = normalizar(conv.nombre || '')
+
+  let periodo = null
+  if (nom.includes('ENERO') || convMes === 1) periodo = 1
+  else if (nom.includes('JUNIO') || convMes === 6) periodo = 2
+  else if (nom.includes('AGOSTO') || convMes === 8) periodo = 3
+  else if (convMes && convAnio) {
+    const mapeado = mapearMesCalendarioAPeriodoOficial(convMes, convAnio)
+    if (mapeado) return { ...mapeado, esExtemporaneo: nom.includes('EXTEMP') || mapeado.esExtemporaneo }
+  }
+
+  if (convAnio && periodo) {
+    return {
+      periodoOficial: periodo,
+      clavePeriodo: NOMBRE_PERIODO_OFICIAL[periodo],
+      anioOficial: convAnio,
+      esExtemporaneo: nom.includes('EXTEMP'),
+    }
+  }
+  return null
+}
+
+/**
+ * Determina el año y periodo oficial ITD (1=ENERO, 2=JUNIO, 3=AGOSTO) para un curso activo.
+ */
+export function clasificarPeriodoOficialCurso(cur = {}, conv = null) {
+  const fechaIso = String(cur?.fecha_inicio || cur?.fecha_fin || '').trim()
+  if (/^\d{4}-\d{2}/.test(fechaIso)) {
+    const anioCal = Number(fechaIso.slice(0, 4))
+    const mesCal = Number(fechaIso.slice(5, 7))
+    const mapeado = mapearMesCalendarioAPeriodoOficial(mesCal, anioCal)
+    if (mapeado) return mapeado
+  }
+
+  const desdeConv = periodoDesdeConvocatoria(conv || cur?.convocatorias)
+  if (desdeConv) return desdeConv
+
+  const folioAnio = extraerAnioDeFolio(cur?.folio)
+  const { mes: mesTxt } = extraerMesYAnioDeTextoFecha(`${cur?.semana || ''} ${cur?.nombre || ''}`)
+  if (mesTxt && folioAnio) {
+    const mapeado = mapearMesCalendarioAPeriodoOficial(mesTxt, mesTxt >= 9 ? folioAnio - 1 : folioAnio)
+    if (mapeado) return mapeado
+  }
+
+  return {
+    periodoOficial: null,
+    clavePeriodo: null,
+    anioOficial: folioAnio || null,
+    esExtemporaneo: false,
+  }
+}
+
+/**
+ * Determina año y periodo oficial ITD para un registro de inscripciones_historial.
+ */
+export function clasificarPeriodoOficialHistorico(h = {}, cur = {}) {
+  const fechaIso = String(cur?.fecha_inicio || cur?.fecha_fin || h?.fecha_inicio || '').trim()
+  if (/^\d{4}-\d{2}/.test(fechaIso)) {
+    const anioCal = Number(fechaIso.slice(0, 4))
+    const mesCal = Number(fechaIso.slice(5, 7))
+    const mapeado = mapearMesCalendarioAPeriodoOficial(mesCal, anioCal)
+    if (mapeado) return mapeado
+  }
+
+  const { mes: mesTxt, anio: anioTxt } = extraerMesYAnioDeTextoFecha(h?.fecha_curso_texto || '')
+  const folioAnio = extraerAnioDeFolio(h?.folio_curso || cur?.folio)
+  const anioBaseHist = Number(h?.anio) || null
+
+  if (mesTxt) {
+    if (anioTxt) {
+      const mapeado = mapearMesCalendarioAPeriodoOficial(mesTxt, anioTxt)
+      if (mapeado) return mapeado
+    }
+    if (mesTxt >= 9) {
+      // Si el folio ya trae el año oficial (ej. 2026 o 2027) no incrementamos dos veces
+      if (folioAnio && (!anioBaseHist || folioAnio >= anioBaseHist)) {
+        return {
+          periodoOficial: 1,
+          clavePeriodo: 'ENERO',
+          anioOficial: folioAnio,
+          esExtemporaneo: true,
+        }
+      }
+      return {
+        periodoOficial: 1,
+        clavePeriodo: 'ENERO',
+        anioOficial: anioBaseHist ? anioBaseHist + 1 : null,
+        esExtemporaneo: true,
+      }
+    }
+    const anioCal = anioBaseHist || folioAnio
+    if (anioCal) {
+      const mapeado = mapearMesCalendarioAPeriodoOficial(mesTxt, anioCal)
+      if (mapeado) return mapeado
+    }
+  }
+
+  return {
+    periodoOficial: null,
+    clavePeriodo: null,
+    anioOficial: anioBaseHist || folioAnio || null,
+    esExtemporaneo: false,
+  }
+}
 
 export function rangoDelMes(anio, mes) {
   const anioNum = Number(anio) || new Date().getFullYear()
@@ -50,27 +219,51 @@ export function rangoDelMes(anio, mes) {
 
 function rangoDelTrimestre(anio, trimestre) {
   const t = Number(trimestre) || 1
-  const cfg = RANGOS_TRIMESTRE_MES[t] || RANGOS_TRIMESTRE_MES[1]
-  const { inicio } = rangoDelMes(anio, cfg.iniMes)
-  const { fin } = rangoDelMes(anio, cfg.finMes)
-  return { inicio, fin, mesesNombres: NOMBRES_MESES_TRIMESTRE[t] || [] }
+  if (t === 1) {
+    // Periodo 1 (ENERO): incluye extemporáneos de Sep-Dic del año previo + Enero del año seleccionado
+    return {
+      inicio: `${anio - 1}-09-01`,
+      fin: `${anio}-01-31`,
+      mesesNombres: NOMBRES_MESES_PERIODO[1],
+    }
+  }
+  if (t === 2) {
+    // Periodo 2 (JUNIO): incluye extemporáneos de Feb-May + Junio del año seleccionado
+    return {
+      inicio: `${anio}-02-01`,
+      fin: `${anio}-06-30`,
+      mesesNombres: NOMBRES_MESES_PERIODO[2],
+    }
+  }
+  if (t === 3) {
+    // Periodo 3 (AGOSTO): incluye extemporáneo de Julio + Agosto del año seleccionado
+    return {
+      inicio: `${anio}-07-01`,
+      fin: `${anio}-08-31`,
+      mesesNombres: NOMBRES_MESES_PERIODO[3],
+    }
+  }
+  // Cualquier valor >= 4 (compatibilidad legada) equivale al ciclo completo de 3 periodos
+  return {
+    inicio: `${anio - 1}-09-01`,
+    fin: `${anio}-08-31`,
+    mesesNombres: [...NOMBRES_MESES_PERIODO[1], ...NOMBRES_MESES_PERIODO[2], ...NOMBRES_MESES_PERIODO[3]],
+  }
 }
 
-// "Actual" = el trimestre más reciente cuyo mes ya inició respecto a hoy.
+// "Actual" = el periodo oficial en curso (1=Enero, 2=Junio, 3=Agosto),
+// considerando que Sep-Dic ya alimentan el Periodo Enero del siguiente año.
 export function trimestreActual() {
   const hoy = new Date()
   const anio = hoy.getFullYear()
   const mesHoy = hoy.getMonth() + 1
-  const mesesOrden = [
-    { t: 4, mes: 10 },
-    { t: 3, mes: 8 },
-    { t: 2, mes: 6 },
-    { t: 1, mes: 1 },
-  ]
-  for (const item of mesesOrden) {
-    if (mesHoy >= item.mes) return { anio, mes: item.mes, trimestre: item.t }
+  const actual = mapearMesCalendarioAPeriodoOficial(mesHoy, anio)
+  const periodo = actual?.periodoOficial || 1
+  return {
+    anio: actual?.anioOficial || anio,
+    mes: MESES_TRIMESTRE[periodo] || 1,
+    trimestre: periodo,
   }
-  return { anio: anio - 1, mes: 10, trimestre: 4 }
 }
 
 /**
@@ -81,39 +274,44 @@ export function calcularRango(periodo = {}) {
 
   if (periodo?.tipo === 'anio') {
     return {
-      inicio: `${anioBase}-01-01`,
-      fin: `${anioBase}-12-31`,
+      inicio: `${anioBase - 1}-09-01`,
+      fin: `${anioBase}-08-31`,
       anio: anioBase,
       mes: undefined,
-      trimestre: 4,
+      trimestre: 3,
+      periodosIncluidos: [1, 2, 3],
       esAcumulado: true,
     }
   }
 
   if (periodo?.tipo === 'acumulado' || periodo?.tipo === 'acumulado_trimestre') {
-    const t = Number(periodo?.trimestre) || 4
-    if (t >= 4) {
+    const t = Math.min(Number(periodo?.trimestre) || 3, 3)
+    if (t >= 3) {
       return {
-        inicio: `${anioBase}-01-01`,
-        fin: `${anioBase}-12-31`,
+        inicio: `${anioBase - 1}-09-01`,
+        fin: `${anioBase}-08-31`,
         anio: anioBase,
         mes: undefined,
-        trimestre: t,
+        trimestre: 3,
+        periodosIncluidos: [1, 2, 3],
         esAcumulado: true,
-        trimestreAcumulado: t,
+        trimestreAcumulado: 3,
       }
     }
     const { fin } = rangoDelTrimestre(anioBase, t)
     const mesesNombres = []
+    const periodosIncluidos = []
     for (let i = 1; i <= t; i++) {
-      mesesNombres.push(...(NOMBRES_MESES_TRIMESTRE[i] || []))
+      mesesNombres.push(...(NOMBRES_MESES_PERIODO[i] || []))
+      periodosIncluidos.push(i)
     }
     return {
-      inicio: `${anioBase}-01-01`,
+      inicio: `${anioBase - 1}-09-01`,
       fin,
       anio: anioBase,
       trimestre: t,
       mesesNombres,
+      periodosIncluidos,
       esAcumulado: true,
       trimestreAcumulado: t,
     }
@@ -130,20 +328,35 @@ export function calcularRango(periodo = {}) {
       mes: actual.mes,
       trimestre: actual.trimestre,
       mesesNombres,
+      periodosIncluidos: [actual.trimestre],
       esAcumulado: false,
     }
   }
 
-  const t = Number(periodo?.trimestre) || 1
-  const mes = MESES_TRIMESTRE[t] || 1
-  const { inicio, fin, mesesNombres } = rangoDelTrimestre(anioBase, t)
+  const tRaw = Number(periodo?.trimestre) || 1
+  if (tRaw >= 4) {
+    // Compatibilidad legada con reportes/bitácora antiguos de "4° Trimestre":
+    // Sep-Dic ahora pertenece al Periodo Enero de (anioBase + 1); si se consulta como legacy 4, tratamos como todo el ciclo
+    return {
+      inicio: `${anioBase - 1}-09-01`,
+      fin: `${anioBase}-08-31`,
+      anio: anioBase,
+      mes: undefined,
+      trimestre: 3,
+      periodosIncluidos: [1, 2, 3],
+      esAcumulado: true,
+    }
+  }
+  const mes = MESES_TRIMESTRE[tRaw] || 1
+  const { inicio, fin, mesesNombres } = rangoDelTrimestre(anioBase, tRaw)
   return {
     inicio,
     fin,
     anio: anioBase,
     mes,
-    trimestre: t,
+    trimestre: tRaw,
     mesesNombres,
+    periodosIncluidos: [tRaw],
     esAcumulado: false,
   }
 }
@@ -385,7 +598,15 @@ function resolverDeptoOferenteHistorico(h, cur, mapas, deptoMayoritarioMap) {
 }
 
 export async function calcularReporte(periodo) {
-  const { inicio, fin, anio, trimestre, esAcumulado, mesesNombres, trimestreAcumulado } = calcularRango(periodo)
+  const {
+    inicio,
+    fin,
+    anio,
+    trimestre,
+    esAcumulado,
+    trimestreAcumulado,
+    periodosIncluidos = [1, 2, 3],
+  } = calcularRango(periodo)
 
   // Palabras clave por categoría (habilidades_digitales / salud_emocional).
   let palabrasPorCategoria = { habilidades_digitales: [], salud_emocional: [] }
@@ -406,23 +627,27 @@ export async function calcularReporte(periodo) {
     return (palabrasPorCategoria[categoria] || []).some((palabra) => n.includes(palabra))
   }
 
-  // Catálogos de docentes, cursos y preregistros (para nivel, dedupe y departamento oferente)
+  // Catálogos de docentes, cursos, convocatorias y preregistros
   let docentesData = []
   let cursosData = []
   let preregData = []
+  let convocatoriasData = []
   try {
-    const [resDoc, resCur, resPre] = await Promise.all([
+    const [resDoc, resCur, resPre, resConv] = await Promise.all([
       supabase.from('docentes').select('*'),
-      supabase.from('cursos').select('id, folio, nombre, tipo, fecha_inicio, departamento'),
+      supabase.from('cursos').select('id, folio, nombre, tipo, fecha_inicio, fecha_fin, departamento, convocatoria_id, semana'),
       supabase.from('preregistros').select('folio, nombre_curso, dirigido_a'),
+      supabase.from('convocatorias').select('id, nombre, anio, mes, fecha_inicio'),
     ])
     docentesData = resDoc.data || []
     cursosData = resCur.data || []
     preregData = resPre.data || []
+    convocatoriasData = resConv.data || []
   } catch (e) {
     console.warn('Catálogos no disponibles desde Supabase:', e)
   }
 
+  const convPorId = new Map((convocatoriasData || []).map((c) => [c.id, c]))
   const docPorId = new Map(docentesData.map((d) => [d.id, d]))
   const docPorEmail = new Map(
     docentesData
@@ -469,7 +694,9 @@ export async function calcularReporte(periodo) {
     return todos
   }
 
-  // --- Fuente 1: inscripciones activas del ciclo actual ---
+  const periodosPermitidosSet = new Set(periodosIncluidos)
+
+  // --- Fuente 1: inscripciones activas (filtradas por periodo oficial ITD, incluyendo extemp. del año previo) ---
   let inscripcionesActuales = []
   try {
     const queryActuales = supabase
@@ -480,25 +707,32 @@ export async function calcularReporte(periodo) {
         folio_personal,
         asistencia_aprobada,
         docentes ( curp, email, genero, nivel, departamento, nombre_completo ),
-        cursos!inner ( id, folio, nombre, tipo, fecha_inicio, departamento )
+        cursos!inner ( id, folio, nombre, tipo, fecha_inicio, fecha_fin, departamento, convocatoria_id, semana )
       `)
       .eq('estado', 'activo')
-      .gte('cursos.fecha_inicio', inicio)
-      .lte('cursos.fecha_inicio', fin)
 
-    inscripcionesActuales = await traerTodosLosRegistros(queryActuales)
+    const todasActivas = await traerTodosLosRegistros(queryActuales)
+    inscripcionesActuales = todasActivas.filter((fila) => {
+      const cur = fila.cursos || mapasCursos.cursoPorId.get(fila.curso_id) || {}
+      const conv = cur.convocatoria_id ? convPorId.get(cur.convocatoria_id) : null
+      const info = clasificarPeriodoOficialCurso(cur, conv)
+      if (info.anioOficial !== anio) return false
+      if (info.periodoOficial && !periodosPermitidosSet.has(info.periodoOficial)) return false
+      if (!info.periodoOficial && !esAcumulado) return false
+      return true
+    })
   } catch (err) {
     console.warn('Consulta inscripciones actuales omitida:', err)
   }
 
-  // --- Fuente 2: histórico 2022-2026 ---
+  // --- Fuente 2: histórico 2022-2026 (incluye año previo por extemporáneos Sep-Dic) ---
   let todosHistActivos = []
   let historico = []
   try {
     const queryHistorico = supabase
       .from('inscripciones_historial')
       .select('*')
-      .eq('anio', anio)
+      .in('anio', [anio - 1, anio])
 
     const todosHist = await traerTodosLosRegistros(queryHistorico)
     todosHistActivos = todosHist.filter((h) => {
@@ -506,9 +740,15 @@ export async function calcularReporte(periodo) {
       return estadoNorm !== 'cancelado' && estadoNorm !== 'baja'
     })
     historico = todosHistActivos.filter((h) => {
-      if (mesesNombres && mesesNombres.length > 0) {
+      const cur = buscarCursoHistorico(h, mapasCursos)
+      const info = clasificarPeriodoOficialHistorico(h, cur)
+      if (info.anioOficial !== anio) return false
+      if (info.periodoOficial && !periodosPermitidosSet.has(info.periodoOficial)) return false
+      if (!info.periodoOficial && !esAcumulado) {
         const txt = normalizar(h.fecha_curso_texto || '')
-        return mesesNombres.some((nom) => txt.includes(nom))
+        const mesesCheck = periodosIncluidos.flatMap((p) => NOMBRES_MESES_PERIODO[p] || [])
+        if (periodosPermitidosSet.has(1)) mesesCheck.push(...MESES_EXTEMP_ANIO_PREVIO_ENERO)
+        return mesesCheck.some((nom) => txt.includes(nom))
       }
       return true
     })
@@ -525,12 +765,14 @@ export async function calcularReporte(periodo) {
   for (const fila of inscripcionesActuales || []) {
     const doc = fila.docentes || docPorId.get(fila.docente_id) || {}
     const cur = fila.cursos || mapasCursos.cursoPorId.get(fila.curso_id) || {}
+    const conv = cur.convocatoria_id ? convPorId.get(cur.convocatoria_id) : null
+    const infoPer = clasificarPeriodoOficialCurso(cur, conv)
     const emailKey = (doc.email || '').toLowerCase().trim()
     const nombre = doc.nombre_completo || ''
     const curp = doc.curp || ''
     const folioCurso = cur.folio || (cur.id ? `C-${cur.id}` : 'S/F')
     const cursoNombre = cur.nombre || ''
-    const anioFila = cur.fecha_inicio ? Number(String(cur.fecha_inicio).slice(0, 4)) : anio
+    const anioFila = infoPer.anioOficial || (cur.fecha_inicio ? Number(String(cur.fecha_inicio).slice(0, 4)) : anio)
 
     const claveDedupe = claveDedupeInscripcion({
       curp,
@@ -571,6 +813,7 @@ export async function calcularReporte(periodo) {
       docPorId.get(fila.docente_id) ||
       {}
     const cur = buscarCursoHistorico(fila, mapasCursos)
+    const infoPer = clasificarPeriodoOficialHistorico(fila, cur)
 
     const emailKey = emailNorm || (doc.email || '').toLowerCase().trim()
     const nombre = fila.nombre_completo || doc.nombre_completo || ''
@@ -578,7 +821,7 @@ export async function calcularReporte(periodo) {
     const cursoNombre = fila.curso || cur?.nombre || ''
     const folioCurso =
       fila.folio_curso || cur?.folio || (cursoNombre ? `H-${cursoNombre.substring(0, 10)}` : 'S/F')
-    const anioFila = fila.anio || anio
+    const anioFila = infoPer.anioOficial || fila.anio || anio
 
     const claveDedupe = claveDedupeInscripcion({
       curp,
@@ -777,7 +1020,7 @@ export async function calcularReporte(periodo) {
 
   reporte.esAcumulado = Boolean(esAcumulado)
   reporte.modalidad = esAcumulado ? 'acumulado' : 'trimestre'
-  reporte.trimestre = periodo?.trimestre || trimestre || trimestreAcumulado || 4
+  reporte.trimestre = trimestre || trimestreAcumulado || periodo?.trimestre || 3
   reporte.trimestreAcumulado = trimestreAcumulado
 
   // 14 Indicadores requeridos para el Oficio Oficial Institucional TecNM / ITD
@@ -924,20 +1167,18 @@ function construirHorarioCurso(cur, fallbackHorario = '') {
   return ''
 }
 
-function inferirTrimestreDesdeFechaOTexto(fechaIso = '', fechaTexto = '') {
+function inferirPeriodoOficialDesdeFechaOTexto(fechaIso = '', fechaTexto = '') {
   const f = String(fechaIso || '').trim()
   if (/^\d{4}-\d{2}/.test(f)) {
+    const anio = Number(f.slice(0, 4))
     const mes = Number(f.slice(5, 7))
-    if (mes >= 1 && mes <= 3) return 1
-    if (mes >= 4 && mes <= 6) return 2
-    if (mes >= 7 && mes <= 9) return 3
-    if (mes >= 10 && mes <= 12) return 4
+    const info = mapearMesCalendarioAPeriodoOficial(mes, anio)
+    return info ? info.periodoOficial : null
   }
-  const txt = normalizar(fechaTexto || '')
-  if (txt) {
-    for (const [t, nombres] of Object.entries(NOMBRES_MESES_TRIMESTRE)) {
-      if (nombres.some((nom) => txt.includes(nom))) return Number(t)
-    }
+  const { mes } = extraerMesYAnioDeTextoFecha(fechaTexto || '')
+  if (mes) {
+    const info = mapearMesCalendarioAPeriodoOficial(mes, 2026)
+    return info ? info.periodoOficial : null
   }
   return null
 }
@@ -963,7 +1204,7 @@ async function traerTodosPaginado(consultaBase) {
 
 /**
  * Obtiene catálogos únicos de cursos, folios de curso y departamentos
- * para llenar los selectores del Reporte Personalizado según año/trimestre/departamento oferente.
+ * para llenar los selectores del Reporte Personalizado según año/periodo oficial/departamento oferente.
  */
 export async function obtenerCatalogoFiltrosReporte({
   anio = 'todos',
@@ -973,21 +1214,23 @@ export async function obtenerCatalogoFiltrosReporte({
   const anioNum = anio !== 'todos' ? Number(anio) : null
   const periodoNum = periodo !== 'todos' ? Number(periodo) : null
 
-  const [{ data: cursosData }, { data: preregData }, histRows] = await Promise.all([
-    supabase.from('cursos').select('id, folio, nombre, fecha_inicio, departamento'),
+  const [{ data: cursosData }, { data: preregData }, { data: convocatoriasData }, histRows] = await Promise.all([
+    supabase.from('cursos').select('id, folio, nombre, fecha_inicio, fecha_fin, departamento, convocatoria_id, semana'),
     supabase.from('preregistros').select('folio, nombre_curso, dirigido_a'),
+    supabase.from('convocatorias').select('id, nombre, anio, mes, fecha_inicio'),
     traerTodosPaginado(
       anioNum
         ? supabase
             .from('inscripciones_historial')
             .select('*')
-            .eq('anio', anioNum)
+            .in('anio', [anioNum - 1, anioNum])
         : supabase
             .from('inscripciones_historial')
             .select('*')
     ),
   ])
 
+  const convPorId = new Map((convocatoriasData || []).map((c) => [c.id, c]))
   const mapas = construirMapasCursosYPreregistros(cursosData || [], preregData || [])
   const deptoMayoritarioMap = calcularDeptoMayoritarioHistorico(histRows || [])
 
@@ -996,11 +1239,11 @@ export async function obtenerCatalogoFiltrosReporte({
   const deptosSet = new Set(CATALOGO_DEPARTAMENTOS_ITD)
 
   for (const c of cursosData || []) {
-    if (anioNum && c.fecha_inicio && Number(String(c.fecha_inicio).slice(0, 4)) !== anioNum) continue
-    if (periodoNum) {
-      const t = inferirTrimestreDesdeFechaOTexto(c.fecha_inicio, '')
-      if (t !== periodoNum) continue
-    }
+    const conv = c.convocatoria_id ? convPorId.get(c.convocatoria_id) : null
+    const info = clasificarPeriodoOficialCurso(c, conv)
+    if (anioNum && info.anioOficial !== anioNum) continue
+    if (periodoNum && info.periodoOficial !== periodoNum) continue
+
     const deptoOferente = canonizarDepartamento(c.departamento || 'Sin especificar')
     if (c.departamento) deptosSet.add(deptoOferente)
     if (departamento && deptoOferente !== departamento) continue
@@ -1012,11 +1255,11 @@ export async function obtenerCatalogoFiltrosReporte({
   }
 
   for (const h of histRows || []) {
-    if (periodoNum) {
-      const t = inferirTrimestreDesdeFechaOTexto('', h.fecha_curso_texto)
-      if (t !== periodoNum) continue
-    }
     const cur = buscarCursoHistorico(h, mapas)
+    const info = clasificarPeriodoOficialHistorico(h, cur)
+    if (anioNum && info.anioOficial !== anioNum) continue
+    if (periodoNum && info.periodoOficial !== periodoNum) continue
+
     const deptoOferente = resolverDeptoOferenteHistorico(h, cur, mapas, deptoMayoritarioMap)
     if (deptoOferente && deptoOferente !== 'Sin especificar') deptosSet.add(deptoOferente)
     if (departamento && deptoOferente !== departamento) continue
@@ -1038,8 +1281,9 @@ export async function obtenerCatalogoFiltrosReporte({
 
 /**
  * Obtiene el padrón de personal inscrito con todos los campos,
- * filtrable por año, periodo (trimestre 1-4 o 'todos'), departamento ('participante' | 'oferente'),
- * curso y folio.
+ * filtrable por año oficial, periodo oficial (1=Enero, 2=Junio, 3=Agosto o 'todos'),
+ * departamento ('participante' | 'oferente'), curso y folio.
+ * Incluye cursos extemporáneos en su periodo oficial inmediato (ej. Nov-Dic 2026 -> Enero 2027).
  */
 export async function obtenerPadronInscritos({
   anio = 'todos',
@@ -1050,13 +1294,15 @@ export async function obtenerPadronInscritos({
   folioCurso = '',
   incluirCancelados = true,
 } = {}) {
-  // Catálogos completos para enriquecer datos faltantes en registros históricos
-  const [{ data: docentesData }, { data: cursosData }, { data: preregData }] = await Promise.all([
+  // Catálogos completos para enriquecer datos faltantes en registros históricos y resolver convocatorias
+  const [{ data: docentesData }, { data: cursosData }, { data: preregData }, { data: convocatoriasData }] = await Promise.all([
     supabase.from('docentes').select('*'),
     supabase.from('cursos').select('*'),
     supabase.from('preregistros').select('folio, nombre_curso, dirigido_a'),
+    supabase.from('convocatorias').select('id, nombre, anio, mes, fecha_inicio'),
   ])
 
+  const convPorId = new Map((convocatoriasData || []).map((c) => [c.id, c]))
   const docPorId = new Map((docentesData || []).map((d) => [d.id, d]))
   const docPorEmail = new Map(
     (docentesData || [])
@@ -1072,14 +1318,8 @@ export async function obtenerPadronInscritos({
 
   const anioNum = anio !== 'todos' ? Number(anio) : null
   const periodoNum = periodo !== 'todos' ? Number(periodo) : null
-  let rango = null
-  if (anioNum) {
-    rango = periodoNum
-      ? calcularRango({ tipo: 'trimestre', anio: anioNum, trimestre: periodoNum })
-      : calcularRango({ tipo: 'anio', anio: anioNum })
-  }
 
-  // 1. Inscripciones actuales
+  // 1. Inscripciones actuales (se filtra por año/periodo oficial en JS para incluir extemporáneos Sep-Dic del año previo)
   let qAct = supabase
     .from('inscripciones')
     .select('*, docentes(*), cursos!inner(*)')
@@ -1087,24 +1327,17 @@ export async function obtenerPadronInscritos({
   if (!incluirCancelados) {
     qAct = qAct.eq('estado', 'activo')
   }
-  if (rango) {
-    qAct = qAct
-      .gte('cursos.fecha_inicio', rango.inicio)
-      .lte('cursos.fecha_inicio', rango.fin)
-  }
 
   const actuales = await traerTodosPaginado(qAct)
 
-  // 2. Inscripciones históricas
+  // 2. Inscripciones históricas (incluye anioNum - 1 por extemporáneos Sep-Dic)
   let qHist = supabase.from('inscripciones_historial').select('*')
   if (anioNum) {
-    qHist = qHist.eq('anio', anioNum)
+    qHist = qHist.in('anio', [anioNum - 1, anioNum])
   }
 
   const historicas = await traerTodosPaginado(qHist)
   const deptoMayoritarioMap = calcularDeptoMayoritarioHistorico(historicas || [])
-  const rangoMesesCfg = periodoNum ? (RANGOS_TRIMESTRE_MES[periodoNum] || null) : null
-  const nombresMesesPeriodo = periodoNum ? (NOMBRES_MESES_TRIMESTRE[periodoNum] || []) : []
 
   const filas = []
   const clavesVistas = new Set()
@@ -1112,11 +1345,11 @@ export async function obtenerPadronInscritos({
   for (const r of actuales) {
     const doc = r.docentes || docPorId.get(r.docente_id) || {}
     const cur = r.cursos || mapasCursos.cursoPorId.get(r.curso_id) || {}
+    const conv = cur.convocatoria_id ? convPorId.get(cur.convocatoria_id) : null
+    const infoPer = clasificarPeriodoOficialCurso(cur, conv)
 
-    if (!anioNum && rangoMesesCfg && cur.fecha_inicio) {
-      const mesCurso = Number(String(cur.fecha_inicio).slice(5, 7))
-      if (mesCurso < rangoMesesCfg.iniMes || mesCurso > rangoMesesCfg.finMes) continue
-    }
+    if (anioNum && infoPer.anioOficial !== anioNum) continue
+    if (periodoNum && infoPer.periodoOficial !== periodoNum) continue
 
     const estadoActual = String(r.estado || 'activo').toLowerCase().trim()
     const estadoGrupoActual =
@@ -1124,8 +1357,8 @@ export async function obtenerPadronInscritos({
     const deptoCanon = canonizarDepartamento(
       doc.departamento || cur.departamento || 'Sin especificar'
     )
-    const anioFila = cur.fecha_inicio ? Number(String(cur.fecha_inicio).slice(0, 4)) : ''
-    const trimestreFila = inferirTrimestreDesdeFechaOTexto(cur.fecha_inicio, '')
+    const anioFila = infoPer.anioOficial || (cur.fecha_inicio ? Number(String(cur.fecha_inicio).slice(0, 4)) : '')
+    const trimestreFila = infoPer.periodoOficial || inferirPeriodoOficialDesdeFechaOTexto(cur.fecha_inicio, '')
     const idCursoActual = cur.folio || cur.id || r.curso_id || ''
     const cursoActual = cur.nombre || ''
     const curpActual = (doc.curp || '').toUpperCase()
@@ -1159,6 +1392,8 @@ export async function obtenerPadronInscritos({
       Curso: cursoActual,
       Anio: anioFila,
       Trimestre: trimestreFila,
+      PeriodoOficial: infoPer.clavePeriodo || (trimestreFila ? NOMBRE_PERIODO_OFICIAL[trimestreFila] || '' : ''),
+      EsExtemporaneo: Boolean(infoPer.esExtemporaneo),
       FechaCurso: construirFechaCurso(cur),
       Lugar: cur.lugar || '',
       Horario: construirHorarioCurso(cur),
@@ -1188,18 +1423,17 @@ export async function obtenerPadronInscritos({
       docPorId.get(h.docente_id) ||
       {}
     const cur = buscarCursoHistorico(h, mapasCursos)
+    const infoPer = clasificarPeriodoOficialHistorico(h, cur)
 
-    if (nombresMesesPeriodo.length > 0) {
-      const txtCurso = normalizar(h.fecha_curso_texto || '')
-      if (!nombresMesesPeriodo.some((nom) => txtCurso.includes(nom))) continue
-    }
+    if (anioNum && infoPer.anioOficial !== anioNum) continue
+    if (periodoNum && infoPer.periodoOficial !== periodoNum) continue
 
     const deptoCanon = canonizarDepartamento(
       h.departamento || doc.departamento || cur.departamento || 'Sin especificar'
     )
     const deptoOferenteCanon = resolverDeptoOferenteHistorico(h, cur, mapasCursos, deptoMayoritarioMap)
-    const anioFila = h.anio || (cur.fecha_inicio ? Number(String(cur.fecha_inicio).slice(0, 4)) : '')
-    const trimestreFila = inferirTrimestreDesdeFechaOTexto(cur.fecha_inicio, h.fecha_curso_texto)
+    const anioFila = infoPer.anioOficial || h.anio || (cur.fecha_inicio ? Number(String(cur.fecha_inicio).slice(0, 4)) : '')
+    const trimestreFila = infoPer.periodoOficial || inferirPeriodoOficialDesdeFechaOTexto(cur.fecha_inicio, h.fecha_curso_texto)
     const asistenciaHist =
       estadoHist === 'cancelado' || estadoHist === 'baja'
         ? 'Cancelado'
@@ -1242,6 +1476,8 @@ export async function obtenerPadronInscritos({
       Curso: cursoHist,
       Anio: anioFila,
       Trimestre: trimestreFila,
+      PeriodoOficial: infoPer.clavePeriodo || (trimestreFila ? NOMBRE_PERIODO_OFICIAL[trimestreFila] || '' : ''),
+      EsExtemporaneo: Boolean(infoPer.esExtemporaneo),
       FechaCurso: construirFechaCurso(cur, h.fecha_curso_texto),
       Lugar: h.lugar || cur.lugar || '',
       Horario: construirHorarioCurso(cur, h.horario),

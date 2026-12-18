@@ -2,6 +2,11 @@
 import { useEffect, useState, useMemo } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import { descargarConstancia } from '../lib/constancias'
+import {
+  clasificarPeriodoOficialCurso,
+  clasificarPeriodoOficialHistorico,
+  extraerAnioDeFolio,
+} from '../lib/reportes'
 import * as XLSX from 'xlsx'
 import JSZip from 'jszip'
 import { saveAs } from 'file-saver'
@@ -30,46 +35,40 @@ function limpiarNombre(texto) {
     .replace(/\s+/g, '_')
 }
 
-// Extrae el año (ej. 2026, 2025, 2024...)
-function deducirAnio(fila) {
-  // 1. Del folio personal (ej. TNM-054-40-2026-10 o TNM-054-40-2022-01)
-  const matchFolio = (fila.codigo || '').match(/-(20\d\d)-/)
-  if (matchFolio) return parseInt(matchFolio[1], 10)
-
-  const matchFolioFin = (fila.codigo || '').match(/-(20\d\d)$/)
-  if (matchFolioFin) return parseInt(matchFolioFin[1], 10)
-
-  // 2. De las fechas de inicio o fin
-  if (fila.fechaInicio && fila.fechaInicio.length >= 4) {
-    const anio = parseInt(fila.fechaInicio.slice(0, 4), 10)
-    if (!isNaN(anio) && anio >= 2000 && anio <= 2050) return anio
-  }
-  if (fila.fechaFin && fila.fechaFin.length >= 4) {
-    const anio = parseInt(fila.fechaFin.slice(0, 4), 10)
-    if (!isNaN(anio) && anio >= 2000 && anio <= 2050) return anio
+// Clasifica año oficial y periodo oficial ITD (1=Enero, 2=Junio, 3=Agosto)
+// tomando en cuenta extemporáneos (Feb-May -> Junio, Jul -> Agosto, Sep-Dic -> Enero año siguiente)
+function deducirAnioYPeriodo(fila, conv = null) {
+  if (fila.fechaInicio || fila.fechaFin) {
+    const info = clasificarPeriodoOficialCurso(
+      { fecha_inicio: fila.fechaInicio, fecha_fin: fila.fechaFin, folio: fila.codigo, nombre: fila.curso },
+      conv
+    )
+    if (info.anioOficial && info.periodoOficial) {
+      return { anio: info.anioOficial, periodo: info.periodoOficial }
+    }
   }
 
-  // 3. Del texto del curso
+  const anioFolio = extraerAnioDeFolio(fila.codigo)
   const matchCurso = (fila.curso || '').match(/\b(20\d\d)\b/)
-  if (matchCurso) return parseInt(matchCurso[1], 10)
+  const anio = anioFolio || (matchCurso ? parseInt(matchCurso[1], 10) : new Date().getFullYear())
 
-  return 2026
-}
-
-// Deduce el cuatrimestre / periodo (1: Ene-Abr, 2: May-Ago, 3: Sep-Dic)
-function deducirPeriodo(fila) {
-  if (fila.fechaInicio && fila.fechaInicio.length >= 7) {
-    const mes = parseInt(fila.fechaInicio.slice(5, 7), 10)
-    if (mes >= 1 && mes <= 4) return 1
-    if (mes >= 5 && mes <= 8) return 2
-    if (mes >= 9 && mes <= 12) return 3
-  }
   const texto = `${fila.curso || ''} ${fila.codigo || ''}`.toUpperCase()
-  if (texto.includes('ENERO') || texto.includes('ENE')) return 1
-  if (texto.includes('JUNIO') || texto.includes('JUN') || texto.includes('MAYO')) return 2
-  if (texto.includes('AGOSTO') || texto.includes('AGO') || texto.includes('SEPTIEMBRE')) return 3
+  if (texto.includes('ENERO') || texto.includes('ENE')) return { anio, periodo: 1 }
+  if (texto.includes('JUNIO') || texto.includes('JUN') || texto.includes('MAYO') || texto.includes('ABRIL') || texto.includes('MARZO') || texto.includes('FEBRERO')) {
+    return { anio, periodo: 2 }
+  }
+  if (texto.includes('AGOSTO') || texto.includes('AGO') || texto.includes('JULIO')) {
+    return { anio, periodo: 3 }
+  }
+  if (texto.includes('SEPTIEMBRE') || texto.includes('OCTUBRE') || texto.includes('NOVIEMBRE') || texto.includes('DICIEMBRE')) {
+    return { anio: anioFolio || (anio + 1), periodo: 1 }
+  }
 
-  return 2
+  const infoConv = conv ? clasificarPeriodoOficialCurso({}, conv) : null
+  return {
+    anio: infoConv?.anioOficial || anio,
+    periodo: infoConv?.periodoOficial || 1,
+  }
 }
 
 // Paginación segura para descargar TODOS los registros de Supabase (evitando el límite de 1000)
@@ -132,15 +131,18 @@ export default function AdminReporteRH() {
       const [
         { data: docentesData },
         { data: cursosData },
+        { data: convData },
         inscripcionesActivas,
         inscripcionesHistorial,
       ] = await Promise.all([
         supabase.from('docentes').select('*'),
         supabase.from('cursos').select('*'),
+        supabase.from('convocatorias').select('id, nombre, anio, mes, fecha_inicio'),
         traerTodoPaginado('inscripciones'),
         traerTodoPaginado('inscripciones_historial'),
       ])
 
+      const mapaConvId = new Map((convData || []).map((cv) => [cv.id, cv]))
       const mapaDocentesId = new Map((docentesData || []).map((d) => [d.id, d]))
       const mapaDocentesEmail = new Map(
         (docentesData || []).map((d) => [(d.email || '').toLowerCase().trim(), d])
@@ -196,8 +198,10 @@ export default function AdminReporteRH() {
           rol: 'Participante',
           origen: 'activa',
         }
-        item.anio = deducirAnio(item)
-        item.cuatrimestre = deducirPeriodo(item)
+        const conv = curso?.convocatoria_id ? mapaConvId.get(curso.convocatoria_id) : null
+        const info = deducirAnioYPeriodo(item, conv)
+        item.anio = info.anio
+        item.cuatrimestre = info.periodo
         lista.push(item)
       }
 
@@ -231,8 +235,15 @@ export default function AdminReporteRH() {
           rol: 'Participante',
           origen: 'historial',
         }
-        item.anio = deducirAnio(item)
-        item.cuatrimestre = deducirPeriodo(item)
+        const infoHist = clasificarPeriodoOficialHistorico(h, curso || {})
+        if (infoHist.anioOficial && infoHist.periodoOficial) {
+          item.anio = infoHist.anioOficial
+          item.cuatrimestre = infoHist.periodoOficial
+        } else {
+          const infoFallback = deducirAnioYPeriodo(item)
+          item.anio = infoFallback.anio
+          item.cuatrimestre = infoFallback.periodo
+        }
         lista.push(item)
       }
 
@@ -274,8 +285,10 @@ export default function AdminReporteRH() {
             rol: 'Instructor',
             origen: 'instructor',
           }
-          item.anio = deducirAnio(item)
-          item.cuatrimestre = deducirPeriodo(item)
+          const conv = c.convocatoria_id ? mapaConvId.get(c.convocatoria_id) : null
+          const info = deducirAnioYPeriodo(item, conv)
+          item.anio = info.anio
+          item.cuatrimestre = info.periodo
           lista.push(item)
         }
       }
@@ -296,9 +309,10 @@ export default function AdminReporteRH() {
     }
   }
 
-  // Lista completa de años ordenada (2026, 2025, 2024, 2023, 2022...)
+  // Lista completa de años ordenada (2027, 2026, 2025, 2024, 2023, 2022...)
   const aniosDisponibles = useMemo(() => {
-    const aniosSet = new Set([2026, 2025, 2024, 2023, 2022])
+    const hoyAnio = new Date().getFullYear()
+    const aniosSet = new Set([hoyAnio + 1, hoyAnio, 2026, 2025, 2024, 2023, 2022])
     if (todasLasFilas && todasLasFilas.length > 0) {
       todasLasFilas.forEach((f) => {
         if (f.anio && f.anio >= 2000 && f.anio <= 2050) aniosSet.add(f.anio)
@@ -628,10 +642,10 @@ export default function AdminReporteRH() {
             onChange={(e) => setPeriodoSel(e.target.value)}
             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white font-medium text-slate-800"
           >
-            <option value="todos">Todo el año (Completo)</option>
-            <option value="1">Periodo 1: Enero (Ene - Abr)</option>
-            <option value="2">Periodo 2: Junio (May - Ago)</option>
-            <option value="3">Periodo 3: Agosto (Sep - Dic)</option>
+            <option value="todos">Todo el año (Enero, Junio y Agosto)</option>
+            <option value="1">Periodo 1: Enero (incl. extemp. Sep - Dic año previo)</option>
+            <option value="2">Periodo 2: Junio (incl. extemp. Feb - May)</option>
+            <option value="3">Periodo 3: Agosto (Jul - Ago)</option>
             <option value="rango">Rango de fechas…</option>
           </select>
         </div>

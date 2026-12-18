@@ -194,25 +194,32 @@ export default function AdminReportes() {
   function periodoDesdeRegistro(item) {
     const texto = String(item.periodo || '').toLowerCase()
     const a = Number(item.anio) || Number((texto.match(/(20\d{2})/) || [])[1]) || anio
-    const t = Number(item.trimestre) || Number((texto.match(/(\d)\s*°?\s*trimestre/) || [])[1]) || 4
+    let t = Number(item.trimestre) || Number((texto.match(/(\d)\s*°?\s*(?:trimestre|periodo)/) || [])[1]) || 0
+    if (!t) {
+      if (texto.includes('enero')) t = 1
+      else if (texto.includes('junio')) t = 2
+      else if (texto.includes('agosto')) t = 3
+    }
 
     if (/año\s+completo|acumulado\s+anual/.test(texto)) return { tipo: 'anio', anio: a }
-    if (/anual\s+acumulado/.test(texto)) return { tipo: 'acumulado_trimestre', anio: a, trimestre: 4 }
-    if (/acumulado\s+al/.test(texto)) return { tipo: 'acumulado_trimestre', anio: a, trimestre: t }
+    if (/anual\s+acumulado/.test(texto)) return { tipo: 'acumulado_trimestre', anio: a, trimestre: 3 }
+    if (/acumulado\s+(?:al|a)/.test(texto)) return { tipo: 'acumulado_trimestre', anio: a, trimestre: Math.min(t || 3, 3) }
     if (/periodo\s+actual/.test(texto)) return { tipo: 'actual', anio: a }
-    if (/trimestre/.test(texto)) return { tipo: 'trimestre', anio: a, trimestre: t }
+    if (/trimestre|periodo/.test(texto)) return { tipo: 'trimestre', anio: a, trimestre: Math.min(t || 1, 3) }
     return null
   }
 
   function textoOficioDesdePeriodo(per, datos) {
+    const nombres = { 1: 'Enero', 2: 'Junio', 3: 'Agosto' }
     if (per.tipo === 'anio') return `Año Completo ${per.anio}`
     if (per.tipo === 'acumulado_trimestre') {
-      return per.trimestre >= 4
+      const tAcum = Math.min(per.trimestre || 3, 3)
+      return tAcum >= 3
         ? `Periodo Anual Acumulado ${per.anio}`
-        : `Periodo Acumulado al ${per.trimestre}° Trimestre ${per.anio}`
+        : `Periodo Acumulado a ${nombres[tAcum] || `${tAcum}° Periodo`} ${per.anio}`
     }
-    const t = per.trimestre || datos?.trimestre || 4
-    return `${t}° Trimestre ${per.anio}`
+    const t = Math.min(per.trimestre || datos?.trimestre || 3, 3)
+    return `Periodo ${nombres[t] || t} ${per.anio}`
   }
 
   async function regenerarOficioDeRegistro(item, formato, clave) {
@@ -314,10 +321,10 @@ export default function AdminReportes() {
         : tipoElegido === 'anio'
         ? { tipo: 'anio', anio }
         : tipoElegido === 'acumulado' || tipoElegido === 'acumulado_trimestre'
-        ? { tipo: 'acumulado_trimestre', anio, trimestre: trimestre || 4 }
+        ? { tipo: 'acumulado_trimestre', anio, trimestre: Math.min(trimestre || 3, 3) }
         : tipoElegido === 'actual'
         ? { tipo: 'actual' }
-        : { tipo: 'trimestre', anio, trimestre: trimestre || 1 }
+        : { tipo: 'trimestre', anio, trimestre: Math.min(trimestre || 1, 3) }
 
       const datos = await calcularReporte(periodo)
       setReporte(datos)
@@ -407,7 +414,11 @@ export default function AdminReportes() {
       doc,
       'Base de Personal Inscrito',
       [
-        `Año: ${padronAnio === 'todos' ? 'Todos' : padronAnio} · Periodo: ${padronPeriodo === 'todos' ? 'Todo el año' : `Trimestre ${padronPeriodo}`}`,
+        `Año: ${padronAnio === 'todos' ? 'Todos' : padronAnio} · Periodo: ${
+          padronPeriodo === 'todos'
+            ? 'Todo el año (Enero, Junio, Agosto)'
+            : `Periodo ${NOMBRES_TRIMESTRE[padronPeriodo] || padronPeriodo}`
+        }`,
         `Departamento: ${padronDepto || 'Todos los departamentos'} · Total: ${padronFiltrado.length} registros`,
       ],
       padronAnio !== 'todos' ? Number(padronAnio) : undefined
@@ -533,7 +544,9 @@ export default function AdminReportes() {
           Trimestre: r.Trimestre || null,
           FechaCurso: r.FechaCurso || '',
           PeriodoTexto: r.Trimestre
-            ? `Trimestre ${r.Trimestre}${r.FechaCurso ? ` · ${r.FechaCurso}` : ''}`
+            ? `${NOMBRES_TRIMESTRE[r.Trimestre] || `Periodo ${r.Trimestre}`}${r.EsExtemporaneo ? ' (Extemp.)' : ''}${
+                r.FechaCurso ? ` · ${r.FechaCurso}` : ''
+              }`
             : r.FechaCurso || '—',
           Departamento:
             r.DepartamentoOferente && r.DepartamentoOferente !== 'Sin especificar'
@@ -640,13 +653,15 @@ export default function AdminReportes() {
     if (colsCfg.periodo) {
       cols.push({
         id: 'periodo',
-        label: 'Periodo / Trimestre',
+        label: 'Periodo oficial',
         wch: 34,
         widthMm: 44,
         valor: (r) =>
           r.PeriodoTexto ||
           (r.Trimestre
-            ? `Trimestre ${r.Trimestre}${r.FechaCurso ? ` · ${r.FechaCurso}` : ''}`
+            ? `${NOMBRES_TRIMESTRE[r.Trimestre] || `Periodo ${r.Trimestre}`}${r.EsExtemporaneo ? ' (Extemp.)' : ''}${
+                r.FechaCurso ? ` · ${r.FechaCurso}` : ''
+              }`
             : r.FechaCurso || '—'),
       })
     }
@@ -724,7 +739,10 @@ export default function AdminReportes() {
   function etiquetaFiltrosPers() {
     return {
       anio: persAnio === 'todos' ? 'Todos los años' : persAnio,
-      trimestre: persTrimestre === 'todos' ? 'Todos los trimestres' : `${persTrimestre}° Trimestre`,
+      trimestre:
+        persTrimestre === 'todos'
+          ? 'Todos los periodos'
+          : `Periodo ${NOMBRES_TRIMESTRE[persTrimestre] || persTrimestre}`,
       curso: persCurso || 'Todos los cursos',
       folio: persFolioCurso || 'Todos los folios',
       depto: persDepto || 'Todos los departamentos',
@@ -797,7 +815,7 @@ export default function AdminReportes() {
           ? 'REPORTE PERSONALIZADO DE CAPACITACIÓN DOCENTE (POR PARTICIPANTE) · ITD'
           : 'REPORTE DE CURSOS DE CAPACITACIÓN DOCENTE · ITD',
       ],
-      [`Año: ${f.anio}`, `Trimestre: ${f.trimestre}`, `Departamento: ${f.depto}`, `Tipo: ${f.tipo}`],
+      [`Año: ${f.anio}`, `Periodo: ${f.trimestre}`, `Departamento: ${f.depto}`, `Tipo: ${f.tipo}`],
       [
         `Curso: ${f.curso}`,
         `Folio curso: ${f.folio}`,
@@ -843,7 +861,7 @@ export default function AdminReportes() {
     const usableWidth = (usarHorizontal ? 279.4 : 215.9) - 28
 
     const subtitulos = [
-      `Año: ${f.anio} · Trimestre: ${f.trimestre} · Departamento: ${f.depto} · Tipo: ${f.tipo}`,
+      `Año: ${f.anio} · Periodo: ${f.trimestre} · Departamento: ${f.depto} · Tipo: ${f.tipo}`,
     ]
     if (persCurso || persFolioCurso) {
       subtitulos.push(`Curso: ${f.curso} · Folio curso: ${f.folio}`)
@@ -940,28 +958,30 @@ export default function AdminReportes() {
     ]
   }
 
-  const NOMBRES_TRIMESTRE = { 1: 'Enero', 2: 'Junio', 3: 'Agosto', 4: 'Octubre - Diciembre' }
+  const NOMBRES_TRIMESTRE = { 1: 'Enero', 2: 'Junio', 3: 'Agosto' }
 
   function tituloPeriodo() {
-    const t = reporte?.trimestre || trimestre || 4
+    const t = Math.min(reporte?.trimestre || trimestre || 3, 3)
+    const nomPer = NOMBRES_TRIMESTRE[t] || `Periodo ${t}`
     const esAcum = tipoPeriodo === 'anio' || tipoPeriodo === 'acumulado' || tipoPeriodo === 'acumulado_trimestre' || Boolean(reporte?.esAcumulado)
-    if (tipoPeriodo === 'anio') return `Reporte Acumulado Anual ${anio}`
+    if (tipoPeriodo === 'anio') return `Reporte Acumulado Anual ${anio} (Enero, Junio y Agosto)`
     if (esAcum) {
-      return t >= 4
-        ? `Reporte Acumulado Anual ${anio} (1°T al 4°T)`
-        : `Reporte Acumulado al ${t}° Trimestre ${anio} (1°T al ${t}°T)`
+      return t >= 3
+        ? `Reporte Acumulado Anual ${anio} (Enero, Junio y Agosto)`
+        : `Reporte Acumulado a ${nomPer} ${anio}`
     }
-    if (tipoPeriodo === 'actual') return `Periodo actual (${NOMBRES_TRIMESTRE[t] || '4°T'} ${reporte?.rango?.inicio?.slice(0, 4) || anio})`
-    return `Trimestre ${t} (${NOMBRES_TRIMESTRE[t] || 'Actual'}) ${anio}`
+    if (tipoPeriodo === 'actual') return `Periodo actual (${nomPer} ${reporte?.rango?.fin?.slice(0, 4) || anio})`
+    return `Periodo ${nomPer} ${anio}`
   }
 
   function periodoTextoOficio() {
-    const t = reporte?.trimestre || trimestre || 4
+    const t = Math.min(reporte?.trimestre || trimestre || 3, 3)
+    const nomPer = NOMBRES_TRIMESTRE[t] || `${t}° Periodo`
     if (tipoPeriodo === 'anio') return `el Año Completo ${anio}`
     if (tipoPeriodo === 'acumulado' || Boolean(reporte?.esAcumulado)) {
-      return t >= 4 ? `el Periodo Anual Acumulado ${anio}` : `el Periodo Acumulado al ${t}° Trimestre ${anio}`
+      return t >= 3 ? `el Periodo Anual Acumulado ${anio}` : `el Periodo Acumulado a ${nomPer} ${anio}`
     }
-    return `el ${t}° Trimestre ${reporte?.rango?.inicio?.slice(0, 4) || anio}`
+    return `el Periodo ${nomPer} ${reporte?.rango?.fin?.slice(0, 4) || anio}`
   }
 
   async function descargarOficioWord() {
@@ -987,7 +1007,7 @@ export default function AdminReportes() {
       tipo: 'Formato .DOC (Word)',
       periodo: periodoTextoOficio(),
       anio,
-      trimestre: reporte?.trimestre || trimestre || 4,
+      trimestre: Math.min(reporte?.trimestre || trimestre || 3, 3),
       totalInscripciones: ind.totalRegistros || 0,
       totalHoras: 40,
       porcentajeAprobacion: ind.coberturaPorcentaje || 100,
@@ -1022,7 +1042,7 @@ export default function AdminReportes() {
       tipo: 'Formato Oficial PDF',
       periodo: periodoTextoOficio(),
       anio,
-      trimestre: reporte?.trimestre || trimestre || 4,
+      trimestre: Math.min(reporte?.trimestre || trimestre || 3, 3),
       totalInscripciones: ind.totalRegistros || 0,
       totalHoras: 40,
       porcentajeAprobacion: ind.coberturaPorcentaje || 100,
@@ -1308,7 +1328,7 @@ export default function AdminReportes() {
                   🎛️ Constructor de Reporte Personalizado
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Combina libremente Año, Trimestre, Departamento que ofrece el curso, Tipo, Curso o Folio para previsualizar e imprimir en PDF o Excel.
+                  Combina libremente Año, Periodo oficial (Enero, Junio, Agosto), Departamento que ofrece el curso, Tipo, Curso o Folio para previsualizar e imprimir en PDF o Excel.
                 </p>
               </div>
               {persCatalogoCargando && (
@@ -1337,7 +1357,7 @@ export default function AdminReportes() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Trimestre</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Periodo oficial</label>
                 <select
                   value={persTrimestre}
                   onChange={(e) => {
@@ -1348,11 +1368,10 @@ export default function AdminReportes() {
                   }}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
                 >
-                  <option value="todos">Todos los trimestres</option>
-                  <option value="1">Trimestre 1 (Ene - Mar)</option>
-                  <option value="2">Trimestre 2 (Abr - Jun)</option>
-                  <option value="3">Trimestre 3 (Jul - Sep)</option>
-                  <option value="4">Trimestre 4 (Oct - Dic)</option>
+                  <option value="todos">Todos los periodos (Enero, Junio, Agosto)</option>
+                  <option value="1">Periodo Enero (incl. extemp. Sep - Dic año previo)</option>
+                  <option value="2">Periodo Junio (incl. extemp. Feb - May)</option>
+                  <option value="3">Periodo Agosto (Jul - Ago)</option>
                 </select>
               </div>
 
@@ -1453,7 +1472,7 @@ export default function AdminReportes() {
                   { key: 'folioCurso', label: 'ID / Folio del curso' },
                   { key: 'curso', label: 'Nombre del curso' },
                   { key: 'anio', label: 'Año' },
-                  { key: 'periodo', label: 'Periodo / Trimestre' },
+                  { key: 'periodo', label: 'Periodo oficial' },
                   { key: 'tipoCurso', label: 'Tipo (Docente / Profesional)' },
                   { key: 'totalParticipantes', label: 'Número de inscritos por curso' },
                   { key: 'departamento', label: 'Departamento' },
@@ -1533,7 +1552,7 @@ export default function AdminReportes() {
           {persFilas === null && !persCargando ? (
             <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 p-10 text-center space-y-1.5">
               <p className="text-sm font-semibold text-slate-700">
-                Selecciona cualquier combinación de Año, Trimestre, Curso, Folio o Departamento
+                Selecciona cualquier combinación de Año, Periodo oficial, Curso, Folio o Departamento
               </p>
               <p className="text-xs text-slate-500">
                 Por defecto muestra solo la lista de <strong>Cursos</strong> (sin nombres de docentes). Presiona <strong>Generar vista previa</strong> o descarga directo en <strong>PDF</strong> / <strong>Excel</strong>.
@@ -1631,7 +1650,7 @@ export default function AdminReportes() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Periodo</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Periodo oficial</label>
                 <select
                   value={padronPeriodo}
                   onChange={(e) => {
@@ -1640,11 +1659,10 @@ export default function AdminReportes() {
                   }}
                   className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
                 >
-                  <option value="todos">Todo el año</option>
-                  <option value="1">Trimestre 1 (Ene - Mar)</option>
-                  <option value="2">Trimestre 2 (Abr - Jun)</option>
-                  <option value="3">Trimestre 3 (Jul - Sep)</option>
-                  <option value="4">Trimestre 4 (Oct - Dic)</option>
+                  <option value="todos">Todo el año (Enero, Junio y Agosto)</option>
+                  <option value="1">Periodo Enero (incl. extemp. Sep - Dic año previo)</option>
+                  <option value="2">Periodo Junio (incl. extemp. Feb - May)</option>
+                  <option value="3">Periodo Agosto (Jul - Ago)</option>
                 </select>
               </div>
 
@@ -1788,17 +1806,23 @@ export default function AdminReportes() {
               <select
                 value={tipoPeriodo}
                 onChange={(e) => {
-                  setTipoPeriodo(e.target.value)
+                  const val = e.target.value
+                  setTipoPeriodo(val)
+                  if (val === 'acumulado' && (!trimestre || trimestre > 3)) {
+                    setTrimestre(3)
+                  } else if (val === 'trimestre' && (!trimestre || trimestre > 3)) {
+                    setTrimestre(1)
+                  }
                   setReporte(null)
                   setErrorMsg('')
                 }}
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-2xs focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
               >
                 <option value="">-- Selecciona un periodo --</option>
-                <option value="trimestre">Por Trimestre (individual)</option>
-                <option value="acumulado">Acumulado al Trimestre</option>
-                <option value="anio">Acumulado Anual (Año completo)</option>
-                <option value="actual">Trimestre actual en curso</option>
+                <option value="trimestre">Por Periodo oficial (Enero / Junio / Agosto)</option>
+                <option value="acumulado">Acumulado al Periodo</option>
+                <option value="anio">Acumulado Anual (3 periodos oficiales)</option>
+                <option value="actual">Periodo actual en curso</option>
               </select>
             </div>
 
@@ -1822,19 +1846,18 @@ export default function AdminReportes() {
 
             {tipoPeriodo === 'trimestre' && (
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Trimestre específico</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Periodo oficial</label>
                 <select
-                  value={trimestre}
+                  value={Math.min(trimestre || 1, 3)}
                   onChange={(e) => {
                     setTrimestre(Number(e.target.value))
                     setReporte(null)
                   }}
                   className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-2xs focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
                 >
-                  <option value={1}>Trimestre 1 (Enero - Marzo)</option>
-                  <option value={2}>Trimestre 2 (Abril - Junio)</option>
-                  <option value={3}>Trimestre 3 (Julio - Septiembre)</option>
-                  <option value={4}>Trimestre 4 (Octubre - Diciembre)</option>
+                  <option value={1}>Periodo 1: Enero (incl. extemp. Sep - Dic año previo)</option>
+                  <option value={2}>Periodo 2: Junio (incl. extemp. Feb - May)</option>
+                  <option value={3}>Periodo 3: Agosto (Jul - Ago)</option>
                 </select>
               </div>
             )}
@@ -1843,17 +1866,16 @@ export default function AdminReportes() {
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Corte Acumulado</label>
                 <select
-                  value={trimestre}
+                  value={Math.min(trimestre || 3, 3)}
                   onChange={(e) => {
                     setTrimestre(Number(e.target.value))
                     setReporte(null)
                   }}
                   className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-2xs focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
                 >
-                  <option value={1}>Acumulado al 1° Trimestre (Enero - Marzo)</option>
-                  <option value={2}>Acumulado al 2° Trimestre (Enero a Junio)</option>
-                  <option value={3}>Acumulado al 3° Trimestre (Enero a Septiembre)</option>
-                  <option value={4}>Acumulado al 4° Trimestre / Anual (Todo el año)</option>
+                  <option value={1}>Acumulado a Periodo Enero</option>
+                  <option value={2}>Acumulado a Periodo Junio (Enero + Junio)</option>
+                  <option value={3}>Acumulado Anual (Enero, Junio y Agosto)</option>
                 </select>
               </div>
             )}
