@@ -1,18 +1,13 @@
 // src/components/EvidenciasDrivePanel.jsx
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  asegurarSubcarpetaPeriodo,
-  buscarArchivoExistenteEnCarpeta,
   construirNombreArchivoEvidencia,
-  EVIDENCIAS_ROOT_FOLDER_URL,
-  enviarEvidenciaAPapeleraDrive,
-  googleDriveSignIn,
-  googleDriveSignOut,
+  eliminarEvidencia,
   listarEvidenciasCurso,
+  obtenerEvidenciaBlob,
   resolverNombreCarpetaPeriodo,
   resolverPrefijoFolio,
-  subirArchivoEvidenciaDrive,
-  subscribeDriveAuth,
+  subirArchivoEvidencia,
   validarArchivoEvidencia,
 } from '../lib/driveEvidencias';
 
@@ -26,7 +21,12 @@ function formatearTamano(bytesStr) {
 function esImagen(file) {
   const mime = String(file?.mimeType || '').toLowerCase();
   const nombre = String(file?.name || '').toLowerCase();
-  return mime.startsWith('image/') || nombre.endsWith('.jpg') || nombre.endsWith('.jpeg') || nombre.endsWith('.png');
+  return (
+    mime.startsWith('image/') ||
+    nombre.endsWith('.jpg') ||
+    nombre.endsWith('.jpeg') ||
+    nombre.endsWith('.png')
+  );
 }
 
 export default function EvidenciasDrivePanel({
@@ -35,27 +35,19 @@ export default function EvidenciasDrivePanel({
   convocatoria = null,
   compact = false,
 }) {
-  const [authState, setAuthState] = useState({
-    isCheckingAuth: true,
-    needsAuth: true,
-    user: null,
-    accessToken: null,
-  });
-  const [conectando, setConectando] = useState(false);
-  const [authNotice, setAuthNotice] = useState('');
-
-  const [cargandoArchivos, setCargandoArchivos] = useState(false);
-  const [carpetaInfo, setCarpetaInfo] = useState(null);
+  const [cargando, setCargando] = useState(true);
   const [archivos, setArchivos] = useState([]);
-  const [errorDrive, setErrorDrive] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+  const [relaySinConfigurar, setRelaySinConfigurar] = useState(false);
   const [avisoExito, setAvisoExito] = useState('');
 
   const [subiendo, setSubiendo] = useState(false);
   const [progresoSubida, setProgresoSubida] = useState('');
+  const [abriendoId, setAbriendoId] = useState(null);
   const [eliminandoId, setEliminandoId] = useState(null);
 
-  // Confirmación obligatoria en UI para operaciones destructivas / sobrescritura en Drive
   const [confirmModal, setConfirmModal] = useState(null);
+  const [vistaPrevia, setVistaPrevia] = useState(null); // { blobUrl, mimeType, name }
   const fileInputRef = useRef(null);
 
   const folioPrefijo = useMemo(
@@ -65,48 +57,79 @@ export default function EvidenciasDrivePanel({
 
   const nombreCarpeta = useMemo(
     () => resolverNombreCarpetaPeriodo(item, cursoAsociado, convocatoria),
-    [item?.periodo, item?.folio_asignado, item?.fecha_inicio, cursoAsociado?.folio, cursoAsociado?.semana, cursoAsociado?.fecha_inicio, convocatoria?.anio, convocatoria?.mes, convocatoria?.nombre]
+    [
+      item?.periodo,
+      item?.folio_asignado,
+      item?.fecha_inicio,
+      cursoAsociado?.folio,
+      cursoAsociado?.semana,
+      cursoAsociado?.fecha_inicio,
+      convocatoria?.anio,
+      convocatoria?.mes,
+      convocatoria?.nombre,
+    ]
   );
 
   useEffect(() => {
-    return subscribeDriveAuth((snap) => setAuthState(snap));
-  }, []);
+    let cancelado = false;
+    async function cargarInicial() {
+      if (!item?.id) return;
+      setCargando(true);
+      setErrorMsg('');
+      setRelaySinConfigurar(false);
+      try {
+        const lista = await listarEvidenciasCurso({
+          preregistroId: item.id,
+          folderName: nombreCarpeta,
+          folioPrefix: folioPrefijo,
+        });
+        if (!cancelado) setArchivos(lista);
+      } catch (err) {
+        if (!cancelado) {
+          if (err?.code === 'DRIVE_RELAY_NOT_CONFIGURED') {
+            setRelaySinConfigurar(true);
+          } else {
+            setErrorMsg(err?.message || 'No se pudieron consultar las evidencias.');
+          }
+        }
+      } finally {
+        if (!cancelado) setCargando(false);
+      }
+    }
+    cargarInicial();
+    return () => {
+      cancelado = true;
+    };
+  }, [item?.id, nombreCarpeta, folioPrefijo]);
 
   useEffect(() => {
-    if (!authState.needsAuth && authState.accessToken) {
-      cargarEvidencias(authState.accessToken);
-    } else {
-      setArchivos([]);
-      setCarpetaInfo(null);
-    }
-  }, [authState.needsAuth, authState.accessToken, nombreCarpeta, folioPrefijo]);
+    return () => {
+      if (vistaPrevia?.blobUrl) {
+        URL.revokeObjectURL(vistaPrevia.blobUrl);
+      }
+    };
+  }, [vistaPrevia]);
 
-  async function cargarEvidencias(token = authState.accessToken) {
-    if (!token) return;
-    setCargandoArchivos(true);
-    setErrorDrive('');
+  async function recargarLista() {
+    if (!item?.id) return;
+    setCargando(true);
+    setErrorMsg('');
+    setRelaySinConfigurar(false);
     try {
-      const res = await listarEvidenciasCurso(token, nombreCarpeta, folioPrefijo);
-      setCarpetaInfo(res.carpeta);
-      setArchivos(res.archivos || []);
+      const lista = await listarEvidenciasCurso({
+        preregistroId: item.id,
+        folderName: nombreCarpeta,
+        folioPrefix: folioPrefijo,
+      });
+      setArchivos(lista);
     } catch (err) {
-      setErrorDrive(err?.message || 'No se pudieron consultar las evidencias en Google Drive.');
+      if (err?.code === 'DRIVE_RELAY_NOT_CONFIGURED') {
+        setRelaySinConfigurar(true);
+      } else {
+        setErrorMsg(err?.message || 'No se pudieron consultar las evidencias.');
+      }
     } finally {
-      setCargandoArchivos(false);
-    }
-  }
-
-  async function manejarConectarDrive() {
-    setConectando(true);
-    setAuthNotice('');
-    setErrorDrive('');
-    try {
-      await googleDriveSignIn();
-    } catch (err) {
-      console.error('Error al conectar Google Drive:', err);
-      setAuthNotice('No se pudo conectar con Google Drive. Permite las ventanas emergentes e intenta de nuevo.');
-    } finally {
-      setConectando(false);
+      setCargando(false);
     }
   }
 
@@ -115,90 +138,118 @@ export default function EvidenciasDrivePanel({
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (seleccionados.length === 0) return;
 
-    setErrorDrive('');
+    setErrorMsg('');
     setAvisoExito('');
+    setRelaySinConfigurar(false);
 
     for (const f of seleccionados) {
       const errValidacion = validarArchivoEvidencia(f);
       if (errValidacion) {
-        setErrorDrive(`⚠️ ${errValidacion}`);
+        setErrorMsg(`⚠️ ${errValidacion}`);
         return;
       }
     }
 
-    if (!authState.accessToken) {
-      setErrorDrive('Conecta primero tu cuenta de Google Drive para subir evidencias.');
-      return;
-    }
-
     setSubiendo(true);
-    setProgresoSubida(`Preparando carpeta "${nombreCarpeta}" en Drive…`);
+    const pendientesConfirmar = [];
+    let subidosCount = 0;
 
     try {
-      const carpeta = await asegurarSubcarpetaPeriodo(authState.accessToken, nombreCarpeta);
-      setCarpetaInfo(carpeta);
-
-      const pendientesConfirmar = [];
-      let subidosCount = 0;
-
       for (let i = 0; i < seleccionados.length; i++) {
         const file = seleccionados[i];
-        const nombreFinal = construirNombreArchivoEvidencia(folioPrefijo, file.name);
-        setProgresoSubida(`Verificando (${i + 1}/${seleccionados.length}): ${nombreFinal}`);
+        const nombreEtiqueta = construirNombreArchivoEvidencia(folioPrefijo, file.name);
+        setProgresoSubida(`Subiendo (${i + 1}/${seleccionados.length}): ${nombreEtiqueta}`);
 
-        const existente = await buscarArchivoExistenteEnCarpeta(
-          authState.accessToken,
-          carpeta.id,
-          nombreFinal
-        );
+        const res = await subirArchivoEvidencia({
+          preregistroId: item.id,
+          folderName: nombreCarpeta,
+          folioPrefix: folioPrefijo,
+          file,
+          overwriteExisting: false,
+        });
 
-        if (existente) {
-          pendientesConfirmar.push({ file, nombreFinal, existingId: existente.id, carpeta });
+        if (res.conflict) {
+          pendientesConfirmar.push({
+            file: res.preparedFile,
+            finalName: res.finalName,
+          });
         } else {
-          setProgresoSubida(`Subiendo (${i + 1}/${seleccionados.length}): ${nombreFinal}`);
-          await subirArchivoEvidenciaDrive(authState.accessToken, carpeta.id, file, nombreFinal);
           subidosCount++;
         }
       }
 
       if (subidosCount > 0) {
         setAvisoExito(
-          `✅ Se ${subidosCount === 1 ? 'subió 1 evidencia' : `subieron ${subidosCount} evidencias`} a EVIDENCIAS / ${nombreCarpeta}.`
+          `✅ ${subidosCount === 1 ? 'Evidencia guardada correctamente.' : `${subidosCount} evidencias guardadas correctamente.`}`
         );
-        await cargarEvidencias(authState.accessToken);
+        await recargarLista();
       }
 
       if (pendientesConfirmar.length > 0) {
         setConfirmModal({
           tipo: 'overwrite',
-          carpeta,
           items: pendientesConfirmar,
         });
       }
     } catch (err) {
-      setErrorDrive(err?.message || 'Error al subir evidencias a Google Drive.');
+      if (err?.code === 'DRIVE_RELAY_NOT_CONFIGURED') {
+        setRelaySinConfigurar(true);
+      } else {
+        setErrorMsg(err?.message || 'No se pudieron subir las evidencias.');
+      }
     } finally {
       setSubiendo(false);
       setProgresoSubida('');
     }
   }
 
+  async function abrirVistaPrevia(archivo) {
+    setAbriendoId(archivo.id);
+    setErrorMsg('');
+    try {
+      const res = await obtenerEvidenciaBlob({
+        preregistroId: item.id,
+        fileId: archivo.id,
+        folioPrefix: folioPrefijo,
+      });
+      if (vistaPrevia?.blobUrl) {
+        URL.revokeObjectURL(vistaPrevia.blobUrl);
+      }
+      setVistaPrevia(res);
+    } catch (err) {
+      setErrorMsg(err?.message || 'No se pudo abrir la evidencia.');
+    } finally {
+      setAbriendoId(null);
+    }
+  }
+
+  function cerrarVistaPrevia() {
+    if (vistaPrevia?.blobUrl) {
+      URL.revokeObjectURL(vistaPrevia.blobUrl);
+    }
+    setVistaPrevia(null);
+  }
+
   async function ejecutarConfirmacionModal() {
-    if (!confirmModal || !authState.accessToken) return;
+    if (!confirmModal) return;
     const modalActual = confirmModal;
     setConfirmModal(null);
 
     if (modalActual.tipo === 'delete') {
       const archivo = modalActual.archivo;
       setEliminandoId(archivo.id);
-      setErrorDrive('');
+      setErrorMsg('');
       setAvisoExito('');
       try {
-        await enviarEvidenciaAPapeleraDrive(authState.accessToken, archivo.id);
-        setAvisoExito(`🗑️ "${archivo.name}" enviado a la papelera de Google Drive.`);
-        await cargarEvidencias(authState.accessToken);
+        await eliminarEvidencia({
+          preregistroId: item.id,
+          fileId: archivo.id,
+          folioPrefix: folioPrefijo,
+        });
+        setAvisoExito(`🗑️ Evidencia "${archivo.name}" eliminada.`);
+        await recargarLista();
       } catch (err) {
-        setErrorDrive(err?.message || 'No se pudo eliminar el archivo de Google Drive.');
+        setErrorMsg(err?.message || 'No se pudo eliminar la evidencia.');
       } finally {
         setEliminandoId(null);
       }
@@ -207,25 +258,25 @@ export default function EvidenciasDrivePanel({
 
     if (modalActual.tipo === 'overwrite') {
       setSubiendo(true);
-      setErrorDrive('');
+      setErrorMsg('');
       try {
         for (let i = 0; i < modalActual.items.length; i++) {
-          const { file, nombreFinal, existingId } = modalActual.items[i];
-          setProgresoSubida(`Reemplazando (${i + 1}/${modalActual.items.length}): ${nombreFinal}`);
-          await subirArchivoEvidenciaDrive(
-            authState.accessToken,
-            modalActual.carpeta.id,
+          const { file, finalName } = modalActual.items[i];
+          setProgresoSubida(`Reemplazando (${i + 1}/${modalActual.items.length}): ${finalName}`);
+          await subirArchivoEvidencia({
+            preregistroId: item.id,
+            folderName: nombreCarpeta,
+            folioPrefix: folioPrefijo,
             file,
-            nombreFinal,
-            existingId
-          );
+            overwriteExisting: true,
+          });
         }
         setAvisoExito(
-          `✅ ${modalActual.items.length === 1 ? 'Evidencia reemplazada' : `${modalActual.items.length} evidencias reemplazadas`} en Google Drive.`
+          `✅ ${modalActual.items.length === 1 ? 'Evidencia reemplazada correctamente.' : `${modalActual.items.length} evidencias reemplazadas correctamente.`}`
         );
-        await cargarEvidencias(authState.accessToken);
+        await recargarLista();
       } catch (err) {
-        setErrorDrive(err?.message || 'No se pudo reemplazar el archivo en Google Drive.');
+        setErrorMsg(err?.message || 'No se pudo reemplazar el archivo.');
       } finally {
         setSubiendo(false);
         setProgresoSubida('');
@@ -233,7 +284,7 @@ export default function EvidenciasDrivePanel({
     }
   }
 
-  const carpetaUrl = carpetaInfo?.webViewLink || EVIDENCIAS_ROOT_FOLDER_URL;
+  const hayArchivos = archivos.length > 0;
 
   return (
     <div
@@ -241,7 +292,7 @@ export default function EvidenciasDrivePanel({
         compact ? 'p-3' : 'p-3.5'
       } space-y-2.5`}
     >
-      {/* Encabezado de tarjeta 5 */}
+      {/* Encabezado limpio estilo tarjeta 3 y 4 */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <span className="w-6 h-6 rounded-lg bg-amber-500 text-white flex items-center justify-center text-xs font-black shadow-2xs shrink-0">
@@ -251,201 +302,193 @@ export default function EvidenciasDrivePanel({
             <p className="font-bold text-xs text-slate-800 flex flex-wrap items-center gap-1.5">
               <span>Evidencias del Curso Impartido</span>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
-                Google Drive · PDF / JPG / PNG
+                PDF / JPG / PNG
               </span>
             </p>
             <p className="text-[11px] text-slate-600 mt-0.5">
-              Carpeta: <strong className="text-amber-950">EVIDENCIAS / {nombreCarpeta}</strong> · Prefijo:{' '}
-              <code className="font-mono text-[10px] bg-white px-1.5 py-0.5 rounded border border-amber-200 text-slate-800">
-                {folioPrefijo}_
-              </code>
+              Folio: <code className="font-mono text-[10px] bg-white px-1.5 py-0.5 rounded border border-amber-200 text-slate-800">{folioPrefijo}</code> · Periodo: <strong>{nombreCarpeta}</strong>
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <a
-            href={carpetaUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[11px] font-semibold text-amber-900 bg-white hover:bg-amber-100 border border-amber-300 px-2.5 py-1 rounded-lg transition-colors"
-            title="Abrir carpeta en Google Drive"
-          >
-            📁 Abrir Drive ↗
-          </a>
-          {!authState.needsAuth && authState.user && (
-            <button
-              type="button"
-              onClick={() => googleDriveSignOut()}
-              className="text-[11px] text-slate-500 hover:text-rose-700 underline cursor-pointer"
-              title={`Conectado como ${authState.user.email || 'Google'}`}
-            >
-              Desconectar ({authState.user.email?.split('@')[0]})
-            </button>
-          )}
-        </div>
+        <span
+          className={`text-[10px] font-bold px-2 py-0.5 rounded shrink-0 ${
+            hayArchivos
+              ? 'text-emerald-800 bg-emerald-100 border border-emerald-200'
+              : 'text-amber-800 bg-amber-100 border border-amber-200'
+          }`}
+        >
+          {cargando
+            ? 'Verificando…'
+            : hayArchivos
+              ? `${archivos.length} ${archivos.length === 1 ? 'archivo cargado' : 'archivos cargados'}`
+              : 'Opcional · Sin archivos'}
+        </span>
       </div>
 
-      {/* Estado desconectado: botón oficial Sign in with Google */}
-      {authState.isCheckingAuth ? (
-        <div className="rounded-lg bg-white/80 border border-amber-200/70 p-3 text-xs text-slate-500">
-          Verificando conexión con Google Drive…
+      {relaySinConfigurar && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-950 leading-relaxed">
+          ⚙️ <strong>Servicio de carga pendiente de activación:</strong> el administrador debe configurar{' '}
+          <code className="font-mono text-[11px] bg-white px-1 rounded border border-amber-200">EVIDENCIAS_SCRIPT_URL</code> y{' '}
+          <code className="font-mono text-[11px] bg-white px-1 rounded border border-amber-200">EVIDENCIAS_SCRIPT_TOKEN</code> en las variables del servidor (Vercel / Secrets).
         </div>
-      ) : authState.needsAuth ? (
-        <div className="rounded-lg bg-white border border-amber-200 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <p className="text-xs text-slate-700">
-            Conecta tu cuenta de Google para subir o consultar evidencias (<strong>PDF, JPG o PNG</strong>) directamente en la carpeta compartida <strong>EVIDENCIAS</strong> sin ocupar espacio en Supabase.
-          </p>
+      )}
+
+      {errorMsg && (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800 flex flex-wrap items-center justify-between gap-2">
+          <span>❌ {errorMsg}</span>
           <button
             type="button"
-            onClick={manejarConectarDrive}
-            disabled={conectando}
-            className="shrink-0 inline-flex items-center justify-center gap-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 active:bg-slate-100 px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition cursor-pointer disabled:opacity-60"
+            onClick={recargarLista}
+            className="font-bold underline cursor-pointer"
           >
-            <svg className="w-4 h-4 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
-              <path
-                fill="#EA4335"
-                d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-              />
-              <path
-                fill="#4285F4"
-                d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-              />
-              <path
-                fill="#FBBC05"
-                d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-              />
-              <path
-                fill="#34A853"
-                d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-              />
-            </svg>
-            <span>{conectando ? 'Conectando…' : 'Sign in with Google'}</span>
+            Reintentar
           </button>
         </div>
-      ) : (
-        /* Estado conectado: lista real de archivos en Drive + carga múltiple */
-        <div className="space-y-2.5">
-          {errorDrive && (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800 flex flex-wrap items-center justify-between gap-2">
-              <span>❌ {errorDrive}</span>
-              <button
-                type="button"
-                onClick={() => cargarEvidencias()}
-                className="font-bold underline cursor-pointer"
-              >
-                Reintentar
-              </button>
-            </div>
-          )}
+      )}
 
-          {avisoExito && (
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-xs text-emerald-900 flex items-center justify-between gap-2">
-              <span>{avisoExito}</span>
-              <button
-                type="button"
-                onClick={() => setAvisoExito('')}
-                className="font-bold px-1 cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-          )}
+      {avisoExito && (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-xs text-emerald-900 flex items-center justify-between gap-2">
+          <span>{avisoExito}</span>
+          <button
+            type="button"
+            onClick={() => setAvisoExito('')}
+            className="font-bold px-1 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
-          {cargandoArchivos ? (
-            <div className="space-y-1.5 animate-pulse">
-              <div className="h-8 rounded-lg bg-amber-100/70" />
-              <div className="h-8 rounded-lg bg-amber-100/50 w-4/5" />
-            </div>
-          ) : archivos.length > 0 ? (
-            <div className="space-y-1.5">
-              {archivos.map((file) => (
-                <div
-                  key={file.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-white px-3 py-2 text-xs"
+      {/* Lista de archivos cargados */}
+      {cargando ? (
+        <div className="h-9 rounded-lg bg-amber-100/60 animate-pulse" />
+      ) : hayArchivos ? (
+        <div className="space-y-1.5">
+          {archivos.map((file) => (
+            <div
+              key={file.id}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-white px-3 py-2 text-xs"
+            >
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <span className="shrink-0">{esImagen(file) ? '🖼️' : '📄'}</span>
+                <span className="font-medium text-slate-800 truncate" title={file.name}>
+                  {file.name}
+                </span>
+                {file.size && (
+                  <span className="text-[10px] text-slate-400 shrink-0">
+                    ({formatearTamano(file.size)})
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={abriendoId === file.id}
+                  onClick={() => abrirVistaPrevia(file)}
+                  className="text-[11px] font-semibold text-itd-navy hover:underline px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 cursor-pointer disabled:opacity-50"
                 >
-                  <div className="flex items-center gap-2 min-w-0 flex-1">
-                    <span className="shrink-0">{esImagen(file) ? '🖼️' : '📄'}</span>
-                    <span className="font-medium text-slate-800 truncate" title={file.name}>
-                      {file.name}
-                    </span>
-                    {file.size && (
-                      <span className="text-[10px] text-slate-400 shrink-0">
-                        ({formatearTamano(file.size)})
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {file.webViewLink && (
-                      <a
-                        href={file.webViewLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[11px] font-semibold text-purple-800 hover:underline"
-                      >
-                        Ver en Drive ↗
-                      </a>
-                    )}
-                    <button
-                      type="button"
-                      disabled={eliminandoId === file.id}
-                      onClick={() => setConfirmModal({ tipo: 'delete', archivo: file })}
-                      className="text-[11px] font-semibold text-rose-600 hover:text-rose-800 px-1.5 py-0.5 rounded hover:bg-rose-50 cursor-pointer disabled:opacity-50"
-                      title="Enviar archivo a la papelera de Google Drive"
-                    >
-                      {eliminandoId === file.id ? '…' : '🗑️'}
-                    </button>
-                  </div>
-                </div>
-              ))}
+                  {abriendoId === file.id ? 'Abriendo…' : '👁️ Ver / Descargar'}
+                </button>
+                <button
+                  type="button"
+                  disabled={eliminandoId === file.id}
+                  onClick={() => setConfirmModal({ tipo: 'delete', archivo: file })}
+                  className="text-[11px] font-semibold text-rose-600 hover:text-rose-800 px-1.5 py-0.5 rounded hover:bg-rose-50 cursor-pointer disabled:opacity-50"
+                  title="Eliminar evidencia"
+                >
+                  {eliminandoId === file.id ? '…' : '🗑️'}
+                </button>
+              </div>
             </div>
-          ) : (
-            <p className="text-[11px] text-slate-500 bg-white/80 rounded-lg border border-dashed border-amber-300 px-3 py-2">
-              Aún no hay evidencias subidas para el folio <strong>{folioPrefijo}</strong> en{' '}
-              <strong>{nombreCarpeta}</strong>.
-            </p>
-          )}
+          ))}
+        </div>
+      ) : null}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-            <label
-              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition shadow-2xs ${
-                subiendo
-                  ? 'bg-amber-300 text-amber-950 opacity-75 pointer-events-none'
-                  : 'bg-purple-800 hover:bg-purple-900 text-white cursor-pointer'
-              }`}
-            >
-              <span>{subiendo ? '⏳' : '⬆️'}</span>
-              <span>{subiendo ? progresoSubida || 'Subiendo a Drive…' : 'Subir Evidencias (PDF, JPG, PNG)'}</span>
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
-                disabled={subiendo}
-                onChange={manejarSeleccionArchivos}
-                className="hidden"
-              />
-            </label>
+      {/* Botón único de carga directa (igual que CVU y Ficha Técnica, sin Sign in with Google) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+        <label
+          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition shadow-2xs ${
+            subiendo
+              ? 'bg-amber-300 text-amber-950 opacity-75 pointer-events-none'
+              : 'bg-amber-600 hover:bg-amber-700 text-white cursor-pointer'
+          }`}
+        >
+          <span>{subiendo ? '⏳' : '⬆️'}</span>
+          <span>
+            {subiendo
+              ? progresoSubida || 'Subiendo evidencia…'
+              : hayArchivos
+                ? 'Subir otra evidencia (PDF, JPG, PNG)'
+                : 'Subir Evidencias (PDF, JPG, PNG)'}
+          </span>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+            disabled={subiendo}
+            onChange={manejarSeleccionArchivos}
+            className="hidden"
+          />
+        </label>
 
-            <button
-              type="button"
-              onClick={() => cargarEvidencias()}
-              disabled={cargandoArchivos}
-              className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white cursor-pointer disabled:opacity-50"
-            >
-              ↻ Actualizar lista
-            </button>
+        {!cargando && (
+          <button
+            type="button"
+            onClick={recargarLista}
+            className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white cursor-pointer"
+          >
+            ↻ Actualizar
+          </button>
+        )}
+      </div>
+
+      {/* Modal de vista previa / descarga dentro de la app (sin abrir Google Drive) */}
+      {vistaPrevia && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-3 sm:p-5 z-50">
+          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-slate-200 bg-slate-50">
+              <p className="font-bold text-xs sm:text-sm text-slate-800 truncate" title={vistaPrevia.name}>
+                {esImagen(vistaPrevia) ? '🖼️' : '📄'} {vistaPrevia.name}
+              </p>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={vistaPrevia.blobUrl}
+                  download={vistaPrevia.name}
+                  className="px-3 py-1.5 rounded-lg bg-itd-navy text-white text-xs font-bold hover:bg-itd-navyDark"
+                >
+                  ⬇️ Descargar
+                </a>
+                <button
+                  type="button"
+                  onClick={cerrarVistaPrevia}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto bg-slate-100 flex items-center justify-center p-3 min-h-[380px]">
+              {esImagen(vistaPrevia) ? (
+                <img
+                  src={vistaPrevia.blobUrl}
+                  alt={vistaPrevia.name}
+                  className="max-w-full max-h-[75vh] object-contain rounded-lg shadow-sm"
+                />
+              ) : (
+                <iframe
+                  src={vistaPrevia.blobUrl}
+                  title={vistaPrevia.name}
+                  className="w-full h-[75vh] rounded-lg border border-slate-200 bg-white"
+                />
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {authNotice && (
-        <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
-          ⚠️ {authNotice}
-        </p>
-      )}
-
-      {/* Modal de confirmación explícita para borrar / sobrescribir en Google Drive */}
+      {/* Modal de confirmación explícita para borrar / reemplazar */}
       {confirmModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl border border-slate-200">
@@ -453,26 +496,25 @@ export default function EvidenciasDrivePanel({
               <span>{confirmModal.tipo === 'delete' ? '🗑️' : '⚠️'}</span>
               <span>
                 {confirmModal.tipo === 'delete'
-                  ? '¿Eliminar evidencia de Google Drive?'
-                  : 'Archivo existente en Google Drive'}
+                  ? '¿Eliminar evidencia?'
+                  : 'Archivo existente'}
               </span>
             </h3>
 
             {confirmModal.tipo === 'delete' ? (
               <p className="text-xs text-slate-700 leading-relaxed">
-                Se moverá a la papelera de Google Drive el archivo:{' '}
-                <strong className="break-all">{confirmModal.archivo.name}</strong>. Podrás recuperarlo desde la papelera de Drive si lo necesitas.
+                Se eliminará el archivo:{' '}
+                <strong className="break-all">{confirmModal.archivo.name}</strong>.
               </p>
             ) : (
               <div className="space-y-2 text-xs text-slate-700">
                 <p>
-                  Ya existe(n) {confirmModal.items.length} archivo(s) con el mismo nombre en{' '}
-                  <strong>EVIDENCIAS / {nombreCarpeta}</strong>. ¿Deseas reemplazar el contenido existente?
+                  Ya existe(n) {confirmModal.items.length} archivo(s) con el mismo nombre para este curso. ¿Deseas reemplazarlo(s)?
                 </p>
                 <ul className="list-disc pl-5 space-y-0.5 text-[11px] font-mono text-slate-600 max-h-32 overflow-y-auto">
                   {confirmModal.items.map((x) => (
-                    <li key={x.nombreFinal} className="break-all">
-                      {x.nombreFinal}
+                    <li key={x.finalName} className="break-all">
+                      {x.finalName}
                     </li>
                   ))}
                 </ul>

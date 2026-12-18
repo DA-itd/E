@@ -10,6 +10,7 @@ import {
   obtenerConocimientoEnVivo,
   responderPreguntaBaseDatos,
 } from './src/lib/chatbotKnowledge.js';
+import { procesarSolicitudEvidencias } from './src/lib/evidenciasDriveServer.js';
 
 dotenv.config();
 
@@ -38,6 +39,11 @@ async function startServer() {
   // Endpoint de datos académicos resumidos
   app.get('/api/datos-academicos', (_req: Request, res: Response) => {
     res.json(ESTADISTICAS_ESTATICAS_ITD);
+  });
+
+  // Endpoint de Evidencias hacia Google Drive (sin login de Google para el usuario)
+  app.all('/api/evidencias', async (req: Request, res: Response) => {
+    return await procesarSolicitudEvidencias(req, res);
   });
 
   // Endpoint del Chatbot IA Institucional (AIBot)

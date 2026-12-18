@@ -1,21 +1,6 @@
 // src/lib/driveEvidencias.ts
-import { getApp, getApps, initializeApp } from 'firebase/app';
-import {
-  getAuth,
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  type User,
-} from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { supabase } from './supabaseClient';
 import { esPeriodoExtemporaneo, normalizarSemanaPeriodo } from './preregistroCursoMatch';
-
-export const SCOPES = ['https://www.googleapis.com/auth/drive'];
-
-export const EVIDENCIAS_ROOT_FOLDER_ID = '1JGnHSKsHyx1OZ5LRDIkU05ElkRVyH2-u';
-export const EVIDENCIAS_ROOT_FOLDER_URL =
-  'https://drive.google.com/drive/folders/1JGnHSKsHyx1OZ5LRDIkU05ElkRVyH2-u?usp=sharing';
 
 const MESES_NOMBRE: Record<number, string> = {
   1: 'Enero',
@@ -32,103 +17,28 @@ const MESES_NOMBRE: Record<number, string> = {
   12: 'Diciembre',
 };
 
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-const auth = getAuth(app);
+const MIME_PERMITIDOS = new Set(['application/pdf', 'image/jpeg', 'image/jpg', 'image/png']);
+const EXT_PERMITIDAS = ['.pdf', '.jpg', '.jpeg', '.png'];
+const MAX_PDF_BYTES = 3.5 * 1024 * 1024;
+const MAX_IMAGEN_RAW_BYTES = 18 * 1024 * 1024;
+const MAX_FINAL_BYTES = 3.8 * 1024 * 1024;
 
-const provider = new GoogleAuthProvider();
-SCOPES.forEach((scope) => provider.addScope(scope));
-provider.setCustomParameters({ prompt: 'select_account' });
-
-// Token almacenado únicamente en memoria (nunca en localStorage ni sessionStorage)
-let isSigningIn = false;
-let cachedAccessToken: string | null = null;
-let currentUser: User | null = null;
-let authChecked = false;
-
-export interface DriveAuthState {
-  isCheckingAuth: boolean;
-  needsAuth: boolean;
-  user: User | null;
-  accessToken: string | null;
+export interface EvidenciaArchivoItem {
+  id: string;
+  name: string;
+  mimeType: string;
+  size?: string;
+  createdTime?: string;
 }
 
-type AuthListener = (state: DriveAuthState) => void;
-const listeners = new Set<AuthListener>();
-
-function getSnapshot(): DriveAuthState {
-  const tieneSesionValida = Boolean(currentUser && cachedAccessToken);
-  return {
-    isCheckingAuth: !authChecked,
-    needsAuth: !tieneSesionValida,
-    user: currentUser,
-    accessToken: cachedAccessToken,
-  };
-}
-
-function notifyListeners() {
-  const snap = getSnapshot();
-  listeners.forEach((cb) => {
-    try {
-      cb(snap);
-    } catch {}
-  });
-}
-
-onAuthStateChanged(auth, (user) => {
-  authChecked = true;
-  currentUser = user;
-  if (!user) {
-    cachedAccessToken = null;
-  } else if (!cachedAccessToken && !isSigningIn) {
-    cachedAccessToken = null;
+export class EvidenciasApiError extends Error {
+  code?: string;
+  status?: number;
+  constructor(message: string, code?: string, status?: number) {
+    super(message);
+    this.code = code;
+    this.status = status;
   }
-  notifyListeners();
-});
-
-export function subscribeDriveAuth(listener: AuthListener): () => void {
-  listeners.add(listener);
-  listener(getSnapshot());
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-export function getAccessToken(): string | null {
-  return cachedAccessToken;
-}
-
-export function invalidateDriveToken(): void {
-  cachedAccessToken = null;
-  notifyListeners();
-}
-
-export async function googleDriveSignIn(): Promise<{ user: User; accessToken: string }> {
-  try {
-    isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('No se obtuvo el token de acceso de Google Drive.');
-    }
-    currentUser = result.user;
-    cachedAccessToken = credential.accessToken;
-    authChecked = true;
-    notifyListeners();
-    return { user: result.user, accessToken: cachedAccessToken };
-  } finally {
-    isSigningIn = false;
-  }
-}
-
-export async function googleDriveSignOut(): Promise<void> {
-  await signOut(auth);
-  currentUser = null;
-  cachedAccessToken = null;
-  notifyListeners();
-}
-
-function escaparQueryDrive(str: string): string {
-  return String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
 export function resolverPrefijoFolio(item: any, cursoAsociado?: any): string {
@@ -199,9 +109,16 @@ export function construirNombreArchivoEvidencia(folioPrefijo: string, nombreOrig
   return `${folioPrefijo}_${limpio}`;
 }
 
-const MIME_PERMITIDOS = new Set(['application/pdf', 'image/jpeg', 'image/jpg', 'image/png']);
-const EXT_PERMITIDAS = ['.pdf', '.jpg', '.jpeg', '.png'];
-const MAX_EVIDENCIA_BYTES = 25 * 1024 * 1024; // 25 MB por archivo en Drive
+function esArchivoImagen(file: File): boolean {
+  const tipo = String(file.type || '').toLowerCase();
+  const nombre = String(file.name || '').toLowerCase();
+  return (
+    tipo.startsWith('image/') ||
+    nombre.endsWith('.jpg') ||
+    nombre.endsWith('.jpeg') ||
+    nombre.endsWith('.png')
+  );
+}
 
 export function validarArchivoEvidencia(file: File | null | undefined): string | null {
   if (!file) return 'No se seleccionó ningún archivo.';
@@ -213,224 +130,273 @@ export function validarArchivoEvidencia(file: File | null | undefined): string |
   if (!tipoValido) {
     return `El archivo "${file.name}" no es válido. Solo se permiten PDF, JPG o PNG.`;
   }
-  if (file.size > MAX_EVIDENCIA_BYTES) {
-    return `El archivo "${file.name}" excede el máximo de 25 MB.`;
+
+  if (esArchivoImagen(file)) {
+    if (file.size > MAX_IMAGEN_RAW_BYTES) {
+      return `La imagen "${file.name}" excede el máximo de 18 MB.`;
+    }
+  } else if (file.size > MAX_PDF_BYTES) {
+    return `El PDF "${file.name}" excede el máximo de 3.5 MB.`;
   }
+
   return null;
 }
 
-export class DriveApiError extends Error {
-  status: number;
-  constructor(message: string, status: number) {
-    super(message);
-    this.status = status;
-  }
+function inferirMimeType(file: File): string {
+  const raw = String(file.type || '').toLowerCase();
+  if (raw === 'image/jpg') return 'image/jpeg';
+  if (MIME_PERMITIDOS.has(raw)) return raw;
+  const lower = String(file.name || '').toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  return 'application/pdf';
 }
 
-async function manejarErrorDrive(res: Response): Promise<never> {
-  let detalle = '';
-  try {
-    const json = await res.json();
-    detalle = json?.error?.message || '';
-  } catch {}
+export async function prepararArchivoParaSubida(file: File): Promise<{
+  file: File;
+  mimeType: string;
+  fileName: string;
+}> {
+  const err = validarArchivoEvidencia(file);
+  if (err) throw new EvidenciasApiError(err);
 
-  if (res.status === 401) {
-    invalidateDriveToken();
-    throw new DriveApiError(
-      'Tu sesión de Google Drive expiró. Conecta de nuevo con Google Drive.',
+  let archivoFinal = file;
+  let mimeType = inferirMimeType(file);
+  let fileName = file.name;
+
+  // Si es una foto/imagen pesada (> 1.8 MB), la optimizamos automáticamente en el navegador
+  if (esArchivoImagen(file) && file.size > 1.8 * 1024 * 1024 && typeof document !== 'undefined') {
+    try {
+      const bitmapUrl = URL.createObjectURL(file);
+      try {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+          el.src = bitmapUrl;
+        });
+
+        const maxSide = 1920;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height);
+          const blob = await new Promise<Blob | null>((resolve) =>
+            canvas.toBlob(resolve, 'image/jpeg', 0.84)
+          );
+          if (blob && blob.size < file.size) {
+            const baseSinExt = file.name.replace(/\.[^.]+$/, '');
+            fileName = `${baseSinExt}.jpg`;
+            mimeType = 'image/jpeg';
+            archivoFinal = new File([blob], fileName, { type: 'image/jpeg' });
+          }
+        }
+      } finally {
+        URL.revokeObjectURL(bitmapUrl);
+      }
+    } catch {
+      // Si falla la compresión, continúa con el archivo original si cabe en el límite
+    }
+  }
+
+  if (archivoFinal.size > MAX_FINAL_BYTES) {
+    throw new EvidenciasApiError(
+      `El archivo "${file.name}" supera los 3.8 MB permitidos después de optimizarlo.`
+    );
+  }
+
+  return { file: archivoFinal, mimeType, fileName };
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const idx = result.indexOf(',');
+      resolve(idx >= 0 ? result.slice(idx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('No se pudo leer el archivo seleccionado.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function obtenerTokenSupabase(): Promise<string> {
+  const { data } = await supabase.auth.getSession();
+  const token = data?.session?.access_token || '';
+  if (!token) {
+    throw new EvidenciasApiError(
+      'Inicia sesión con tu cuenta institucional para consultar o subir evidencias.',
+      'UNAUTHENTICATED',
       401
     );
   }
-  if (res.status === 403 || res.status === 404) {
-    throw new DriveApiError(
-      'Sin permisos o acceso a la carpeta EVIDENCIAS en Google Drive. Verifica que tu cuenta tenga acceso de Editor en la carpeta compartida.',
-      res.status
-    );
-  }
-  throw new DriveApiError(detalle || `Error de Google Drive (${res.status}).`, res.status);
+  return token;
 }
 
-export interface DriveArchivoItem {
-  id: string;
-  name: string;
-  mimeType: string;
-  size?: string;
-  webViewLink?: string;
-  createdTime?: string;
-}
+async function llamarEvidenciasBackend(payload: Record<string, any>): Promise<any> {
+  const token = await obtenerTokenSupabase();
 
-export interface DriveCarpetaInfo {
-  id: string;
-  name: string;
-  webViewLink?: string;
-}
-
-export async function buscarSubcarpetaPorNombre(
-  accessToken: string,
-  nombreCarpeta: string
-): Promise<DriveCarpetaInfo | null> {
-  const q = `name = '${escaparQueryDrive(nombreCarpeta)}' and '${EVIDENCIAS_ROOT_FOLDER_ID}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
-  const params = new URLSearchParams({
-    q,
-    fields: 'files(id,name,webViewLink)',
-    supportsAllDrives: 'true',
-    includeItemsFromAllDrives: 'true',
-    pageSize: '5',
-  });
-
-  const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  if (!res.ok) await manejarErrorDrive(res);
-  const data = await res.json();
-  return data?.files?.[0] || null;
-}
-
-export async function asegurarSubcarpetaPeriodo(
-  accessToken: string,
-  nombreCarpeta: string
-): Promise<DriveCarpetaInfo> {
-  const existente = await buscarSubcarpetaPorNombre(accessToken, nombreCarpeta);
-  if (existente) return existente;
-
-  const params = new URLSearchParams({
-    supportsAllDrives: 'true',
-    fields: 'id,name,webViewLink',
-  });
-
-  const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`, {
+  const resp = await fetch('/api/evidencias', {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({
-      name: nombreCarpeta,
-      mimeType: 'application/vnd.google-apps.folder',
-      parents: [EVIDENCIAS_ROOT_FOLDER_ID],
-    }),
+    body: JSON.stringify(payload),
   });
-  if (!res.ok) await manejarErrorDrive(res);
-  return await res.json();
-}
 
-export async function listarEvidenciasCurso(
-  accessToken: string,
-  nombreCarpeta: string,
-  folioPrefijo: string
-): Promise<{ carpeta: DriveCarpetaInfo | null; archivos: DriveArchivoItem[] }> {
-  const carpeta = await buscarSubcarpetaPorNombre(accessToken, nombreCarpeta);
-  if (!carpeta) {
-    return { carpeta: null, archivos: [] };
+  // Respaldo automático en despliegues estáticos (ej. GitHub Pages) mediante Edge Function
+  if (resp.status === 404) {
+    const { data, error } = await supabase.functions.invoke('evidencias-drive', {
+      body: payload,
+    });
+    if (error) {
+      throw new EvidenciasApiError(
+        error.message || 'No se pudo conectar con el servicio de evidencias.'
+      );
+    }
+    if (!data?.success && !data?.conflict) {
+      throw new EvidenciasApiError(data?.message || 'Error al procesar evidencias.', data?.code);
+    }
+    return data;
   }
 
-  const q = `'${carpeta.id}' in parents and name contains '${escaparQueryDrive(folioPrefijo)}' and mimeType != 'application/vnd.google-apps.folder' and trashed = false`;
-  const params = new URLSearchParams({
-    q,
-    fields: 'files(id,name,mimeType,size,webViewLink,createdTime)',
-    orderBy: 'createdTime desc',
-    supportsAllDrives: 'true',
-    includeItemsFromAllDrives: 'true',
-    pageSize: '50',
-  });
+  let data: any = null;
+  try {
+    data = await resp.json();
+  } catch {
+    throw new EvidenciasApiError(
+      `Respuesta inesperada del servidor de evidencias (${resp.status}).`,
+      undefined,
+      resp.status
+    );
+  }
 
-  const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  if (!res.ok) await manejarErrorDrive(res);
-  const data = await res.json();
-  const archivos = (data?.files || []).filter((f: DriveArchivoItem) =>
-    String(f.name || '').toUpperCase().startsWith(folioPrefijo.toUpperCase())
-  );
-  return { carpeta, archivos };
+  if (!resp.ok || (!data?.success && !data?.conflict)) {
+    throw new EvidenciasApiError(
+      data?.message || `Error al gestionar evidencias (${resp.status}).`,
+      data?.code,
+      resp.status
+    );
+  }
+
+  return data;
 }
 
-export async function buscarArchivoExistenteEnCarpeta(
-  accessToken: string,
-  carpetaId: string,
-  nombreArchivo: string
-): Promise<DriveArchivoItem | null> {
-  const q = `'${carpetaId}' in parents and name = '${escaparQueryDrive(nombreArchivo)}' and trashed = false`;
-  const params = new URLSearchParams({
-    q,
-    fields: 'files(id,name,mimeType,size,webViewLink,createdTime)',
-    supportsAllDrives: 'true',
-    includeItemsFromAllDrives: 'true',
-    pageSize: '5',
+export async function listarEvidenciasCurso({
+  preregistroId,
+  folderName,
+  folioPrefix,
+}: {
+  preregistroId: string;
+  folderName: string;
+  folioPrefix: string;
+}): Promise<EvidenciaArchivoItem[]> {
+  const data = await llamarEvidenciasBackend({
+    action: 'list',
+    preregistroId,
+    folderName,
+    folioPrefix,
   });
-
-  const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  if (!res.ok) await manejarErrorDrive(res);
-  const data = await res.json();
-  return data?.files?.[0] || null;
+  return Array.isArray(data?.files) ? data.files : [];
 }
 
-export async function subirArchivoEvidenciaDrive(
-  accessToken: string,
-  carpetaId: string,
-  file: File,
-  nombreFinal: string,
-  overwriteFileId?: string
-): Promise<DriveArchivoItem> {
-  const metadata: Record<string, any> = {
-    name: nombreFinal,
-    mimeType: file.type || 'application/octet-stream',
+export async function subirArchivoEvidencia({
+  preregistroId,
+  folderName,
+  folioPrefix,
+  file,
+  overwriteExisting = false,
+}: {
+  preregistroId: string;
+  folderName: string;
+  folioPrefix: string;
+  file: File;
+  overwriteExisting?: boolean;
+}): Promise<{ conflict?: boolean; file?: EvidenciaArchivoItem; finalName: string; preparedFile: File }> {
+  const prepared = await prepararArchivoParaSubida(file);
+  const finalName = construirNombreArchivoEvidencia(folioPrefix, prepared.fileName);
+  const fileBase64 = await fileToBase64(prepared.file);
+
+  const data = await llamarEvidenciasBackend({
+    action: 'upload',
+    preregistroId,
+    folderName,
+    folioPrefix,
+    fileName: finalName,
+    mimeType: prepared.mimeType,
+    fileBase64,
+    overwriteExisting,
+  });
+
+  if (data?.conflict) {
+    return { conflict: true, finalName, preparedFile: prepared.file };
+  }
+
+  return {
+    conflict: false,
+    file: data.file,
+    finalName,
+    preparedFile: prepared.file,
   };
-  if (!overwriteFileId) {
-    metadata.parents = [carpetaId];
-  }
-
-  const boundary = `itd_evidencia_${Date.now()}_${Math.random().toString(16).slice(2)}`;
-  const metaPart = new Blob(
-    [
-      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(
-        metadata
-      )}\r\n--${boundary}\r\nContent-Type: ${file.type || 'application/octet-stream'}\r\n\r\n`,
-    ],
-    { type: 'text/plain' }
-  );
-  const closingPart = new Blob([`\r\n--${boundary}--`], { type: 'text/plain' });
-  const body = new Blob([metaPart, file, closingPart], {
-    type: `multipart/related; boundary=${boundary}`,
-  });
-
-  const params = new URLSearchParams({
-    uploadType: 'multipart',
-    supportsAllDrives: 'true',
-    fields: 'id,name,mimeType,size,webViewLink,createdTime',
-  });
-
-  const url = overwriteFileId
-    ? `https://www.googleapis.com/upload/drive/v3/files/${overwriteFileId}?${params.toString()}`
-    : `https://www.googleapis.com/upload/drive/v3/files?${params.toString()}`;
-
-  const res = await fetch(url, {
-    method: overwriteFileId ? 'PATCH' : 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': `multipart/related; boundary=${boundary}`,
-    },
-    body,
-  });
-
-  if (!res.ok) await manejarErrorDrive(res);
-  return await res.json();
 }
 
-export async function enviarEvidenciaAPapeleraDrive(
-  accessToken: string,
-  fileId: string
-): Promise<void> {
-  const params = new URLSearchParams({ supportsAllDrives: 'true' });
-  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?${params.toString()}`, {
-    method: 'PATCH',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ trashed: true }),
+export async function obtenerEvidenciaBlob({
+  preregistroId,
+  fileId,
+  folioPrefix,
+}: {
+  preregistroId: string;
+  fileId: string;
+  folioPrefix: string;
+}): Promise<{ blobUrl: string; mimeType: string; name: string }> {
+  const data = await llamarEvidenciasBackend({
+    action: 'download',
+    preregistroId,
+    fileId,
+    folioPrefix,
   });
-  if (!res.ok) await manejarErrorDrive(res);
+
+  const archivo = data?.file;
+  if (!archivo?.base64) {
+    throw new EvidenciasApiError('No se pudo obtener el contenido del archivo.');
+  }
+
+  const binary = atob(archivo.base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+
+  const mimeType = archivo.mimeType || 'application/octet-stream';
+  const blob = new Blob([bytes], { type: mimeType });
+  return {
+    blobUrl: URL.createObjectURL(blob),
+    mimeType,
+    name: archivo.name || 'evidencia',
+  };
+}
+
+export async function eliminarEvidencia({
+  preregistroId,
+  fileId,
+  folioPrefix,
+}: {
+  preregistroId: string;
+  fileId: string;
+  folioPrefix: string;
+}): Promise<void> {
+  await llamarEvidenciasBackend({
+    action: 'delete',
+    preregistroId,
+    fileId,
+    folioPrefix,
+  });
 }
