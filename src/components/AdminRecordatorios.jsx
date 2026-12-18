@@ -183,16 +183,16 @@ export default function AdminRecordatorios({ onIrAConvocatorias }) {
       const res = await verificarYEnviarInvitacionesEncuestaAuto({ forzar: true });
       if (res.enviados.length > 0) {
         mostrarToast(
-          `✉️ Se enviaron ${res.enviados.length} invitación(es) de encuesta para ${res.cursosEvaluados} curso(s) en cierre hoy.`
+          `✉️ Se enviaron ${res.enviados.length} invitación(es) de encuesta para ${res.cursosEvaluados} curso(s) en cierre o recién concluidos.`
         );
         if (cursoSeleccionado) await cargarInscritos(cursoSeleccionado.id);
       } else if (res.errores.length > 0) {
         mostrarToast(`⚠️ Error al enviar: ${res.errores[0].error}`, 'error');
       } else if (res.cursosEvaluados === 0) {
-        mostrarToast('ℹ️ No hay cursos en ventana de cierre en este horario (60 min antes de hora_fin).');
+        mostrarToast('ℹ️ No hay cursos en ventana de cierre ni concluidos recientemente en este periodo.');
       } else {
         mostrarToast(
-          '✅ Los cursos que cierran hoy ya recibieron su invitación o todos sus docentes ya contestaron.'
+          '✅ Todos los cursos en cierre o recién concluidos ya recibieron su invitación o sus docentes ya contestaron.'
         );
       }
     } catch (err) {
@@ -401,8 +401,8 @@ export default function AdminRecordatorios({ onIrAConvocatorias }) {
               </span>
             </div>
             <p className="text-sm text-itd-navyDark/60 mt-1">
-              Invitación profesional automática por correo institucional al cierre de cada curso (60 min antes de{' '}
-              <code className="text-xs bg-slate-100 px-1 py-0.5 rounded">hora_fin</code>) y recordatorios por WhatsApp.
+              Invitación profesional automática al cierre de cada curso (60 min antes de{' '}
+              <code className="text-xs bg-slate-100 px-1 py-0.5 rounded">hora_fin</code>), cursos recién concluidos e inscripciones extemporáneas.
             </p>
           </div>
 
@@ -411,9 +411,9 @@ export default function AdminRecordatorios({ onIrAConvocatorias }) {
               onClick={manejarRevisarCursosHoy}
               disabled={revisandoHoy}
               className="rounded-lg bg-itd-navy hover:bg-itd-navyDark text-white px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
-              title="Revisar cursos cuyo último día es hoy y enviar invitación a pendientes"
+              title="Revisar cursos que cierran hoy o concluyeron recientemente y enviar invitación a pendientes"
             >
-              {revisandoHoy ? '⏳ Revisando hoy...' : '⚡ Revisar cierres de hoy'}
+              {revisandoHoy ? '⏳ Revisando...' : '⚡ Revisar cierres y recientes'}
             </button>
             <button
               onClick={cargarCursosActivos}
@@ -432,11 +432,11 @@ export default function AdminRecordatorios({ onIrAConvocatorias }) {
               <span>{autoEncuestaActivo ? '🟢' : '⏸️'}</span>
               <span>
                 Invitación automática de Encuesta (ITD-AD-FO-09):{' '}
-                {autoEncuestaActivo ? 'Activa al cierre del curso' : 'Pausada en navegador'}
+                {autoEncuestaActivo ? 'Activa al cierre y recién concluidos' : 'Pausada en navegador'}
               </span>
             </p>
             <p className="text-[11px] text-blue-900/75">
-              Se envía una sola vez el último día del curso (desde 60 min antes de terminar) únicamente a participantes activos que aún no responden la encuesta.
+              Se envía una sola vez por inscripción el último día (desde 60 min antes de terminar) o si el curso ya concluyó en los últimos 60 días (incluye altas extemporáneas tardías).
             </p>
           </div>
 
@@ -641,6 +641,11 @@ export default function AdminRecordatorios({ onIrAConvocatorias }) {
                           {ventana.enVentanaHoy && (
                             <span className="text-[11px] px-1.5 py-0.5 rounded font-semibold border bg-emerald-50 text-emerald-800 border-emerald-300">
                               ✉️ En ventana de encuesta
+                            </span>
+                          )}
+                          {!ventana.enVentanaHoy && ventana.esRecienConcluido && (
+                            <span className="text-[11px] px-1.5 py-0.5 rounded font-semibold border bg-indigo-50 text-indigo-800 border-indigo-200">
+                              📋 Concluido (listo para encuesta)
                             </span>
                           )}
                           {!ventana.enVentanaHoy && ventana.esUltimoDiaHoy && (

@@ -122,13 +122,23 @@ function formatearMinutos(mins) {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
+export function restarDiasISO(fechaISO, dias) {
+  const [y, m, d] = String(fechaISO || '').slice(0, 10).split('-').map(Number);
+  if (!y || !m || !d) return String(fechaISO || '').slice(0, 10);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() - dias);
+  return dt.toISOString().slice(0, 10);
+}
+
 /**
- * Evalúa si el curso está hoy en su último día y dentro de la ventana de
- * envío (desde 60 minutos antes de hora_fin hasta el cierre del día).
+ * Evalúa si el curso está hoy en su ventana de cierre (60 min antes de hora_fin)
+ * o si concluyó recientemente (últimos 60 días) dentro de una convocatoria activa.
  */
 export function evaluarVentanaInvitacionCurso(curso, ahora = obtenerAhoraDurango()) {
   const fechaFin = String(curso?.fecha_fin || '').slice(0, 10);
+  const fechaLimiteReciente = restarDiasISO(ahora.fechaISO, 60);
   const esUltimoDiaHoy = Boolean(fechaFin && fechaFin === ahora.fechaISO);
+  const esRecienConcluido = Boolean(fechaFin && fechaFin < ahora.fechaISO && fechaFin >= fechaLimiteReciente);
 
   const finMinutos = parsearMinutosHora(curso?.hora_fin);
   const inicioVentanaMin = finMinutos !== null ? Math.max(0, finMinutos - 60) : 13 * 60;
@@ -136,13 +146,16 @@ export function evaluarVentanaInvitacionCurso(curso, ahora = obtenerAhoraDurango
   const horaFinTexto = finMinutos !== null ? formatearMinutos(finMinutos) : '15:00';
 
   const enVentanaHoy = esUltimoDiaHoy && ahora.minutos >= inicioVentanaMin;
+  const enVentanaEnvio = enVentanaHoy || esRecienConcluido;
   const yaPasoHoraFin =
     Boolean(fechaFin) &&
     (fechaFin < ahora.fechaISO || (esUltimoDiaHoy && finMinutos !== null && ahora.minutos >= finMinutos));
 
   return {
     esUltimoDiaHoy,
+    esRecienConcluido,
     enVentanaHoy,
+    enVentanaEnvio,
     yaPasoHoraFin,
     horaVentanaTexto,
     horaFinTexto,
@@ -464,6 +477,7 @@ export async function verificarYEnviarInvitacionesEncuestaAuto({ forzar = false 
     }
 
     const ahora = obtenerAhoraDurango();
+    const fechaLimiteReciente = restarDiasISO(ahora.fechaISO, 60);
 
     const { data: convs, error: errConvs } = await supabase
       .from('convocatorias')
@@ -479,7 +493,8 @@ export async function verificarYEnviarInvitacionesEncuestaAuto({ forzar = false 
       .select('id, folio, nombre, instructor, fecha_inicio, fecha_fin, hora_inicio, hora_fin, horario, status, cerrado_manualmente, estado')
       .in('convocatoria_id', convs.map((c) => c.id))
       .eq('status', 'activo')
-      .eq('fecha_fin', ahora.fechaISO);
+      .gte('fecha_fin', fechaLimiteReciente)
+      .lte('fecha_fin', ahora.fechaISO);
 
     if (errCursos || !cursosData || cursosData.length === 0) {
       return { enviados: [], omitidos: [], errores: [], cursosEvaluados: 0 };
@@ -487,7 +502,7 @@ export async function verificarYEnviarInvitacionesEncuestaAuto({ forzar = false 
 
     const cursosEnVentana = cursosData.filter((c) => {
       if (c.cerrado_manualmente || c.estado === 'cerrado' || c.estado === 'concluido') return false;
-      return evaluarVentanaInvitacionCurso(c, ahora).enVentanaHoy;
+      return evaluarVentanaInvitacionCurso(c, ahora).enVentanaEnvio;
     });
 
     if (cursosEnVentana.length === 0) {
