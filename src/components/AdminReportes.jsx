@@ -1801,16 +1801,47 @@ export default function AdminReportes() {
           {/* Controles de Selección de Periodo (Estadísticas) */}
           <div className="flex flex-wrap items-end gap-3 bg-slate-50/70 p-4 rounded-xl border border-slate-200">
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Tipo de Periodo</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Año</label>
               <select
-                value={tipoPeriodo}
+                value={anio}
+                onChange={(e) => {
+                  setAnio(Number(e.target.value))
+                  setReporte(null)
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-2xs focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
+              >
+                {ANIOS.map((a) => (
+                  <option key={a} value={a}>{a}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Periodo</label>
+              <select
+                value={
+                  !tipoPeriodo
+                    ? ''
+                    : tipoPeriodo === 'anio'
+                    ? 'anio'
+                    : tipoPeriodo === 'acumulado' || tipoPeriodo === 'acumulado_trimestre'
+                    ? (trimestre === 1 ? 'periodo_1' : trimestre === 2 ? 'acum_2' : 'anio')
+                    : `periodo_${Math.min(trimestre || 1, 3)}`
+                }
                 onChange={(e) => {
                   const val = e.target.value
-                  setTipoPeriodo(val)
-                  if (val === 'acumulado' && (!trimestre || trimestre > 3)) {
+                  if (!val) {
+                    setTipoPeriodo('')
+                  } else if (val === 'anio') {
+                    setTipoPeriodo('anio')
                     setTrimestre(3)
-                  } else if (val === 'trimestre' && (!trimestre || trimestre > 3)) {
-                    setTrimestre(1)
+                  } else if (val === 'acum_2') {
+                    setTipoPeriodo('acumulado')
+                    setTrimestre(2)
+                  } else {
+                    const num = Number(val.replace('periodo_', '')) || 1
+                    setTipoPeriodo('trimestre')
+                    setTrimestre(num)
                   }
                   setReporte(null)
                   setErrorMsg('')
@@ -1818,66 +1849,13 @@ export default function AdminReportes() {
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-2xs focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
               >
                 <option value="">-- Selecciona un periodo --</option>
-                <option value="trimestre">Por Periodo oficial (Enero / Junio / Agosto)</option>
-                <option value="acumulado">Acumulado al Periodo</option>
-                <option value="anio">Acumulado Anual (3 periodos oficiales)</option>
-                <option value="actual">Periodo actual en curso</option>
+                <option value="periodo_1">Periodo 1: Enero (incl. extemp. Sep - Dic año previo)</option>
+                <option value="periodo_2">Periodo 2: Junio (incl. extemp. Feb - May)</option>
+                <option value="periodo_3">Periodo 3: Agosto (Jul - Ago)</option>
+                <option value="acum_2">Acumulado a Junio (Enero + Junio)</option>
+                <option value="anio">Acumulado Anual (Enero, Junio y Agosto)</option>
               </select>
             </div>
-
-            {tipoPeriodo && tipoPeriodo !== 'actual' && (
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Año</label>
-                <select
-                  value={anio}
-                  onChange={(e) => {
-                    setAnio(Number(e.target.value))
-                    setReporte(null)
-                  }}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-2xs focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
-                >
-                  {ANIOS.map((a) => (
-                    <option key={a} value={a}>{a}</option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {tipoPeriodo === 'trimestre' && (
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Periodo oficial</label>
-                <select
-                  value={Math.min(trimestre || 1, 3)}
-                  onChange={(e) => {
-                    setTrimestre(Number(e.target.value))
-                    setReporte(null)
-                  }}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-2xs focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
-                >
-                  <option value={1}>Periodo 1: Enero (incl. extemp. Sep - Dic año previo)</option>
-                  <option value={2}>Periodo 2: Junio (incl. extemp. Feb - May)</option>
-                  <option value={3}>Periodo 3: Agosto (Jul - Ago)</option>
-                </select>
-              </div>
-            )}
-
-            {tipoPeriodo === 'acumulado' && (
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Corte Acumulado</label>
-                <select
-                  value={Math.min(trimestre || 3, 3)}
-                  onChange={(e) => {
-                    setTrimestre(Number(e.target.value))
-                    setReporte(null)
-                  }}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-2xs focus:ring-2 focus:ring-itd-navy focus:outline-hidden"
-                >
-                  <option value={1}>Acumulado a Periodo Enero</option>
-                  <option value={2}>Acumulado a Periodo Junio (Enero + Junio)</option>
-                  <option value={3}>Acumulado Anual (Enero, Junio y Agosto)</option>
-                </select>
-              </div>
-            )}
 
             <button
               type="button"
@@ -1902,7 +1880,7 @@ export default function AdminReportes() {
           {!reporte && !cargando && (
             <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 p-10 text-center space-y-2">
               <p className="text-sm font-semibold text-slate-700">
-                Selecciona el tipo de periodo y presiona <strong>Generar reporte</strong>
+                Selecciona el año y periodo y presiona <strong>Generar reporte</strong>
               </p>
               <p className="text-xs text-slate-500">
                 No se cargan datos automáticamente para evitar mostrar cifras de otro periodo antes de elegir tus filtros.
