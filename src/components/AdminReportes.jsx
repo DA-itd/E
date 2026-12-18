@@ -24,6 +24,7 @@ import {
 
 const ANIO_ACTUAL = new Date().getFullYear()
 const ANIOS = Array.from({ length: 7 }, (_, i) => ANIO_ACTUAL + 1 - i)
+const NOMBRES_TRIMESTRE = { 1: 'Enero', 2: 'Junio', 3: 'Agosto' }
 
 function formatearFechaSegura(fechaRaw, fallback = 'Reciente') {
   if (!fechaRaw) return fallback
@@ -957,8 +958,6 @@ export default function AdminReportes() {
       ...(r.porDepartamento || []).map((d) => [`  ${d.nombre}`, d.cantidad]),
     ]
   }
-
-  const NOMBRES_TRIMESTRE = { 1: 'Enero', 2: 'Junio', 3: 'Agosto' }
 
   function tituloPeriodo() {
     const t = Math.min(reporte?.trimestre || trimestre || 3, 3)
