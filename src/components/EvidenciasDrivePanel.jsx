@@ -34,6 +34,7 @@ export default function EvidenciasDrivePanel({
   cursoAsociado = null,
   convocatoria = null,
   compact = false,
+  onEstadoChange = null,
 }) {
   const [cargando, setCargando] = useState(true);
   const [archivos, setArchivos] = useState([]);
@@ -50,9 +51,12 @@ export default function EvidenciasDrivePanel({
   const [vistaPrevia, setVistaPrevia] = useState(null); // { blobUrl, mimeType, name }
   const fileInputRef = useRef(null);
 
+  const preregistroId = item?.id || null;
+  const cursoId = cursoAsociado?.id || item?.curso_id || null;
+
   const folioPrefijo = useMemo(
     () => resolverPrefijoFolio(item, cursoAsociado),
-    [item?.folio_asignado, item?.oficio_no, item?.id, cursoAsociado?.folio]
+    [item?.folio_asignado, item?.oficio_no, item?.id, cursoAsociado?.folio, cursoAsociado?.id]
   );
 
   const nombreCarpeta = useMemo(
@@ -73,13 +77,17 @@ export default function EvidenciasDrivePanel({
   useEffect(() => {
     let cancelado = false;
     async function cargarInicial() {
-      if (!item?.id) return;
+      if (!preregistroId && !cursoId) {
+        setCargando(false);
+        return;
+      }
       setCargando(true);
       setErrorMsg('');
       setRelaySinConfigurar(false);
       try {
         const lista = await listarEvidenciasCurso({
-          preregistroId: item.id,
+          preregistroId,
+          cursoId,
           folderName: nombreCarpeta,
           folioPrefix: folioPrefijo,
         });
@@ -100,7 +108,7 @@ export default function EvidenciasDrivePanel({
     return () => {
       cancelado = true;
     };
-  }, [item?.id, nombreCarpeta, folioPrefijo]);
+  }, [preregistroId, cursoId, nombreCarpeta, folioPrefijo]);
 
   useEffect(() => {
     return () => {
@@ -110,14 +118,27 @@ export default function EvidenciasDrivePanel({
     };
   }, [vistaPrevia]);
 
+  useEffect(() => {
+    if (typeof onEstadoChange === 'function') {
+      onEstadoChange({
+        cursoId,
+        preregistroId,
+        cargando,
+        total: archivos.length,
+        error: Boolean(errorMsg || relaySinConfigurar),
+      });
+    }
+  }, [onEstadoChange, cursoId, preregistroId, cargando, archivos.length, errorMsg, relaySinConfigurar]);
+
   async function recargarLista() {
-    if (!item?.id) return;
+    if (!preregistroId && !cursoId) return;
     setCargando(true);
     setErrorMsg('');
     setRelaySinConfigurar(false);
     try {
       const lista = await listarEvidenciasCurso({
-        preregistroId: item.id,
+        preregistroId,
+        cursoId,
         folderName: nombreCarpeta,
         folioPrefix: folioPrefijo,
       });
@@ -161,7 +182,8 @@ export default function EvidenciasDrivePanel({
         setProgresoSubida(`Subiendo (${i + 1}/${seleccionados.length}): ${nombreEtiqueta}`);
 
         const res = await subirArchivoEvidencia({
-          preregistroId: item.id,
+          preregistroId,
+          cursoId,
           folderName: nombreCarpeta,
           folioPrefix: folioPrefijo,
           file,
@@ -208,7 +230,8 @@ export default function EvidenciasDrivePanel({
     setErrorMsg('');
     try {
       const res = await obtenerEvidenciaBlob({
-        preregistroId: item.id,
+        preregistroId,
+        cursoId,
         fileId: archivo.id,
         folioPrefix: folioPrefijo,
       });
@@ -242,7 +265,8 @@ export default function EvidenciasDrivePanel({
       setAvisoExito('');
       try {
         await eliminarEvidencia({
-          preregistroId: item.id,
+          preregistroId,
+          cursoId,
           fileId: archivo.id,
           folioPrefix: folioPrefijo,
         });
@@ -264,7 +288,8 @@ export default function EvidenciasDrivePanel({
           const { file, finalName } = modalActual.items[i];
           setProgresoSubida(`Reemplazando (${i + 1}/${modalActual.items.length}): ${finalName}`);
           await subirArchivoEvidencia({
-            preregistroId: item.id,
+            preregistroId,
+            cursoId,
             folderName: nombreCarpeta,
             folioPrefix: folioPrefijo,
             file,

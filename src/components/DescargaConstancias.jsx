@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import { formatearRangoFechas } from '../lib/formatoFechas'
 import { descargarConstancia } from '../lib/constancias'
 import { calcularPeriodoAnteriorTexto, obtenerInscripcionesConEncuestaRespondida } from '../lib/encuesta'
 import EncuestaOpinion from './EncuestaOpinion'
+import EvidenciasDrivePanel from './EvidenciasDrivePanel'
 
 function normalizar(texto) {
   return (texto || '')
@@ -238,6 +239,30 @@ export default function DescargaConstancias({ docente }) {
   const [cargando, setCargando] = useState(true)
   const [generando, setGenerando] = useState(null)
   const [encuestaActiva, setEncuestaActiva] = useState(null) // la inscripción que está contestando ahora
+  const [estadoEvidencias, setEstadoEvidencias] = useState({})
+
+  const actualizarEstadoEvidencias = useCallback((info) => {
+    if (!info?.cursoId) return
+    setEstadoEvidencias((prev) => {
+      const actual = prev[info.cursoId]
+      if (
+        actual &&
+        actual.cargando === info.cargando &&
+        actual.total === info.total &&
+        actual.error === info.error
+      ) {
+        return prev
+      }
+      return {
+        ...prev,
+        [info.cursoId]: {
+          cargando: info.cargando,
+          total: info.total,
+          error: info.error,
+        },
+      }
+    })
+  }, [])
 
   useEffect(() => {
     if (docente?.id || docente?.email) {
@@ -262,7 +287,7 @@ export default function DescargaConstancias({ docente }) {
 
       const cursosPromise = supabase
         .from('cursos')
-        .select('id, folio, nombre, instructor, departamento, fecha_inicio, fecha_fin, horas, tipo, status, convocatorias(nombre, mes, anio, fecha_inicio)')
+        .select('id, folio, nombre, instructor, departamento, fecha_inicio, fecha_fin, semana, horas, tipo, status, convocatorias(nombre, mes, anio, fecha_inicio)')
         .not('instructor', 'is', null)
         .order('fecha_inicio', { ascending: false })
         .limit(2000)
@@ -407,6 +432,10 @@ export default function DescargaConstancias({ docente }) {
   }
 
   async function descargarReconocimiento(curso) {
+    const estadoEv = estadoEvidencias[curso.id]
+    if (!estadoEv || estadoEv.cargando || estadoEv.total <= 0) {
+      return
+    }
     setGenerando(curso.id)
     try {
       const conv = curso?.convocatorias
@@ -583,29 +612,74 @@ export default function DescargaConstancias({ docente }) {
             Tus Reconocimientos como Instructor
           </h2>
           <p className="text-sm text-itd-navyDark/60 mb-6">
-            Cursos que impartiste y ya concluyeron.
+            Cursos que impartiste y ya concluyeron. Para habilitar la descarga de tu reconocimiento, primero sube al menos una evidencia del curso en el recuadro inferior.
           </p>
           <div className="space-y-3">
-            {cursosComoInstructor.map((curso) => (
-              <div
-                key={curso.id}
-                className="rounded-xl border border-purple-200 bg-purple-50 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
-              >
-                <div>
-                  <p className="font-medium text-sm text-itd-navyDark">{curso.nombre}</p>
-                  <p className="text-xs text-itd-navyDark/60 mt-1">
-                    Folio {curso.folio} · {formatearFechasSeguro(curso.fecha_inicio, curso.fecha_fin)} · {curso.horas} hrs
-                  </p>
-                </div>
-                <button
-                  onClick={() => descargarReconocimiento(curso)}
-                  disabled={generando === curso.id}
-                  className="shrink-0 rounded-lg bg-itd-navy text-white px-4 py-2 text-sm font-medium hover:bg-itd-navyDark disabled:opacity-50"
+            {cursosComoInstructor.map((curso) => {
+              const estadoEv = estadoEvidencias[curso.id] || { cargando: true, total: 0, error: false }
+              const evidenciasCargadas = !estadoEv.cargando && estadoEv.total > 0
+              return (
+                <div
+                  key={curso.id}
+                  className="rounded-xl border border-purple-200 bg-purple-50 p-4 space-y-3"
                 >
-                  {generando === curso.id ? 'Generando…' : '⬇ Descargar reconocimiento'}
-                </button>
-              </div>
-            ))}
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div>
+                      <p className="font-medium text-sm text-itd-navyDark">{curso.nombre}</p>
+                      <p className="text-xs text-itd-navyDark/60 mt-1">
+                        Folio {curso.folio} · {formatearFechasSeguro(curso.fecha_inicio, curso.fecha_fin)} · {curso.horas} hrs
+                      </p>
+                    </div>
+                    <div className="flex flex-col sm:items-end gap-1 shrink-0">
+                      {estadoEv.cargando ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="rounded-lg bg-slate-200 text-slate-600 px-4 py-2 text-sm font-medium opacity-75 cursor-not-allowed"
+                        >
+                          Verificando evidencias…
+                        </button>
+                      ) : evidenciasCargadas ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => descargarReconocimiento(curso)}
+                            disabled={generando === curso.id}
+                            className="rounded-lg bg-itd-navy text-white px-4 py-2 text-sm font-medium hover:bg-itd-navyDark disabled:opacity-50 cursor-pointer"
+                          >
+                            {generando === curso.id ? 'Generando…' : '⬇ Descargar reconocimiento'}
+                          </button>
+                          <span className="text-[11px] text-emerald-700 font-semibold">
+                            ✓ {estadoEv.total} {estadoEv.total === 1 ? 'evidencia cargada' : 'evidencias cargadas'}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            disabled
+                            className="rounded-lg bg-amber-100 border border-amber-300 text-amber-900 px-4 py-2 text-xs sm:text-sm font-semibold cursor-not-allowed"
+                            title="Sube al menos una evidencia del curso abajo para desbloquear tu reconocimiento"
+                          >
+                            🔒 Sube evidencias para desbloquear
+                          </button>
+                          <span className="text-[11px] text-amber-800">
+                            Requiere al menos 1 archivo (PDF, JPG o PNG)
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <EvidenciasDrivePanel
+                    item={null}
+                    cursoAsociado={curso}
+                    convocatoria={curso.convocatorias || null}
+                    compact
+                    onEstadoChange={actualizarEstadoEvidencias}
+                  />
+                </div>
+              )
+            })}
           </div>
         </div>
       )}

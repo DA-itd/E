@@ -10,28 +10,21 @@ const FACHADA_ITD_LOCAL = `${BASE}FachadaITD.png`
 const FACHADA_ITD_REMOTE = 'https://raw.githubusercontent.com/DA-itd/E/main/public/FachadaITD.png'
 
 const CONMEMORACIONES_MES = {
-  0: { lema: 'Inicio de Periodo y Actualización Docente', icono: '🎯', bg: '#1B396A' }, // Enero (Azul TecNM)
+  0: { lema: 'Inicio de Periodo y Actualización Docente', icono: '🎯', bg: '#581C87' }, // Enero (Morado)
   1: { lema: 'Mes de la Constitución y la Bandera Nacional', icono: '🇲🇽', bg: '#781834' }, // Febrero (Guinda Patrio)
-  2: { lema: 'Mes de la Primavera y Equidad de Género', icono: '💜', bg: '#581C87' },       // Marzo (Morado 8M)
-  3: { lema: 'Mes de la Creatividad e Innovación Académica', icono: '💡', bg: '#0369A1' },  // Abril (Azul cielo)
-  4: { lema: 'Mes del Maestro y Reconocimiento Docente', icono: '🎓', bg: '#1B396A' },     // Mayo (Azul ITD)
+  2: { lema: 'Mes de la Primavera y Equidad de Género', icono: '💜', bg: '#6B21A8' },       // Marzo (Morado 8M)
+  3: { lema: 'Mes de la Creatividad e Innovación Académica', icono: '💡', bg: '#581C87' },  // Abril (Morado)
+  4: { lema: 'Mes del Maestro y Reconocimiento Docente', icono: '🎓', bg: '#4A1259' },     // Mayo (Morado)
   5: { lema: 'Mes del Medio Ambiente y Sustentabilidad', icono: '🌿', bg: '#0E5A3C' },     // Junio (Verde ecológico)
-  6: { lema: 'Periodo Intersemestral y Capacitación Continua', icono: '📚', bg: '#1E293B' }, // Julio (Gris pizarra)
+  6: { lema: 'Periodo Intersemestral y Capacitación Continua', icono: '📚', bg: '#334155' }, // Julio (Gris pizarra)
   7: { lema: 'Mes del Orgullo Guinda y Aniversario del ITD', icono: '🏛️', bg: '#781834' }, // Agosto (Guinda ITD)
   8: { lema: 'Mes de la Patria y Orgullo Mexicano', icono: '🇲🇽', bg: '#781834' },         // Septiembre (Mes Patrio)
   9: { lema: 'Mes de la Sensibilización sobre el Cáncer de Mama (Octubre Rosa)', icono: '🎀', bg: '#9D174D' }, // Octubre (Rosa Conmemorativo)
   10: { lema: 'Mes de la Revolución Mexicana y Nuestras Tradiciones', icono: '🇲🇽', bg: '#781834' }, // Noviembre
-  11: { lema: 'Mes de la Fraternidad y Cierre de Ciclo Institucional', icono: '✨', bg: '#0F2942' }, // Diciembre (Azul Noche)
+  11: { lema: 'Mes de la Fraternidad y Cierre de Ciclo Institucional', icono: '✨', bg: '#3B0764' }, // Diciembre (Morado Profundo)
 }
 
-export default function MenuPrincipal({
-  docente,
-  esAdmin,
-  esUsuarioProyectosDocencia = false,
-  mostrarTarjetaProyectos = false,
-  departamentoProyectosDocencia = '',
-  onIr,
-}) {
+export default function MenuPrincipal({ docente, esAdmin, onIr }) {
   const [estadisticas, setEstadisticas] = useState({
     cursosRealizados: 12,
     constanciasDisponibles: 8,
@@ -112,14 +105,14 @@ export default function MenuPrincipal({
 
   return (
     <div className={`min-h-screen flex flex-col justify-between selection:bg-itd-gold selection:text-itd-navy font-sans transition-colors duration-200 ${
-      esNoche ? 'bg-[#0B132B] text-slate-100' : 'bg-[#F4F6F9] text-slate-800'
+      esNoche ? 'bg-[#1B092E] text-slate-100' : 'bg-[#F3F4F6] text-slate-800'
     }`}>
 
       {/* ========================================================================= */}
-      {/* 1. ENCABEZADO SUPERIOR (IDÉNTICO A PANTALLA 2)                             */}
+      {/* 1. ENCABEZADO SUPERIOR                                                    */}
       {/* ========================================================================= */}
-      <header className={`w-full border-b shadow-2xs sticky top-0 z-30 transition-colors duration-200 ${
-        esNoche ? 'bg-[#0F1B36] border-slate-800' : 'bg-white border-slate-200'
+      <header className={`w-full border-b-2 shadow-2xs sticky top-0 z-30 transition-colors duration-200 ${
+        esNoche ? 'bg-[#2A1245] border-[#C9A227]/40' : 'bg-white border-[#C9A227]/60'
       }`}>
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex items-center justify-between gap-4">
           
@@ -140,7 +133,7 @@ export default function MenuPrincipal({
           {/* Título Central */}
           <div className="text-center flex-1 px-2 hidden sm:block">
             <h1 className={`font-serif font-black text-xs sm:text-base tracking-tight uppercase leading-tight ${
-              esNoche ? 'text-blue-200' : 'text-[#1B396A]'
+              esNoche ? 'text-[#F3C969]' : 'text-[#581C87]'
             }`}>
               Instituto Tecnológico de Durango
             </h1>
@@ -203,7 +196,7 @@ export default function MenuPrincipal({
                     : 'hover:bg-slate-100 border-transparent hover:border-slate-200 text-slate-800'
                 }`}
               >
-                <div className="w-8 h-8 rounded-full bg-[#1B396A] text-white flex items-center justify-center shrink-0 text-xs font-bold shadow-2xs">
+                <div className="w-8 h-8 rounded-full bg-[#581C87] text-white ring-1 ring-[#C9A227]/70 flex items-center justify-center shrink-0 text-xs font-bold shadow-2xs">
                   <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
                   </svg>
@@ -213,7 +206,7 @@ export default function MenuPrincipal({
                     Hola, {primerNombre}
                   </p>
                   <p className={`text-[10px] font-medium ${esNoche ? 'text-slate-400' : 'text-slate-500'}`}>
-                    {esAdmin ? 'Administrador' : esUsuarioProyectosDocencia ? 'Proyectos de Docencia' : 'Docente'} ▾
+                    {esAdmin ? 'Administrador' : 'Docente'} ▾
                   </p>
                 </div>
               </button>
@@ -222,8 +215,8 @@ export default function MenuPrincipal({
               {menuUsuarioAbierto && (
                 <div className={`absolute right-0 mt-2 w-48 rounded-xl shadow-lg border py-1.5 z-50 text-xs ${
                   esNoche
-                    ? 'bg-[#152347] border-slate-700 text-slate-200 shadow-black/40'
-                    : 'bg-white border-slate-200 text-slate-800'
+                    ? 'bg-[#2A1245] border-purple-800/70 text-slate-200 shadow-black/40'
+                    : 'bg-white border-slate-300 text-slate-800'
                 }`}>
                   <div className={`px-3 py-2 border-b ${esNoche ? 'border-slate-700/60' : 'border-slate-100'}`}>
                     <p className={`font-bold ${esNoche ? 'text-slate-100' : 'text-slate-800'}`}>{docente?.nombre_completo || 'Usuario ITD'}</p>
@@ -292,11 +285,11 @@ export default function MenuPrincipal({
         <AvisosBanner />
 
         {/* ======================================================================= */}
-        {/* 3.1. TARJETA HERO DE BIENVENIDA (FONDO AZUL MARINO PROFUNDO)           */}
+        {/* 3.1. TARJETA HERO DE BIENVENIDA (FONDO MORADO PROFUNDO + DORADO)        */}
         {/* ======================================================================= */}
-        <div className="relative rounded-2xl bg-[#0E2548] text-white overflow-hidden p-6 sm:p-8 shadow-sm">
+        <div className="relative rounded-2xl bg-[#3B0764] border-b-4 border-[#C9A227] text-white overflow-hidden p-6 sm:p-8 shadow-sm">
           {/* Marca de agua de la fachada del ITD en la parte derecha */}
-          <div className="absolute right-0 top-0 bottom-0 w-1/2 pointer-events-none overflow-hidden opacity-20">
+          <div className="absolute right-0 top-0 bottom-0 w-1/2 pointer-events-none overflow-hidden opacity-25">
             <img
               src={FACHADA_ITD_LOCAL}
               onError={(e) => {
@@ -307,7 +300,7 @@ export default function MenuPrincipal({
               alt=""
               className="w-full h-full object-cover object-left filter brightness-125"
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#0E2548] via-[#0E2548]/80 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#3B0764] via-[#3B0764]/75 to-transparent" />
           </div>
 
           <div className="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
@@ -317,21 +310,21 @@ export default function MenuPrincipal({
                 <span>Hola, {nombreMayusculas}</span>
                 <span className="text-2xl sm:text-3xl">👋</span>
               </h2>
-              <p className="text-sm sm:text-base font-semibold text-slate-200">
+              <p className="text-sm sm:text-base font-semibold text-[#F3C969]">
                 Bienvenido a tu portal de actualización docente.
               </p>
-              <p className="text-xs sm:text-sm text-slate-300 opacity-90">
+              <p className="text-xs sm:text-sm text-slate-200 opacity-90">
                 Aquí podrás gestionar tus cursos, constancias y más.
               </p>
             </div>
 
             {/* Módulo de Departamento a la derecha */}
-            <div className="flex items-center gap-3.5 bg-white/10 backdrop-blur-xs border border-white/15 rounded-xl px-4 py-3 shrink-0 max-w-xs shadow-inner">
-              <div className="w-10 h-10 rounded-full bg-white/20 border border-white/30 flex items-center justify-center text-xl shrink-0">
+            <div className="flex items-center gap-3.5 bg-white/10 backdrop-blur-xs border border-[#C9A227]/40 rounded-xl px-4 py-3 shrink-0 max-w-xs shadow-inner">
+              <div className="w-10 h-10 rounded-full bg-[#C9A227]/20 border border-[#C9A227]/60 flex items-center justify-center text-xl shrink-0">
                 🎓
               </div>
               <div className="min-w-0">
-                <p className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">
+                <p className="text-[10px] font-bold text-[#F3C969] uppercase tracking-wider">
                   Departamento
                 </p>
                 <p className="text-xs sm:text-sm font-bold text-white truncate">
@@ -347,7 +340,7 @@ export default function MenuPrincipal({
         {/* ======================================================================= */}
         <div className="space-y-3">
           <h3 className={`font-bold text-xs sm:text-sm uppercase tracking-wider ${
-            esNoche ? 'text-blue-300' : 'text-[#1B396A]'
+            esNoche ? 'text-[#F3C969]' : 'text-[#581C87]'
           }`}>
             Tu actividad
           </h3>
@@ -357,13 +350,13 @@ export default function MenuPrincipal({
             {/* Card 1: Cursos realizados */}
             <div className={`rounded-xl border p-4 transition-all flex items-center gap-3.5 ${
               esNoche
-                ? 'bg-[#132247] border-slate-800 shadow-none'
-                : 'bg-white border-slate-200 shadow-2xs hover:shadow-xs'
+                ? 'bg-[#2A1245] border-purple-900/70 shadow-none'
+                : 'bg-white border-slate-300 shadow-2xs hover:shadow-xs'
             }`}>
               <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-xl shrink-0 ${
                 esNoche
-                  ? 'bg-blue-950/80 border border-blue-800/60 text-blue-300'
-                  : 'bg-blue-50 border border-blue-200 text-blue-600'
+                  ? 'bg-purple-950/90 border border-purple-800/70 text-purple-300'
+                  : 'bg-purple-50 border border-purple-200 text-[#581C87]'
               }`}>
                 📖
               </div>
@@ -380,8 +373,8 @@ export default function MenuPrincipal({
             {/* Card 2: Constancias disponibles */}
             <div className={`rounded-xl border p-4 transition-all flex items-center gap-3.5 ${
               esNoche
-                ? 'bg-[#132247] border-slate-800 shadow-none'
-                : 'bg-white border-slate-200 shadow-2xs hover:shadow-xs'
+                ? 'bg-[#2A1245] border-purple-900/70 shadow-none'
+                : 'bg-white border-slate-300 shadow-2xs hover:shadow-xs'
             }`}>
               <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-xl shrink-0 ${
                 esNoche
@@ -403,13 +396,13 @@ export default function MenuPrincipal({
             {/* Card 3: Horas acumuladas */}
             <div className={`rounded-xl border p-4 transition-all flex items-center gap-3.5 ${
               esNoche
-                ? 'bg-[#132247] border-slate-800 shadow-none'
-                : 'bg-white border-slate-200 shadow-2xs hover:shadow-xs'
+                ? 'bg-[#2A1245] border-purple-900/70 shadow-none'
+                : 'bg-white border-slate-300 shadow-2xs hover:shadow-xs'
             }`}>
               <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-xl shrink-0 ${
                 esNoche
-                  ? 'bg-emerald-950/80 border border-emerald-800/60 text-emerald-300'
-                  : 'bg-emerald-50 border border-emerald-200 text-emerald-600'
+                  ? 'bg-slate-800 border border-slate-700 text-slate-300'
+                  : 'bg-slate-100 border border-slate-300 text-slate-700'
               }`}>
                 🕒
               </div>
@@ -426,8 +419,8 @@ export default function MenuPrincipal({
             {/* Card 4: Cobertura de cursos */}
             <div className={`rounded-xl border p-4 transition-all flex items-center gap-3.5 ${
               esNoche
-                ? 'bg-[#132247] border-slate-800 shadow-none'
-                : 'bg-white border-slate-200 shadow-2xs hover:shadow-xs'
+                ? 'bg-[#2A1245] border-purple-900/70 shadow-none'
+                : 'bg-white border-slate-300 shadow-2xs hover:shadow-xs'
             }`}>
               <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-xl shrink-0 ${
                 esNoche
@@ -456,28 +449,28 @@ export default function MenuPrincipal({
         {/* ======================================================================= */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6">
 
-          {/* TARJETA 1: INSCRIPCIÓN A CURSOS (AZUL) */}
+          {/* TARJETA 1: INSCRIPCIÓN A CURSOS (MORADO Y DORADO) */}
           <div
             onClick={() => onIr('inscripcion')}
             className={`group rounded-2xl border transition-all overflow-hidden flex flex-col justify-between cursor-pointer ${
               esNoche
-                ? 'bg-[#132247] border-slate-800 hover:border-blue-500/50 shadow-none hover:shadow-lg hover:shadow-blue-950/40'
-                : 'bg-white border-slate-200 hover:border-blue-300 shadow-xs hover:shadow-lg'
+                ? 'bg-[#2A1245] border-purple-900/70 hover:border-[#C9A227]/60 shadow-none hover:shadow-lg hover:shadow-purple-950/40'
+                : 'bg-white border-slate-300 hover:border-[#C9A227] shadow-xs hover:shadow-lg'
             }`}
           >
             {/* Encabezado visual fotográfico ilustrativo */}
-            <div className="relative h-28 sm:h-32 bg-gradient-to-r from-blue-700 via-blue-600 to-sky-500 overflow-hidden">
+            <div className="relative h-28 sm:h-32 bg-gradient-to-r from-[#581C87] via-[#6B21A8] to-[#7E22CE] overflow-hidden">
               <img
                 src="https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=600&auto=format&fit=crop&q=80"
                 alt=""
                 className="w-full h-full object-cover mix-blend-overlay opacity-60 group-hover:scale-105 transition-transform duration-500"
               />
               <div className={`absolute inset-0 bg-gradient-to-t via-transparent to-transparent ${
-                esNoche ? 'from-[#132247]' : 'from-white'
+                esNoche ? 'from-[#2A1245]' : 'from-white'
               }`} />
               
               {/* Badge Circular Flotante */}
-              <div className="absolute bottom-2 left-5 w-12 h-12 rounded-xl bg-[#026AA2] text-white flex items-center justify-center text-2xl shadow-md border-2 border-white/80">
+              <div className="absolute bottom-2 left-5 w-12 h-12 rounded-xl bg-[#581C87] text-white flex items-center justify-center text-2xl shadow-md border-2 border-[#C9A227]/90">
                 📖
               </div>
             </div>
@@ -486,7 +479,7 @@ export default function MenuPrincipal({
             <div className="p-5 pt-3 space-y-3 flex-1 flex flex-col justify-between">
               <div>
                 <h4 className={`font-serif text-lg font-bold transition-colors ${
-                  esNoche ? 'text-white group-hover:text-blue-300' : 'text-[#1B396A] group-hover:text-blue-700'
+                  esNoche ? 'text-white group-hover:text-[#F3C969]' : 'text-[#581C87] group-hover:text-[#6B21A8]'
                 }`}>
                   Inscripción a Cursos
                 </h4>
@@ -500,13 +493,13 @@ export default function MenuPrincipal({
               <div className="pt-2 flex items-center justify-between">
                 <button
                   type="button"
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#026AA2] hover:bg-[#025684] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#6B21A8] hover:bg-[#581C87] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
                 >
                   <span>Ir a inscripción</span>
                   <span className="text-sm">›</span>
                 </button>
                 <span className={`text-lg font-bold transition-all group-hover:translate-x-1 ${
-                  esNoche ? 'text-slate-500 group-hover:text-blue-300' : 'text-slate-400 group-hover:text-[#026AA2]'
+                  esNoche ? 'text-slate-500 group-hover:text-[#F3C969]' : 'text-slate-400 group-hover:text-[#581C87]'
                 }`}>
                   →
                 </span>
@@ -519,8 +512,8 @@ export default function MenuPrincipal({
             onClick={() => onIr('historial')}
             className={`group rounded-2xl border transition-all overflow-hidden flex flex-col justify-between cursor-pointer ${
               esNoche
-                ? 'bg-[#132247] border-slate-800 hover:border-emerald-500/50 shadow-none hover:shadow-lg hover:shadow-emerald-950/40'
-                : 'bg-white border-slate-200 hover:border-emerald-300 shadow-xs hover:shadow-lg'
+                ? 'bg-[#2A1245] border-purple-900/70 hover:border-emerald-500/50 shadow-none hover:shadow-lg hover:shadow-emerald-950/40'
+                : 'bg-white border-slate-300 hover:border-emerald-400 shadow-xs hover:shadow-lg'
             }`}
           >
             {/* Encabezado visual fotográfico ilustrativo */}
@@ -531,7 +524,7 @@ export default function MenuPrincipal({
                 className="w-full h-full object-cover mix-blend-overlay opacity-60 group-hover:scale-105 transition-transform duration-500"
               />
               <div className={`absolute inset-0 bg-gradient-to-t via-transparent to-transparent ${
-                esNoche ? 'from-[#132247]' : 'from-white'
+                esNoche ? 'from-[#2A1245]' : 'from-white'
               }`} />
               
               {/* Badge Circular Flotante */}
@@ -544,7 +537,7 @@ export default function MenuPrincipal({
             <div className="p-5 pt-3 space-y-3 flex-1 flex flex-col justify-between">
               <div>
                 <h4 className={`font-serif text-lg font-bold transition-colors ${
-                  esNoche ? 'text-white group-hover:text-emerald-300' : 'text-[#1B396A] group-hover:text-[#0E7A62]'
+                  esNoche ? 'text-white group-hover:text-emerald-300' : 'text-[#581C87] group-hover:text-[#0E7A62]'
                 }`}>
                   Historial de Cursos
                 </h4>
@@ -572,17 +565,17 @@ export default function MenuPrincipal({
             </div>
           </div>
 
-          {/* TARJETA 3: DESCARGA DE CONSTANCIAS (NARANJA / AMBER) */}
+          {/* TARJETA 3: DESCARGA DE CONSTANCIAS (DORADO / ÁMBAR) */}
           <div
             onClick={() => onIr('constancias')}
             className={`group rounded-2xl border transition-all overflow-hidden flex flex-col justify-between cursor-pointer ${
               esNoche
-                ? 'bg-[#132247] border-slate-800 hover:border-amber-500/50 shadow-none hover:shadow-lg hover:shadow-amber-950/40'
-                : 'bg-white border-slate-200 hover:border-amber-300 shadow-xs hover:shadow-lg'
+                ? 'bg-[#2A1245] border-purple-900/70 hover:border-[#C9A227]/60 shadow-none hover:shadow-lg hover:shadow-amber-950/40'
+                : 'bg-white border-slate-300 hover:border-[#C9A227] shadow-xs hover:shadow-lg'
             }`}
           >
             {/* Encabezado visual fotográfico ilustrativo */}
-            <div className="relative h-28 sm:h-32 bg-gradient-to-r from-amber-700 via-orange-600 to-amber-500 overflow-hidden">
+            <div className="relative h-28 sm:h-32 bg-gradient-to-r from-[#9A7412] via-[#C9A227] to-[#B45309] overflow-hidden">
               <img
                 src="https://images.unsplash.com/photo-1606326608606-aa0b62935f2b?w=600&auto=format&fit=crop&q=80"
                 onError={(e) => {
@@ -592,11 +585,11 @@ export default function MenuPrincipal({
                 className="w-full h-full object-cover mix-blend-overlay opacity-85 group-hover:scale-105 transition-transform duration-500"
               />
               <div className={`absolute inset-0 bg-gradient-to-t via-transparent to-transparent ${
-                esNoche ? 'from-[#132247]' : 'from-white'
+                esNoche ? 'from-[#2A1245]' : 'from-white'
               }`} />
               
               {/* Badge Circular Flotante */}
-              <div className="absolute bottom-2 left-5 w-12 h-12 rounded-xl bg-[#C45500] text-white flex items-center justify-center text-2xl shadow-md border-2 border-white/80">
+              <div className="absolute bottom-2 left-5 w-12 h-12 rounded-xl bg-[#B8860B] text-white flex items-center justify-center text-2xl shadow-md border-2 border-white/80">
                 📜
               </div>
             </div>
@@ -605,7 +598,7 @@ export default function MenuPrincipal({
             <div className="p-5 pt-3 space-y-3 flex-1 flex flex-col justify-between">
               <div>
                 <h4 className={`font-serif text-lg font-bold transition-colors ${
-                  esNoche ? 'text-white group-hover:text-amber-300' : 'text-[#1B396A] group-hover:text-[#C45500]'
+                  esNoche ? 'text-white group-hover:text-[#F3C969]' : 'text-[#581C87] group-hover:text-[#9A7412]'
                 }`}>
                   Descarga de Constancias
                 </h4>
@@ -639,28 +632,28 @@ export default function MenuPrincipal({
             </div>
           </div>
 
-          {/* TARJETA 4: PREREGISTRO DE CURSO (PÚRPURA / MORADO) */}
+          {/* TARJETA 4: PREREGISTRO DE CURSO (GRIS / MORADO Y DORADO) */}
           <div
             onClick={() => onIr('preregistro')}
             className={`group rounded-2xl border transition-all overflow-hidden flex flex-col justify-between cursor-pointer ${
               esNoche
-                ? 'bg-[#132247] border-slate-800 hover:border-purple-500/50 shadow-none hover:shadow-lg hover:shadow-purple-950/40'
-                : 'bg-white border-slate-200 hover:border-purple-300 shadow-xs hover:shadow-lg'
+                ? 'bg-[#2A1245] border-purple-900/70 hover:border-[#C9A227]/60 shadow-none hover:shadow-lg hover:shadow-purple-950/40'
+                : 'bg-white border-slate-300 hover:border-[#C9A227] shadow-xs hover:shadow-lg'
             }`}
           >
             {/* Encabezado visual fotográfico ilustrativo */}
-            <div className="relative h-28 sm:h-32 bg-gradient-to-r from-purple-800 via-purple-700 to-indigo-600 overflow-hidden">
+            <div className="relative h-28 sm:h-32 bg-gradient-to-r from-[#4B5563] via-[#581C87] to-[#6B21A8] overflow-hidden">
               <img
                 src="https://images.unsplash.com/photo-1434030216411-0b793f4b4173?w=600&auto=format&fit=crop&q=80"
                 alt=""
                 className="w-full h-full object-cover mix-blend-overlay opacity-60 group-hover:scale-105 transition-transform duration-500"
               />
               <div className={`absolute inset-0 bg-gradient-to-t via-transparent to-transparent ${
-                esNoche ? 'from-[#132247]' : 'from-white'
+                esNoche ? 'from-[#2A1245]' : 'from-white'
               }`} />
               
               {/* Badge Circular Flotante */}
-              <div className="absolute bottom-2 left-5 w-12 h-12 rounded-xl bg-[#5B32A8] text-white flex items-center justify-center text-2xl shadow-md border-2 border-white/80">
+              <div className="absolute bottom-2 left-5 w-12 h-12 rounded-xl bg-[#475569] text-white flex items-center justify-center text-2xl shadow-md border-2 border-[#C9A227]/90">
                 ✏️
               </div>
             </div>
@@ -669,7 +662,7 @@ export default function MenuPrincipal({
             <div className="p-5 pt-3 space-y-3 flex-1 flex flex-col justify-between">
               <div>
                 <h4 className={`font-serif text-lg font-bold transition-colors ${
-                  esNoche ? 'text-white group-hover:text-purple-300' : 'text-[#1B396A] group-hover:text-[#5B32A8]'
+                  esNoche ? 'text-white group-hover:text-[#F3C969]' : 'text-[#581C87] group-hover:text-[#6B21A8]'
                 }`}>
                   Preregistro de Curso
                 </h4>
@@ -683,13 +676,13 @@ export default function MenuPrincipal({
               <div className="pt-2 flex items-center justify-between">
                 <button
                   type="button"
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#5B32A8] hover:bg-[#4a288c] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#581C87] hover:bg-[#3B0764] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
                 >
                   <span>Ir a preregistro</span>
                   <span className="text-sm">›</span>
                 </button>
                 <span className={`text-lg font-bold transition-all group-hover:translate-x-1 ${
-                  esNoche ? 'text-slate-500 group-hover:text-purple-300' : 'text-slate-400 group-hover:text-[#5B32A8]'
+                  esNoche ? 'text-slate-500 group-hover:text-[#F3C969]' : 'text-slate-400 group-hover:text-[#581C87]'
                 }`}>
                   →
                 </span>
@@ -708,17 +701,17 @@ export default function MenuPrincipal({
               onClick={() => onIr('administracion')}
               className={`group rounded-2xl border p-5 transition-all flex items-center justify-between cursor-pointer ${
                 esNoche
-                  ? 'bg-gradient-to-r from-[#132247] via-[#1c2e5a] to-[#132247] border-slate-800 hover:border-slate-700 shadow-none'
-                  : 'bg-gradient-to-r from-slate-100 via-blue-50/70 to-slate-100 border-slate-200 hover:border-slate-300 shadow-xs hover:shadow-md'
+                  ? 'bg-gradient-to-r from-[#2A1245] via-[#3B0764] to-[#2A1245] border-[#C9A227]/40 hover:border-[#C9A227] shadow-none'
+                  : 'bg-gradient-to-r from-slate-100 via-purple-50/70 to-slate-100 border-slate-300 hover:border-[#C9A227] shadow-xs hover:shadow-md'
               }`}
             >
               <div className="flex items-center gap-4">
-                <div className="w-12 h-12 rounded-xl bg-[#3A5A80] text-white flex items-center justify-center text-2xl shrink-0 shadow-xs">
+                <div className="w-12 h-12 rounded-xl bg-[#581C87] text-white border border-[#C9A227]/70 flex items-center justify-center text-2xl shrink-0 shadow-xs">
                   ⚙️
                 </div>
                 <div>
                   <h4 className={`font-serif text-base font-bold transition-colors ${
-                    esNoche ? 'text-white group-hover:text-blue-300' : 'text-[#1B396A] group-hover:text-blue-800'
+                    esNoche ? 'text-white group-hover:text-[#F3C969]' : 'text-[#581C87] group-hover:text-[#3B0764]'
                   }`}>
                     Panel de Administración
                   </h4>
@@ -729,7 +722,7 @@ export default function MenuPrincipal({
               </div>
 
               <span className={`text-xl font-bold transition-all group-hover:translate-x-1 ${
-                esNoche ? 'text-slate-400 group-hover:text-blue-300' : 'text-slate-400 group-hover:text-[#1B396A]'
+                esNoche ? 'text-slate-400 group-hover:text-[#F3C969]' : 'text-slate-500 group-hover:text-[#581C87]'
               }`}>
                 →
               </span>
@@ -741,7 +734,7 @@ export default function MenuPrincipal({
               className={`group rounded-2xl border p-5 transition-all flex items-center justify-between cursor-pointer ${
                 esNoche
                   ? 'bg-gradient-to-r from-[#1a2e3b] via-[#12283a] to-[#1a2e3b] border-teal-900 hover:border-teal-700 shadow-none'
-                  : 'bg-gradient-to-r from-emerald-50/80 via-teal-50/60 to-blue-50/70 border-teal-200 hover:border-teal-300 shadow-xs hover:shadow-md'
+                  : 'bg-gradient-to-r from-emerald-50/80 via-teal-50/60 to-slate-100 border-slate-300 hover:border-teal-400 shadow-xs hover:shadow-md'
               }`}
             >
               <div className="flex items-center gap-4">
@@ -751,7 +744,7 @@ export default function MenuPrincipal({
                 <div>
                   <div className="flex items-center gap-2">
                     <h4 className={`font-serif text-base font-bold transition-colors ${
-                      esNoche ? 'text-white group-hover:text-teal-300' : 'text-[#1B396A] group-hover:text-teal-800'
+                      esNoche ? 'text-white group-hover:text-teal-300' : 'text-[#581C87] group-hover:text-teal-800'
                     }`}>
                       Análisis de Encuestas
                     </h4>
@@ -767,49 +760,6 @@ export default function MenuPrincipal({
 
               <span className={`text-xl font-bold transition-all group-hover:translate-x-1 ${
                 esNoche ? 'text-slate-400 group-hover:text-teal-300' : 'text-slate-400 group-hover:text-teal-800'
-              }`}>
-                →
-              </span>
-            </div>
-          </div>
-        )}
-
-        {/* ======================================================================= */}
-        {/* 3.4b. ACCESO A PROYECTOS DE DOCENCIA / LISTAS DE ASISTENCIA             */}
-        {/* ======================================================================= */}
-        {mostrarTarjetaProyectos && (
-          <div className="space-y-3">
-            <div
-              onClick={() => onIr('proyectos-docencia')}
-              className={`group rounded-2xl border p-5 transition-all flex items-center justify-between cursor-pointer ${
-                esNoche
-                  ? 'bg-gradient-to-r from-[#132247] via-[#1c2e5a] to-[#132247] border-emerald-800 hover:border-emerald-600 shadow-none'
-                  : 'bg-gradient-to-r from-emerald-50/90 via-teal-50/60 to-blue-50/60 border-emerald-200 hover:border-emerald-400 shadow-xs hover:shadow-md'
-              }`}
-            >
-              <div className="flex items-center gap-4">
-                <div className="w-12 h-12 rounded-xl bg-emerald-700 text-white flex items-center justify-center text-2xl shrink-0 shadow-xs">
-                  📋
-                </div>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h4 className={`font-serif text-base font-bold transition-colors ${
-                      esNoche ? 'text-white group-hover:text-emerald-300' : 'text-[#1B396A] group-hover:text-emerald-800'
-                    }`}>
-                      Proyectos de Docencia · Listas de Asistencia
-                    </h4>
-                    <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-full border border-emerald-300">
-                      {departamentoProyectosDocencia || docente?.departamento}
-                    </span>
-                  </div>
-                  <p className={`text-xs mt-0.5 ${esNoche ? 'text-slate-300' : 'text-slate-600'}`}>
-                    Consulta los cursos de tu departamento y descarga las listas oficiales de asistencia (PDF / Excel).
-                  </p>
-                </div>
-              </div>
-
-              <span className={`text-xl font-bold transition-all group-hover:translate-x-1 ${
-                esNoche ? 'text-slate-400 group-hover:text-emerald-300' : 'text-slate-400 group-hover:text-emerald-800'
               }`}>
                 →
               </span>

@@ -280,7 +280,19 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido, esSupe
   }
 
   function renderExpedienteCurso(curso, conv, preregistro, enEdicion = false) {
-    if (!preregistro) return null
+    if (!preregistro && !curso?.id) return null
+    if (!preregistro) {
+      return (
+        <div className={`rounded-xl border border-itd-navy/10 bg-itd-sand/20 p-3 space-y-2.5 ${enEdicion ? 'sm:col-span-2' : 'mt-1'}`}>
+          <EvidenciasDrivePanel
+            item={null}
+            cursoAsociado={curso}
+            convocatoria={conv}
+            compact
+          />
+        </div>
+      )
+    }
     const ev = evaluacionesPorPreregistro[preregistro.id] || null
     const itemParaOficio = construirItemParaOficio(curso, conv, preregistro, enEdicion)
     const cursoClave = curso.id || preregistro.id
@@ -2097,7 +2109,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido, esSupe
                             })()}
                           </div>
                           <div className="flex flex-col gap-1.5 w-full sm:w-48 shrink-0">
-                            {preregistroVinculado && (
+                            {(preregistroVinculado || curso.id) && (
                               <button
                                 type="button"
                                 onClick={() => setDocumentosCursoId(documentosCursoId === curso.id ? null : curso.id)}
@@ -2107,7 +2119,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido, esSupe
                                     : 'border border-blue-200 text-blue-700 hover:bg-blue-50'
                                 }`}
                               >
-                                📄 Documentos
+                                {preregistroVinculado ? '📄 Documentos' : '📁 Evidencias'}
                               </button>
                             )}
                             <button
@@ -2190,7 +2202,7 @@ export default function AdminConvocatorias({ prefill, onPrefillConsumido, esSupe
                           </div>
                         </div>
 
-                        {documentosCursoId === curso.id && preregistroVinculado && (
+                        {documentosCursoId === curso.id && (
                           renderExpedienteCurso(curso, conv, preregistroVinculado, false)
                         )}
                         

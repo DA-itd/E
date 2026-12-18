@@ -17,6 +17,7 @@ import AutocompleteInput from './AutocompleteInput';
 import EvaluacionInstructor from './EvaluacionInstructor';
 import ModalExpedientePDF from './ModalExpedientePDF';
 import EvidenciasDrivePanel from './EvidenciasDrivePanel';
+import { esInstructorEnCampo } from '../lib/instructores';
 
 const DEPARTAMENTOS = [
   'DEPARTAMENTO DE CIENCIAS BÁSICAS',
@@ -373,7 +374,7 @@ export default function PreregistroCurso({ docente, onSalir }) {
         .order('created_at', { ascending: false }),
       supabase
         .from('cursos')
-        .select('id, folio, nombre, instructor, convocatoria_id, fecha_inicio, fecha_fin, semana, horario, horas, tipo, status, objetivo, departamento')
+        .select('id, folio, nombre, instructor, convocatoria_id, fecha_inicio, fecha_fin, semana, horario, horas, tipo, status, objetivo, departamento, convocatorias(id, nombre, mes, anio, fecha_inicio)')
         .order('created_at', { ascending: false })
         .limit(500),
     ]);
@@ -1871,6 +1872,86 @@ export default function PreregistroCurso({ docente, onSalir }) {
           </div>
         )}
       </div>
+
+      {(() => {
+        if (!docente?.nombre_completo || !Array.isArray(cursosExistentes) || cursosExistentes.length === 0) {
+          return null;
+        }
+        const misIdsCursos = new Set();
+        const misFoliosCursos = new Set();
+        (misPreregistros || []).forEach((p) => {
+          const asociado = buscarCursoAsociado(p, cursosExistentes, convocatoria?.id);
+          if (asociado?.id) misIdsCursos.add(asociado.id);
+          if (p.curso_id) misIdsCursos.add(p.curso_id);
+          if (p.folio_asignado) misFoliosCursos.add(String(p.folio_asignado).trim().toUpperCase());
+          if (asociado?.folio) misFoliosCursos.add(String(asociado.folio).trim().toUpperCase());
+        });
+
+        const cursosComoInstructor = cursosExistentes.filter((c) => {
+          if (c.status === 'borrador' && !c.folio) return false;
+          if (!esInstructorEnCampo(c.instructor, docente.nombre_completo)) return false;
+          if (misIdsCursos.has(c.id)) return false;
+          const f = String(c.folio || '').trim().toUpperCase();
+          if (f && misFoliosCursos.has(f)) return false;
+          return true;
+        });
+
+        if (cursosComoInstructor.length === 0) return null;
+
+        return (
+          <div className="mt-8 pt-6 border-t border-itd-navy/10">
+            <h3 className="text-sm font-semibold text-itd-navyDark/80 mb-1">
+              Cursos que imparto como Instructor (Evidencias)
+            </h3>
+            <p className="text-xs text-itd-navyDark/60 mb-3">
+              Cursos registrados en los que figuras como instructor(a). Aquí puedes subir y consultar tus evidencias.
+            </p>
+            <div className="space-y-3">
+              {cursosComoInstructor.map((curso) => {
+                const convCurso =
+                  curso.convocatorias ||
+                  convocatoriasExtemporaneas.find((c) => c.id === curso.convocatoria_id) ||
+                  convocatoria;
+                const rango =
+                  curso.fecha_inicio && curso.fecha_fin
+                    ? formatearRangoFechas(curso.fecha_inicio, curso.fecha_fin)
+                    : null;
+                return (
+                  <div key={curso.id} className="rounded-xl border border-amber-200 bg-amber-50/20 p-4 space-y-3">
+                    <div>
+                      <p className="font-semibold text-itd-navyDark">{curso.nombre}</p>
+                      <p className="text-xs text-itd-navyDark/60 mt-1 flex flex-wrap items-center gap-2">
+                        {esPeriodoExtemporaneo(curso.semana) ? (
+                          <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200 font-semibold">
+                            📌 Extemporáneo (dirigido)
+                          </span>
+                        ) : (
+                          <span>{etiquetaPeriodo(curso.semana)}</span>
+                        )}
+                        {rango && (
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
+                            📅 {rango}
+                          </span>
+                        )}
+                        {curso.folio && (
+                          <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 font-mono font-bold text-[11px]">
+                            Folio: {curso.folio}
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                    <EvidenciasDrivePanel
+                      item={null}
+                      cursoAsociado={curso}
+                      convocatoria={convCurso}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
 
       {mostrarEvaluacion && preregistroSeleccionado && (
         <EvaluacionInstructor
