@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import { formatearRangoFechas } from '../lib/formatoFechas'
+import { guardarEstadoAsistenciaCurso, obtenerEstadoAsistenciaCursos } from '../lib/asistenciaCursos'
 
 export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = '' }) {
   const [convocatorias, setConvocatorias] = useState([])
@@ -10,6 +11,8 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
   const [inscritos, setInscritos] = useState([])
   const [cargando, setCargando] = useState(false)
   const [guardandoId, setGuardandoId] = useState(null)
+  const [listaActualizada, setListaActualizada] = useState(false)
+  const [guardandoListaEstado, setGuardandoListaEstado] = useState(false)
   const [corrigiendoFolios, setCorrigiendoFolios] = useState(false)
   const [avisoFolios, setAvisoFolios] = useState(null)
   const [errorMsg, setErrorMsg] = useState('')
@@ -30,6 +33,7 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
   useEffect(() => {
     setAvisoFolios(null)
     setErrorMsg('')
+    setListaActualizada(false)
     if (cursoId) cargarInscritos(cursoId)
     else setInscritos([])
   }, [cursoId])
@@ -60,11 +64,15 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
   async function cargarInscritos(cId) {
     setCargando(true)
     setErrorMsg('')
-    const { data, error } = await supabase
-      .from('inscripciones')
-      .select('id, estado, docente_id, folio_personal, asistencia_aprobada, fecha_inscripcion, docentes(nombre_completo, email, departamento)')
-      .eq('curso_id', cId)
-      .order('fecha_inscripcion', { ascending: true })
+    const cursoObj = cursos.find((c) => c.id === cId) || { id: cId }
+    const [{ data, error }, mapaEstado] = await Promise.all([
+      supabase
+        .from('inscripciones')
+        .select('id, estado, docente_id, folio_personal, asistencia_aprobada, fecha_inscripcion, docentes(nombre_completo, email, departamento)')
+        .eq('curso_id', cId)
+        .order('fecha_inscripcion', { ascending: true }),
+      obtenerEstadoAsistenciaCursos([cursoObj]).catch(() => ({})),
+    ])
 
     if (error) {
       console.error('Error al cargar inscritos:', error)
@@ -78,7 +86,24 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
       (a.docentes?.nombre_completo || '').localeCompare(b.docentes?.nombre_completo || '', 'es')
     )
     setInscritos(ordenados)
+    setListaActualizada(Boolean(mapaEstado?.[cId]?.actualizada))
     setCargando(false)
+  }
+
+  async function cambiarEstadoListaCurso(valor, silencioso = false) {
+    if (!cursoId) return
+    setGuardandoListaEstado(true)
+    if (!silencioso) setErrorMsg('')
+    const res = await guardarEstadoAsistenciaCurso(cursoId, valor)
+    if (res.ok) {
+      setListaActualizada(Boolean(valor))
+      setCursos((prev) =>
+        prev.map((c) => (c.id === cursoId ? { ...c, asistencia_actualizada: Boolean(valor) } : c))
+      )
+    } else if (!silencioso) {
+      setErrorMsg(res.errorMsg || 'No se pudo guardar el estado de la lista de asistencia.')
+    }
+    setGuardandoListaEstado(false)
   }
 
   async function marcarAsistencia(insId, valor) {
@@ -91,7 +116,18 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
     if (error) {
       setErrorMsg('No se pudo actualizar la asistencia: ' + error.message)
     } else {
-      setInscritos((prev) => prev.map((i) => (i.id === insId ? { ...i, asistencia_aprobada: valor } : i)))
+      const siguienteLista = inscritos.map((i) => (i.id === insId ? { ...i, asistencia_aprobada: valor } : i))
+      setInscritos(siguienteLista)
+
+      // Si todos los participantes activos ya fueron evaluados (Activo / No Activo),
+      // marcamos automáticamente la lista de asistencia del curso como actualizada.
+      const activosSig = siguienteLista.filter((i) => i.estado === 'activo')
+      const sinRevisarSig = activosSig.filter(
+        (i) => i.asistencia_aprobada !== true && i.asistencia_aprobada !== false
+      ).length
+      if (activosSig.length > 0 && sinRevisarSig === 0 && !listaActualizada) {
+        await cambiarEstadoListaCurso(true, true)
+      }
     }
     setGuardandoId(null)
   }
@@ -113,6 +149,11 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
   }
 
   const cursoSeleccionado = cursos.find((c) => c.id === cursoId)
+  const inscritosActivos = inscritos.filter((i) => i.estado === 'activo')
+  const aprobadosCount = inscritosActivos.filter((i) => i.asistencia_aprobada === true).length
+  const evaluadosCount = inscritosActivos.filter(
+    (i) => i.asistencia_aprobada === true || i.asistencia_aprobada === false
+  ).length
 
   const conteoFolios = {}
   inscritos.forEach((i) => {
@@ -241,10 +282,59 @@ export default function AdminAsistencia({ esSuperAdmin = true, miDepartamento = 
       </div>
 
       {cursoSeleccionado && (
-        <p className="text-xs text-itd-navyDark/50 mb-4">
-          {formatearRangoFechas(cursoSeleccionado.fecha_inicio, cursoSeleccionado.fecha_fin)} ·{' '}
-          {cursoSeleccionado.semana}
-        </p>
+        <div className="mb-4 space-y-3">
+          <p className="text-xs text-itd-navyDark/50">
+            {formatearRangoFechas(cursoSeleccionado.fecha_inicio, cursoSeleccionado.fecha_fin)} ·{' '}
+            {cursoSeleccionado.semana}
+          </p>
+
+          {!cargando && (
+            <div
+              className={`rounded-xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${
+                listaActualizada
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+                  : 'border-amber-200 bg-amber-50 text-amber-950'
+              }`}
+            >
+              <div className="text-xs sm:text-sm">
+                <p className="font-semibold">
+                  {listaActualizada
+                    ? '✅ Lista de asistencia actualizada para el instructor'
+                    : '⏳ Lista de asistencia pendiente de confirmar para el instructor'}
+                </p>
+                <p className="text-xs opacity-80 mt-0.5">
+                  {inscritosActivos.length === 0
+                    ? 'Sin participantes activos registrados.'
+                    : `${evaluadosCount} de ${inscritosActivos.length} participante(s) revisado(s) (${aprobadosCount} acreditado(s)). `}
+                  {listaActualizada
+                    ? 'El instructor ya cumple el candado de asistencia para descargar su reconocimiento (además debe subir sus evidencias).'
+                    : 'Al terminar de pasar asistencia (o haciendo clic en el botón), se desbloquea el candado de asistencia del instructor.'}
+                </p>
+              </div>
+              <div className="shrink-0">
+                {listaActualizada ? (
+                  <button
+                    type="button"
+                    onClick={() => cambiarEstadoListaCurso(false)}
+                    disabled={guardandoListaEstado}
+                    className="rounded-lg border border-emerald-400 bg-white hover:bg-emerald-100 text-emerald-900 px-3 py-1.5 text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    {guardandoListaEstado ? 'Guardando…' : '🔒 Marcar como pendiente'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => cambiarEstadoListaCurso(true)}
+                    disabled={guardandoListaEstado}
+                    className="rounded-lg bg-itd-navy hover:bg-itd-navyDark text-white px-3.5 py-2 text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    {guardandoListaEstado ? 'Guardando…' : '✅ Confirmar lista de asistencia actualizada'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       )}
 
       {errorMsg && (
