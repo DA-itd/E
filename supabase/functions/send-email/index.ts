@@ -44,8 +44,8 @@ function validarUrlAppsScript(rawUrl: string): URL {
   if (!hostsPermitidos.includes(parsed.hostname.toLowerCase())) {
     throw new Error('APPS_SCRIPT_WEBHOOK_URL debe apuntar a script.google.com.')
   }
-  if (!parsed.pathname.startsWith('/macros/')) {
-    throw new Error('APPS_SCRIPT_WEBHOOK_URL debe ser una URL /macros/ de Aplicación web.')
+  if (!/^\/(?:a\/[^/]+\/)?macros\//.test(parsed.pathname)) {
+    throw new Error('APPS_SCRIPT_WEBHOOK_URL debe ser una URL de Aplicación web de Apps Script (/macros/...).')
   }
   return parsed
 }
@@ -300,6 +300,122 @@ function construirCorreo({
     </body></html>`
 }
 
+function construirCorreoInvitacionEncuesta({
+  nombre,
+  curso,
+  folio,
+  fechas,
+  horario,
+  instructor,
+  urlPortal,
+}: {
+  nombre: string
+  curso: string
+  folio?: string
+  fechas?: string
+  horario?: string
+  instructor?: string
+  urlPortal?: string
+}) {
+  const portal = escapeHtml((urlPortal || 'https://act-doc-itd.vercel.app').trim())
+  const nombreSeguro = escapeHtml(nombre || 'Docente')
+  const cursoSeguro = escapeHtml(curso || 'Curso de Actualización Docente')
+  const folioSeguro = escapeHtml(folio || '')
+  const fechasSeguro = escapeHtml(fechas || '')
+  const horarioSeguro = escapeHtml(horario || '')
+  const instructorSeguro = escapeHtml(instructor || '')
+
+  const detallesHtml = [
+    folioSeguro
+      ? `<tr><td style="padding:3px 0;color:#475569;font-size:13px;"><strong>Folio:</strong> <span style="font-family:monospace;background:#e0f2fe;color:#0369a1;padding:2px 6px;border-radius:4px;font-weight:bold;">${folioSeguro}</span></td></tr>`
+      : '',
+    fechasSeguro
+      ? `<tr><td style="padding:3px 0;color:#475569;font-size:13px;"><strong>Fechas:</strong> ${fechasSeguro}</td></tr>`
+      : '',
+    horarioSeguro
+      ? `<tr><td style="padding:3px 0;color:#475569;font-size:13px;"><strong>Horario:</strong> ${horarioSeguro}</td></tr>`
+      : '',
+    instructorSeguro
+      ? `<tr><td style="padding:3px 0;color:#475569;font-size:13px;"><strong>Instructor(a):</strong> ${instructorSeguro}</td></tr>`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('')
+
+  return `<!DOCTYPE html>
+<html lang="es">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
+<body style="margin:0;padding:0;font-family:'Segoe UI',Arial,sans-serif;background-color:#f3f4f6;">
+  <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background-color:#f3f4f6;">
+    <tr>
+      <td align="center" style="padding:24px 12px;">
+        <div style="max-width:600px;margin:0 auto;background-color:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 10px 20px -5px rgba(27,57,106,0.14);text-align:left;">
+          <div style="background-color:#1B396A;padding:28px 24px;text-align:center;">
+            <img src="${LOGO_URL}" alt="ITD" style="height:72px;margin-bottom:12px;background-color:#ffffff;border-radius:50%;padding:6px;">
+            <h1 style="color:#ffffff;margin:0;font-size:21px;font-weight:bold;line-height:1.3;">
+              Encuesta de Opinión · Cierre de Curso
+            </h1>
+            <p style="color:#bfdbfe;margin:6px 0 0;font-size:13px;">
+              Coordinación de Actualización Docente · Formato ITD-AD-FO-09
+            </p>
+          </div>
+
+          <div style="padding:32px 28px;color:#1f2937;font-size:15px;line-height:1.65;">
+            <p style="margin-top:0;margin-bottom:16px;">
+              Estimado(a) <strong>${nombreSeguro}</strong>,
+            </p>
+            <p style="margin-top:0;margin-bottom:18px;color:#374151;">
+              Agradecemos tu participación en la jornada de capacitación docente. Nos encontramos en el cierre de tu curso y te invitamos amablemente a responder la <strong>Encuesta de Opinión (ITD-AD-FO-09)</strong>:
+            </p>
+
+            <div style="background-color:#f8fafc;border:1px solid #cbd5e1;border-left:4px solid #1B396A;border-radius:8px;padding:16px 18px;margin-bottom:20px;">
+              <h2 style="color:#1B396A;margin:0 0 8px 0;font-size:15px;text-transform:uppercase;line-height:1.4;">
+                ${cursoSeguro}
+              </h2>
+              ${detallesHtml ? `<table width="100%" border="0" cellspacing="0" cellpadding="0">${detallesHtml}</table>` : ''}
+            </div>
+
+            <div style="background-color:#fffbeb;border:1px solid #fde68a;border-left:4px solid #d97706;border-radius:8px;padding:14px 16px;margin-bottom:24px;">
+              <p style="margin:0 0 6px;font-size:13px;font-weight:bold;color:#92400e;">
+                Requisito para liberar tu constancia oficial:
+              </p>
+              <p style="margin:0;font-size:13px;color:#78350f;line-height:1.5;">
+                Responder la encuesta toma menos de <strong>3 minutos</strong> y es un requisito indispensable (junto con el registro de tu asistencia por parte de la coordinación) para habilitar la descarga de tu constancia en PDF.
+              </p>
+            </div>
+
+            <div style="text-align:center;margin:26px 0;">
+              <a href="${portal}" style="display:inline-block;background-color:#1B396A;color:#ffffff;text-decoration:none;font-weight:bold;font-size:15px;padding:13px 26px;border-radius:8px;box-shadow:0 4px 10px rgba(27,57,106,0.2);">
+                Responder Encuesta de Opinión →
+              </a>
+            </div>
+
+            <p style="font-size:12px;color:#64748b;text-align:center;margin:0;">
+              Ingresa al portal con tu correo institucional <strong>@itdurango.edu.mx</strong> en la sección <strong>Descarga de Constancias</strong>.<br>
+              Si el botón no abre, copia y pega este enlace:<br>
+              <a href="${portal}" style="color:#1B396A;word-break:break-all;">${portal}</a>
+            </p>
+          </div>
+
+          <div style="background-color:#f8fafc;padding:18px 20px;text-align:center;border-top:1px solid #e2e8f0;">
+            <p style="font-size:12px;font-weight:bold;color:#475569;margin:0;">
+              Coordinación de Actualización Docente · Desarrollo Académico
+            </p>
+            <p style="font-size:12px;color:#64748b;margin:4px 0 0;">
+              Instituto Tecnológico de Durango
+            </p>
+            <p style="font-size:11px;color:#94a3b8;margin:6px 0 0;font-style:italic;">
+              Este es un correo automático, favor de no responder a esta dirección.
+            </p>
+          </div>
+        </div>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders })
@@ -440,6 +556,54 @@ Deno.serve(async (req) => {
           tipo: 'recordatorio_preregistro',
           enviado_a: emailLimpio,
           curso: curso || '',
+          asunto: asuntoCorreo,
+          provider,
+        }),
+        {
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        }
+      )
+    }
+
+    // -------------------------------------------------------------------------
+    // CASO 1C: INVITACIÓN PROFESIONAL A ENCUESTA DE OPINIÓN (ITD-AD-FO-09)
+    // -------------------------------------------------------------------------
+    if (tipo === 'invitacion_encuesta') {
+      const { email, nombre, curso, folio, fechas, horario, instructor, urlPortal, asunto, html } = body
+      const emailLimpio = String(email || '').trim()
+      if (!esEmailValido(emailLimpio)) {
+        throw new Error('Falta un correo destinatario válido para enviar la invitación.')
+      }
+
+      const cursoNombre = String(curso || 'Curso de Actualización Docente').trim()
+      const asuntoCorreo = String(
+        asunto || `Encuesta de Opinión · ${cursoNombre} - Actualización Docente ITD`
+      ).trim()
+
+      const htmlCorreo =
+        html ||
+        construirCorreoInvitacionEncuesta({
+          nombre: String(nombre || 'Docente'),
+          curso: cursoNombre,
+          folio: folio ? String(folio) : '',
+          fechas: fechas ? String(fechas) : '',
+          horario: horario ? String(horario) : '',
+          instructor: instructor ? String(instructor) : '',
+          urlPortal: urlPortal ? String(urlPortal) : '',
+        })
+
+      const provider = await despacharCorreo({
+        to: emailLimpio,
+        subject: asuntoCorreo,
+        html: htmlCorreo,
+      })
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          tipo: 'invitacion_encuesta',
+          enviado_a: emailLimpio,
+          curso: cursoNombre,
           asunto: asuntoCorreo,
           provider,
         }),

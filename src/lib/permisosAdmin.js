@@ -18,5 +18,5 @@ export const PESTANAS_ADMIN = [
   { id: 'respaldo', label: 'Respaldo y Limpieza' },
   { id: 'docentes', label: 'Gestión de Docentes' },
   { id: 'formatos', label: 'Gestión de Formatos' },
-  { id: 'recordatorios', label: 'Recordatorios (WhatsApp)' }
+  { id: 'recordatorios', label: 'Recordatorios (Correo y WA)' }
 ]

@@ -5,6 +5,7 @@ import { supabase, DOMINIO_PERMITIDO } from './lib/supabaseClient'
 import { obtenerConvocatoriaActivaId } from './lib/convocatorias'
 import { PESTANAS_ADMIN } from './lib/permisosAdmin'
 import { verificarYEnviarRecordatorios24h } from './lib/recordatorioPreregistro'
+import { verificarYEnviarInvitacionesEncuestaAuto } from './lib/recordatorioEncuesta'
 import Login from './components/Login'
 import MenuPrincipal from './components/MenuPrincipal'
 import BarraSeccion from './components/BarraSeccion'
@@ -233,6 +234,7 @@ export default function App() {
       setAdminInfo(adminEncontrado)
       if (adminEncontrado) {
         verificarYEnviarRecordatorios24h({ forzar: false }).catch(() => {})
+        verificarYEnviarInvitacionesEncuestaAuto({ forzar: false }).catch(() => {})
       }
     } catch (e) {
       console.error('Error al consultar administrador:', e)
