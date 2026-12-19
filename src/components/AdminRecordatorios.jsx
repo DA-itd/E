@@ -110,7 +110,7 @@ export default function AdminRecordatorios({ onIrAConvocatorias }) {
       const respConCols = await supabase
         .from('inscripciones')
         .select(
-          'id, estado, folio_personal, docente_id, encuesta_completada, asistencia_aprobada, encuesta_recordatorio_enviado_at, encuesta_recordatorio_total, docentes(id, nombre_completo, email, telefono, rfc, departamento)'
+          'id, estado, folio_personal, docente_id, asistencia_aprobada, encuesta_recordatorio_enviado_at, encuesta_recordatorio_total, docentes(id, nombre_completo, email, telefono, rfc, departamento)'
         )
         .eq('curso_id', cursoId)
         .order('id', { ascending: true });
@@ -121,7 +121,7 @@ export default function AdminRecordatorios({ onIrAConvocatorias }) {
         const respBase = await supabase
           .from('inscripciones')
           .select(
-            'id, estado, folio_personal, docente_id, encuesta_completada, asistencia_aprobada, docentes(id, nombre_completo, email, telefono, rfc, departamento)'
+            'id, estado, folio_personal, docente_id, asistencia_aprobada, docentes(id, nombre_completo, email, telefono, rfc, departamento)'
           )
           .eq('curso_id', cursoId)
           .order('id', { ascending: true });
@@ -141,11 +141,16 @@ export default function AdminRecordatorios({ onIrAConvocatorias }) {
           setRespondidasSet(new Set());
         }
       } else {
+        if (error) {
+          console.error('Error al cargar inscritos:', error);
+          mostrarToast(`⚠️ No se pudieron cargar los inscritos: ${error.message || 'Error de consulta'}`, 'error');
+        }
         setInscritos([]);
         setRespondidasSet(new Set());
       }
     } catch (err) {
       console.error('Error al cargar inscritos:', err);
+      mostrarToast(`⚠️ Error al consultar inscritos: ${err?.message || String(err)}`, 'error');
       setInscritos([]);
       setRespondidasSet(new Set());
     } finally {
@@ -328,7 +333,7 @@ export default function AdminRecordatorios({ onIrAConvocatorias }) {
     let sinCorreo = 0;
 
     inscritos.forEach((ins) => {
-      const yaContesto = Boolean(ins.encuesta_completada || respondidasSet.has(ins.id));
+      const yaContesto = respondidasSet.has(ins.id);
       if (yaContesto) {
         contestadas += 1;
         return;
@@ -929,7 +934,7 @@ export default function AdminRecordatorios({ onIrAConvocatorias }) {
                               const nombreDoc = doc?.nombre_completo || 'Docente sin nombre';
                               const telefono = doc?.telefono || '';
                               const email = doc?.email || '';
-                              const yaContesto = Boolean(ins.encuesta_completada || respondidasSet.has(ins.id));
+                              const yaContesto = respondidasSet.has(ins.id);
                               const { fechaISO: fechaInvISO, total: totalInv } = obtenerUltimaInvitacionEncuesta(ins);
 
                               const linkUnDia = construirWhatsAppLink(

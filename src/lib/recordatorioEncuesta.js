@@ -393,12 +393,12 @@ export async function enviarInvitacionesEncuestaCurso({
   const errores = [];
 
   for (const ins of inscritos || []) {
-    if (ins.estado !== 'activo') {
+    if (ins.estado === 'cancelado' || ins.estado === 'baja') {
       omitidos.push({ id: ins.id, motivo: 'inactivo' });
       continue;
     }
 
-    const yaContesto = Boolean(ins.encuesta_completada || respondidasSet?.has(ins.id));
+    const yaContesto = respondidasSet?.has(ins.id);
     if (yaContesto) {
       omitidos.push({
         id: ins.id,
@@ -514,24 +514,25 @@ export async function verificarYEnviarInvitacionesEncuestaAuto({ forzar = false 
 
     const respConCols = await supabase
       .from('inscripciones')
-      .select('id, curso_id, estado, folio_personal, encuesta_completada, encuesta_recordatorio_enviado_at, encuesta_recordatorio_total, docentes(id, nombre_completo, email)')
-      .in('curso_id', cursoIds)
-      .eq('estado', 'activo');
+      .select('id, curso_id, estado, folio_personal, encuesta_recordatorio_enviado_at, encuesta_recordatorio_total, docentes(id, nombre_completo, email)')
+      .in('curso_id', cursoIds);
 
     if (!respConCols.error) {
       insData = respConCols.data || [];
     } else if (esErrorColumnaInexistente(respConCols.error)) {
       const respBase = await supabase
         .from('inscripciones')
-        .select('id, curso_id, estado, folio_personal, encuesta_completada, docentes(id, nombre_completo, email)')
-        .in('curso_id', cursoIds)
-        .eq('estado', 'activo');
+        .select('id, curso_id, estado, folio_personal, docentes(id, nombre_completo, email)')
+        .in('curso_id', cursoIds);
+      if (respBase.error) throw respBase.error;
       insData = respBase.data || [];
     } else {
       throw respConCols.error;
     }
 
-    if (!insData || insData.length === 0) {
+    insData = (insData || []).filter((i) => i.estado !== 'cancelado' && i.estado !== 'baja');
+
+    if (insData.length === 0) {
       return { enviados: [], omitidos: [], errores: [], cursosEvaluados: cursosEnVentana.length };
     }
 
